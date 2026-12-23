@@ -1,0 +1,258 @@
+id: sysdesign-m6-payments-works
+track: sysdesign
+module: sysdesign-m6
+title: 'Payments, part 1: a tap is sent twice, but charged once'
+summary: Give each payment its own key before it is sent. The same key a second time gets the old answer, and no second charge.
+tier: B
+level: beginner
+position: 1
+minutes: 5
+prereqs:
+  - sysdesign-m1-one-server
+  - sysdesign-m1-when-parts-fail
+see_also:
+  - backend-m8-idempotency-keys
+  - dbms-m7-acid
+as_of: 2026-12
+sources:
+  - title: Stripe documentation, "Idempotent requests" (read 23 Dec 2026)
+    url: https://docs.stripe.com/api/idempotent_requests
+question: "Asha taps Pay for ₹500. Her train goes into a tunnel, no answer comes, and she taps again. How does your server know if this is the same payment or a new one?"
+idea:
+  text: |-
+    From the outside, both requests look the same: Asha, ₹500, order 41. The server can't guess. So the **phone** must say it.
+
+    When the pay page opens, the phone makes a random **key**, for example `k-7f3`. Every try of this payment sends the same key.
+
+    The server keeps all keys in a table:
+
+    - **New key?** Do the payment and save the answer.
+    - **Known key?** Don't pay again. Send the **saved answer**.
+
+    This is called an **idempotency key**. Idempotent means: doing it twice has the same effect as doing it once.
+  figure:
+    kind: system
+    alt: "Asha's phone sends pay with key k-7f3 to the server. The server looks into the table of payments and asks the bank only for a new key."
+    caption: The key travels with every try
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: pay, type: server, label: Payment server, at: [2, 1]}
+      - {id: db, type: database, label: Payments, tag: 'k-7f3: paid', at: [2, 2]}
+      - {id: bank, type: service, label: Bank, at: [3, 1]}
+    links:
+      - {from: asha, to: pay}
+      - {from: pay, to: db}
+      - {from: pay, to: bank}
+analogy:
+  text: You give your coat to a cloakroom and get number 48. If you ask twice for coat 48, you don't get two coats. The number says which coat, not how often you ask.
+  breaks: In a cloakroom, one person looks at the numbers. On many servers, two can look at the same moment, so the table itself must refuse a second row.
+example:
+  text: |-
+    **The order of the steps matters.** The bank is outside of your database, so the two can't be changed in one step. Think: what if the server stops between two steps?
+
+    - Write a row first: `k-7f3`, ₹500, **started**.
+    - Ask the bank, and send **the same key** to the bank.
+    - Write the answer: **paid** or **refused**.
+
+    Does the server stop after asking? The row still says "started", so you know that something is open, and you can ask the bank again. Without the row, nobody would know about this payment.
+
+    The key column is **unique**: the database allows each key only once. So two servers can't both begin.
+  figure:
+    kind: table
+    alt: "k-7f3: order 41, 500, paid. k-9a1: order 42, 80, refused. k-c22: order 43, 120, started."
+    caption: The row for k-c22 is still open
+    tables:
+      - title: Payments
+        columns: [key, order, rupees, state]
+        rows:
+          - {cells: [k-7f3, 41, 500, paid]}
+          - {cells: [k-9a1, 42, 80, refused]}
+          - {cells: [k-c22, 43, 120, started]}
+visual:
+  intro: Asha taps twice. Watch what the second tap does.
+  figure:
+    kind: system
+    alt: "The first tap is stored as started, the bank takes the money, the row says paid, and the answer is lost. The second tap has the same key, and the server answers paid without asking the bank."
+    caption: Two taps, one charge
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: pay, type: server, label: Payment server, at: [2, 1]}
+      - {id: db, type: database, label: Payments, at: [2, 2]}
+      - {id: bank, type: service, label: Bank, tag: 0 charges, at: [3, 1]}
+    links:
+      - {from: asha, to: pay}
+      - {from: pay, to: db}
+      - {from: pay, to: bank}
+    steps:
+      - say: "Asha taps Pay. Her phone sends the key."
+        moves: [{from: asha, to: pay, carry: k-7f3}]
+      - say: "The server first writes down that it starts."
+        moves: [{from: pay, to: db, carry: started}]
+        set: {db: {tag: 'k-7f3: started'}}
+      - say: "The bank gets the same key and takes ₹500."
+        moves: [{from: pay, to: bank, carry: '₹500, k-7f3'}]
+        set: {bank: {tag: 1 charge}}
+      - say: "The server saves the answer."
+        moves: [{from: bank, to: pay, carry: ok}, {from: pay, to: db, carry: paid}]
+        set: {db: {tag: 'k-7f3: paid'}}
+      - say: "The answer to Asha gets lost in the tunnel."
+        look: [asha]
+        set: {asha: {tag: no answer}}
+      - say: "She taps again. It is the same key."
+        moves: [{from: asha, to: pay, carry: k-7f3}]
+      - say: "The server finds the key and sends the saved answer. The bank isn't asked."
+        moves: [{from: db, to: pay, carry: paid}, {from: pay, to: asha, carry: paid}]
+        set: {asha: {tag: paid}}
+  predict:
+    - prompt: "The phone makes a new key for each tap. What happens with two taps?"
+      choices:
+        - One charge
+        - Two charges
+        - An error
+      answer: 1
+      reveal: "Two keys are two payments for the server. So the key is made once, when the pay page opens, and kept until there is an answer."
+    - prompt: "The second tap arrives while the first is still running. The row says \"started\". What is the best answer?"
+      choices:
+        - Start another payment
+        - '"In progress, ask again in a moment"'
+        - '"Refused"'
+      answer: 1
+      reveal: "Nobody knows yet how it ends. The phone waits a moment and asks again with the same key."
+real_life:
+  use: |-
+    - **Spot it:** doing it twice costs something. Payments, orders, booking a seat, sending money.
+    - **Think first:** go through the steps and ask after each one: "What if the server stops here?"
+    - **Trap:** finding doubles by "same person, same amount, within a minute". Two friends do buy two tickets for ₹500.
+  story:
+    label: illustrative
+    text: |-
+      A shop made the Pay button grey after the first tap, and thought that was enough. But phones send a request again by themselves when the network is bad.
+
+      Some people paid twice for one pair of shoes. After the keys came in, this kind of email to the support stopped.
+engineer_note: 'Say: "The phone makes one key for each payment. I store the key first, send it to the bank too, and answer a repeated key with the saved result."'
+checks:
+  - prompt: "Why does the server write \"started\" before it asks the bank?"
+    choices:
+      - To be faster
+      - So that an open payment is known if the server stops
+      - Because the bank wants it
+    answer: 1
+    explanation: "If the server stops after the bank took the money, the row is the only sign that there was something. Part 2 shows what to do with such rows."
+  - prompt: "Two servers get the same new key at the same moment. What stops a double charge?"
+    choices:
+      - Luck
+      - The key is unique in the table, so only one server can write the first row
+      - The load balancer
+    answer: 1
+    explanation: "The second write fails. That server then reads the row and answers \"in progress\" or the saved result."
+deck:
+  - level: core
+    question: "How do you make sure that a customer is charged only once?"
+    weak: "I disable the button after the click."
+    s15: "The phone makes one key for each payment and sends it with every try. The server stores the key. If the key is known, it sends the saved answer and doesn't charge again."
+    s45: 'When the pay page opens, the phone makes a random key, and each try of this payment sends the same one. The server writes a row with this key and the state "started". The key is unique in the table, so only one server can do that. Then it asks the bank, and sends the key along, because my own request to the bank may also be repeated. After that it saves "paid" or "refused". If the same key comes again, the server sends the saved answer. If the row still says "started", it answers "in progress". The bank is outside of my database, so I can''t change both in one step. That is why the row comes first: if my server stops, I can see what is still open.'
+    followup:
+      question: "How long do you keep the keys?"
+      answer: As long as a repeat can happen. For the check against double taps, some days are enough. But the row is also the record of a payment, and that stays for years because of the law and because customers ask. So I keep the payment and may delete only the saved answer text.
+resources:
+  - title: 'Behind the System, "Idempotency Explained: How Payment APIs Prevent Double Charges"'
+    url: https://www.youtube.com/watch?v=_LpGt3GMpkw
+    kind: video
+    level: beginner
+    minutes: 8
+format: v3.1
+worked_scenario:
+  domain: a shoe shop
+  story:
+    label: illustrative
+    text: |-
+      Asha pays ₹500 and taps twice with the same key. Then she buys something else for ₹80 with a new key.
+
+      We count how often the bank was asked.
+  goal: Charge once for each key, and answer a repeated key with the saved result.
+  code: |-
+    class Bank:
+        def __init__(self):
+            self.charges = []
+
+        def charge(self, key, rupees):
+            self.charges.append(rupees)
+            return "paid" if rupees <= 1000 else "refused"
+
+    class Payments:
+        def __init__(self, bank):
+            self.bank = bank
+            self.rows = {}
+
+        def pay(self, key, rupees):
+            if key in self.rows:
+                if self.rows[key] == "started":
+                    return "in progress"
+                return self.rows[key]
+            self.rows[key] = "started"
+            self.rows[key] = self.bank.charge(key, rupees)
+            return self.rows[key]
+
+    def main():
+        bank = Bank()
+        payments = Payments(bank)
+        taps = [("k-7f3", 500), ("k-7f3", 500), ("k-c22", 80)]
+        answers = [payments.pay(key, rs) for key, rs in taps]
+        return answers, bank.charges
+  walkthrough:
+    - line: 15
+      note: "A known key never reaches the bank."
+    - line: 19
+      note: "Written before the bank is asked. In a real app, this is a row in the database."
+    - line: 20
+      note: "The answer of the bank is saved, so it can be sent again."
+practice_scenario:
+  domain: a stamp card in a café
+  story:
+    label: illustrative
+    text: |-
+      A café gives a stamp for each coffee. The machine sends each stamp to the server, and in bad weather it sends some twice. Guests get free coffees too early.
+
+      Each stamp has a receipt number.
+  task: |-
+    `stamps(messages)` gets `[receipt, name]` pairs. Count how many stamps each person has. The same receipt counts only once.
+
+    Return a dictionary from name to number.
+  function:
+    name: stamps
+    params: [messages]
+  starter: |-
+    def stamps(messages):
+        count = {}
+        for receipt, name in messages:
+            count[name] = count.get(name, 0) + 1
+        return count
+  tests:
+    - name: the same receipt counts once
+      args: [[[r1, Asha], [r1, Asha], [r2, Asha]]]
+      expected:
+        Asha: 2
+    - name: two people
+      args: [[[r1, Asha], [r2, Jon]]]
+      expected:
+        Asha: 1
+        Jon: 1
+    - name: a repeat can come much later
+      args: [[[r1, Asha], [r2, Jon], [r1, Asha]]]
+      expected:
+        Asha: 1
+        Jon: 1
+  hints:
+    - Remember the receipts that you have seen.
+    - A set is good for that.
+    - If the receipt is in the set, go on with the next message.
+  solution: |-
+    def stamps(messages):
+        seen = set()
+        count = {}
+        for receipt, name in messages:
+            if receipt in seen:
+                continue
+            seen.add(receipt)
+            count[name] = count.get(name, 0) + 1
+        return count

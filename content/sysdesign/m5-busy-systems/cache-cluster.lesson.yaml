@@ -1,0 +1,228 @@
+id: sysdesign-m5-cache-cluster
+track: sysdesign
+module: sysdesign-m5
+title: 'Cache cluster: which machine has this key?'
+summary: Spread the keys over many machines, but not with the remainder. On a ring, one lost machine moves only its own keys, and the rest stay where they are.
+tier: B
+level: beginner
+position: 7
+minutes: 7
+prereqs:
+  - sysdesign-m1-cache
+  - sysdesign-m1-split-data
+see_also:
+  - dbms-m10-shard-keys-hot-spots
+  - dsa-m3-hash-map-set
+as_of: 2026-12
+sources:
+  - title: Wikipedia, "Consistent hashing" (read 23 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Consistent_hashing
+  - title: Redis documentation, "Redis cluster specification" (read in part, 23 Dec 2026)
+    url: https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+question: "Your cache has 4 machines, and a key goes to machine `number % 4`, the remainder after dividing by 4. One night a machine dies, so you use `number % 3`. Why is the database suddenly flooded?"
+idea:
+  text: |-
+    With `% 3`, about **3 of 4** keys get a new machine. Key 7 was on machine 3, and now it should be on machine 1.
+
+    But machine 1 doesn't have it, so the server asks the database. This happens for most keys at once.
+
+    Only a quarter of the keys was on the dead machine. Only those should move.
+
+    The idea for this is a **ring**. Put the machines on a circle. A key also gets a place on the circle, and it belongs to the **next machine clockwise**.
+  figure:
+    kind: table
+    alt: "Key 4: 0 then 1. Key 5: 1 then 2. Key 6: 2 then 0. Key 7: 3 then 1. Key 12: 0 then 0. Only key 12 stays."
+    caption: With the remainder, four of these five keys move
+    tables:
+      - title: Which machine?
+        columns: [Key number, With 4 machines, With 3 machines, 'Moves?']
+        rows:
+          - {cells: [4, 0, 1, 'yes']}
+          - {cells: [5, 1, 2, 'yes']}
+          - {cells: [6, 2, 0, 'yes']}
+          - {cells: [7, 3, 1, 'yes']}
+          - {cells: [12, 0, 0, 'no']}
+analogy:
+  text: Children sit around a round table with sweets between them. Each child takes the sweets up to their left neighbour. If one child goes home, only the next child takes over those sweets, and nobody else changes anything.
+  breaks: The next child now has twice as many sweets. The same happens on a simple ring, and there is a trick for it below.
+example:
+  text: |-
+    **Where on the ring?** A **hash** turns any text into a number that looks random, and always the same one for the same text. Use it for machine names and for keys.
+
+    **An example** with places from 0 to 99. The machines are at A = 10, B = 40 and C = 80. Key "menu" has 25, so it goes to B.
+
+    Key "logo" has 90. After 90 there is no machine, so we start again at 0 and come to A.
+
+    **The trick:** give each machine many places on the ring, for example 100. If B dies, its 100 small pieces go to different neighbours, so the work is shared. These places are called **virtual nodes**.
+  figure:
+    kind: flow
+    alt: "Ring: A at 10, B at 40, C at 80, back to A. A has keys 81 to 10, B has 11 to 40, C has 41 to 80."
+    caption: Each machine has the keys up to its own place
+    nodes:
+      - {id: a, label: A at 10, sub: has 81 to 10}
+      - {id: b, label: B at 40, sub: has 11 to 40}
+      - {id: c, label: C at 80, sub: has 41 to 80}
+    edges:
+      - {from: a, to: b}
+      - {from: b, to: c}
+      - {from: c, to: a, label: around}
+visual:
+  intro: B dies. Watch which keys get a new home.
+  figure:
+    kind: table
+    alt: "menu at 25: B then C. cart at 38: B then C. user at 55: C stays. photo at 71: C stays. logo at 90: A stays."
+    caption: Only the keys of B move
+    tables:
+      - title: Three machines, then B dies
+        columns: [Key, Place, Before, After]
+        rows:
+          - {cells: [menu, 25, B, C]}
+          - {cells: [cart, 38, B, C]}
+          - {cells: [user, 55, C, C]}
+          - {cells: [photo, 71, C, C]}
+          - {cells: [logo, 90, A, A]}
+  predict:
+    - prompt: "You have 4 machines on a ring and add a fifth. About how many keys get a new home?"
+      choices:
+        - All of them
+        - About one fifth
+        - None
+      answer: 1
+      reveal: "The new machine takes pieces from the others, and at the end each has about one fifth. All other keys stay where they are."
+    - prompt: "One key is asked for 100,000 times a second: the picture of a big match. Does the ring help?"
+      choices:
+        - Yes, it spreads the work
+        - No, one key is on one machine
+        - Yes, with more virtual nodes
+      answer: 1
+      reveal: "The ring spreads **keys**, not requests for one key. For such a hot key, keep a copy in each server for a few seconds, or on several cache machines."
+real_life:
+  use: |-
+    - **Spot it:** keys on several machines, and machines come and go. Caches, databases that are split, file storage.
+    - **Think first:** what happens when a machine is added or dies? If the answer is "most keys move", look for something better.
+    - **Trap:** believing that nothing goes to the database. The keys of the dead machine are still gone, and must be loaded again.
+  story:
+    label: illustrative
+    text: |-
+      A team added a fifth cache machine before a sale, to be safe. They used the remainder. In that second, most keys looked in the wrong place, and the database got all those requests.
+
+      The helpful new machine took the shop down for ten minutes.
+engineer_note: 'Say: "I put machines and keys on a ring. A key belongs to the next machine, so when one machine leaves, only its keys move."'
+checks:
+  - prompt: "Machines are at 20, 50 and 90. Where does a key at 95 go?"
+    choices:
+      - To 90
+      - To 20
+      - To 50
+    answer: 1
+    explanation: "Go clockwise from 95. There is no machine up to 99, so go around, and the first one is at 20."
+  - prompt: "Why does each machine get many places on the ring?"
+    choices:
+      - So that keys are stored several times
+      - So that the work is spread evenly, also when one machine dies
+      - To make the hash faster
+    answer: 1
+    explanation: "With one place each, some machines get a big piece by bad luck, and a dead one gives everything to one neighbour. Many small pieces even this out. It makes no copies of the data."
+deck:
+  - level: tradeoff
+    question: "How do you decide which cache machine holds a key?"
+    weak: "Hash of the key, modulo the number of machines."
+    s15: "I use a ring. Machines and keys get a place by a hash, and a key belongs to the next machine clockwise. When a machine leaves, only its own keys move."
+    s45: The simple way is hash modulo the number of machines. It works until the number changes. Then most keys point to another machine that doesn't have them, and the database gets those requests at once. So I use consistent hashing. Machines and keys are placed on a ring by a hash. A key belongs to the next machine clockwise. If one of ten machines dies, only about a tenth of the keys move. Each machine has many places on the ring, so its keys go to many others and not to one neighbour. Two problems stay. The keys of the dead machine must be loaded again. And one very hot key is still on one machine, so I copy it into the servers for a few seconds.
+    followup:
+      question: "Does Redis Cluster use such a ring?"
+      answer: Not exactly. It has 16,384 fixed slots. A key belongs to a slot by its hash, and each machine has a part of the slots. To add a machine, you move some slots to it. The goal is the same, only few keys move, but you can see and choose which slot is where.
+resources:
+  - title: 'ByteByteGo, "Consistent Hashing | Algorithms You Should Know #1"'
+    url: https://www.youtube.com/watch?v=UF9Iqmg94tk
+    kind: video
+    level: beginner
+    minutes: 8
+format: v3.1
+worked_scenario:
+  domain: a cache with three machines
+  story:
+    label: illustrative
+    text: |-
+      The machines A, B and C are at the places 10, 40 and 80 on the ring. Five keys have places from 0 to 99.
+
+      Then B dies, and we look at which keys move. For comparison, we do the same with the remainder.
+  goal: See which keys move when one machine dies, with a ring and with the remainder.
+  code: |-
+    KEYS = {"menu": 25, "cart": 38, "user": 55,
+            "photo": 71, "logo": 90}
+
+    def by_ring(place, ring):
+        for at, machine in ring:
+            if at >= place:
+                return machine
+        return ring[0][1]
+
+    def by_remainder(place, ring):
+        return ring[place % len(ring)][1]
+
+    def moved(find, before, after):
+        result = []
+        for key, place in KEYS.items():
+            if find(place, before) != find(place, after):
+                result.append(key)
+        return result
+
+    def main():
+        before = [(10, "A"), (40, "B"), (80, "C")]
+        after = [(10, "A"), (80, "C")]
+        return (moved(by_ring, before, after),
+                moved(by_remainder, before, after))
+  walkthrough:
+    - line: 6
+      note: "The first machine at or after the key's place. The ring is sorted."
+    - line: 8
+      note: "Nothing after it? Go around the circle, to the first machine."
+    - line: 11
+      note: "The simple way: the remainder depends on how many machines there are."
+    - line: 16
+      note: "Did this key get a new home?"
+    - line: 22
+      note: "B is gone. All other places stay as they were."
+practice_scenario:
+  domain: bus stops on a round line
+  story:
+    label: illustrative
+    text: |-
+      A bus drives in a circle of 100 places, always forward. People wait at any place, and the bus takes them to the next stop.
+
+      One stop is closed today. The app still sends people there.
+  task: |-
+    `next_stop(place, stops)` returns the first stop at or after `place`. If there is none, the bus goes around, so return the smallest stop.
+
+    `stops` is not sorted.
+  function:
+    name: next_stop
+    params: [place, stops]
+  starter: |-
+    def next_stop(place, stops):
+        for stop in stops:
+            if stop >= place:
+                return stop
+        return -1
+  tests:
+    - name: the nearest one ahead
+      args: [25, [80, 40, 10]]
+      expected: 40
+    - name: around the circle
+      args: [90, [80, 40, 10]]
+      expected: 10
+    - name: exactly at a stop
+      args: [40, [80, 40, 10]]
+      expected: 40
+  hints:
+    - Sort the stops first.
+    - The first stop with stop >= place is the answer.
+    - If the loop ends without an answer, return the smallest stop.
+  solution: |-
+    def next_stop(place, stops):
+        ordered = sorted(stops)
+        for stop in ordered:
+            if stop >= place:
+                return stop
+        return ordered[0]
