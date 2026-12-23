@@ -75,7 +75,7 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.75 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
+### 4.76 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
 
 Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
 
@@ -90,6 +90,17 @@ Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from 
 - Known: typing Chinese, Japanese or Korean makes Excalidraw fetch that font from `esm.sh` (left out here because it is 13 MB).
 - On Python 3.14 (`backend/.venv`) some trace tests fail; on 3.13 (`backend/.venv313`, like GitHub and Docker) they pass. Use 3.13 for the whole suite.
 - **Next:** the owner does one real 45-minute round on it. Then questions 2 to 11.
+
+### 4.75 Vite security update (SEC-1, 23 Dec 2026)
+
+Branch `claude/elated-hopper-4fa92b` (cut from `main` at `2405477`). **Pushed 23 Dec, pull request open, not merged, not on the study site.**
+
+- **Why:** `npm audit` showed one critical warning, [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7): someone who can reach the Vite dev server over the network can run code on the laptop. It only hits a dev server that is open to the network (`--host` or `server.host`).
+- **Change:** `vite` 8.3.4 → 8.3.7, the first fixed 8.3 version (8.4.5 is out, not taken: smallest step). The fix itself is inside Rolldown, so the lock file also moves `rolldown` 1.2.14 → 1.2.19, its parts, `postcss` 8.5.30 → 8.5.35 and `source-map-js` 1.2.2 → 1.3.0, and lists Rolldown's new optional WebAssembly build.
+- **Are we open to the network? No.** `run.sh`, `.claude/launch.json` and the worker briefs all use `--host 127.0.0.1`; `vite.config.ts` sets no host; no tunnel and no "use it on a phone" guide in the repo. The Dockerfile listens on `0.0.0.0`, but that is Uvicorn, not Vite. Keep it so: never start Vite with a bare `--host` or `--host 0.0.0.0` on 8.3.4.
+- **Checked:** `npm audit` 0 problems, `npx tsc -b`, `npm run build`, 290 frontend tests, lint (old warnings only), dev server on port 5174 shows the landing page. **Not checked:** signed-in pages (no backend was started).
+- **Next:** PR 134 merges when CI is green (owner said yes on 23 Dec). Then, on a separate yes, in `DSA-merge/frontend`: `npm ci` and restart the dev server; until then the study site stays on 8.3.4.
+- **Also seen, not changed:** the helper skill `.agents/skills/stageshow` locks Vite 6.4.5, which has the same hole (fixed in 6.4.6). It is not installed here and not part of the app.
 
 ### 4.74 Landing page redesign built (LAND-2, 23 Dec 2026)
 
@@ -1456,10 +1467,14 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR #125 (Python interview marks) and PR #126 (three app bugs) merged and live, a backup before each (§4.71, §4.72).
 - 23 Dec 2026 · Claude · Docker and Kubernetes lessons compared with the official docs and the kubectl source: one output line fixed (`RESTARTS` shows `4 (60m ago)`) on `fix/infra-restart-count`, not pushed. Owner: no Docker install, no test on GitHub. The long demo film is finished on `feat/demo-video` (local).
 - 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
-- 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.75).
-- 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.75).
+- 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.76).
+- 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.76).
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
-- 23 Dec 2026 · Claude · PR #132 (drawing board): GitHub's `npm audit` step failed on `lodash-es`; safe versions pinned, 0 problems left (§4.75).
+- 23 Dec 2026 · Claude · PR #132 (drawing board): GitHub's `npm audit` step failed on `lodash-es`; safe versions pinned, 0 problems left (§4.76).
 - 23 Dec 2026 · Claude · Short film taken out, the full film put in the landing page with a real player (Video.js 10), sound and full screen buttons, on `feat/landing-full-film` (§4.69). Tested in Chrome on desktop, phone and low-motion settings. Not pushed.
 - 23 Dec 2026 · Claude · Full film in the landing page pushed, PR opened from `feat/landing-full-film`; PR 131 closed, both on the owner's yes. Next: checks, his merge, then the study site (needs `npm install` there for the player). (§4.69).
-- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (full film, PR 133) merged in; notes and package list joined, board and landing page checked in Chrome again (§4.75). The study site needs `npm install` for both the player and the board.
+- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (full film, PR 133) merged in; notes and package list joined, board and landing page checked in Chrome again (§4.76). The study site needs `npm install` for both the player and the board.
+- 23 Dec 2026 · Claude · Vite 8.3.4 → 8.3.7 for a critical dev server warning, on `claude/elated-hopper-4fa92b` (§4.75). Our dev server is not open to the network. Not pushed; the study site still runs 8.3.4.
+- 23 Dec 2026 · Claude · Vite 8.3.7 branch pushed and pull request opened on the owner's yes (§4.75). Not merged.
+- 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
+- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).

@@ -40,6 +40,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | BUG-1 | C | **Three app bugs**: Playground Play, false "too slow" on linked nodes, cut-off linked list labels (HANDOFF § 4.72) | none | **done 23 Dec**: PR #126 merged, on the study site |
 | PHONE-2 | C | **Phone buttons** at least 44 px, Playground on a phone, old landing demo deleted (HANDOFF § 4.73) | none | **built 23 Dec** on `fix/phone-buttons`, not pushed |
 | LAND-2 | C | **Landing page redesign**: scroll effects, new words, nine tracks, one Undo lesson (HANDOFF § 4.74) | none | **merged 23 Dec** (PR 130, `2405477`) |
+| SEC-1 | C | **Vite security update** 8.3.4 → 8.3.7 (HANDOFF § 4.75) | none | **built 23 Dec** on `claude/elated-hopper-4fa92b`, pull request open, not merged |
 
 **Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
 
