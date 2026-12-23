@@ -79,13 +79,14 @@
 
 - Branch `feat/infra-gaps` (folder `DSA-sysdesign`, cut from `feat/phone-tables`). Not pushed.
 - **Videos:** all 130 YouTube videos linked in the lessons open, and each title was compared with its lesson. Nobody has watched them. Nothing changed.
-- **Interview essentials:** 7 of the 13 Infra lessons marked `fast_track` (containers, pods and deployments, services, rolling update, queue or log, Kafka partitions, consumer groups). The choice is Claude's; the owner can change it. Python & Data still has none.
+- **Interview essentials:** 7 of the 13 Infra lessons marked `fast_track` (containers, pods and deployments, services, rolling update, queue or log, Kafka partitions, consumer groups). The choice is Claude's; the owner can change it. 15 of the 30 Python & Data lessons are marked on `feat/python-essentials` (cut from `feat/infra-gaps`), not pushed.
 - **Card picture:** the owner picked "Container ship" (Storyset, bro style). File: `frontend/src/assets/illustrations/tracks/infra_messaging.svg`, background removed, colours changed to `--ds-ill-*`. Checked on Home (dark, light, 390 px) and on the track page.
-- **Next:** owner says yes, then push, merge and put live.
+- PR #124 (Infra) is open; the owner said yes to merge and live when GitHub's checks pass.
+- **Next:** the owner says yes to the Python marks, then push, merge and put live.
 
 ### 4.70 Lesson tables fit a phone (23 Dec)
 
-- Branch `feat/phone-tables` (folder `DSA-sysdesign`, cut from `feat/system-design-old-pages`). Owner: "Build the table fix", and the big screen must stay as it is. **Not pushed, not merged, not live.**
+- Branch `feat/phone-tables` (folder `DSA-sysdesign`, cut from `feat/system-design-old-pages`). Owner: "Build the table fix", and the big screen must stay as it is. **PR #123, merged and on the study site 23 Dec 2026** (`271900d`, website files only).
 - Only `ResultGrid` (the dark result tables) changed, and only at 640 px and below: 12 px text, long text takes a second line. A table that still can't fit turns each row into a small card, like the comparison tables already did. `components/curriculum/gridFit.ts` decides; tests in `tests/gridFit.test.mjs`.
 - Measured with all 237 tables from the lessons at 390 px: too wide before 134, now 2 (both in `dbms-m4-anomalies`, by 19 px and 2 px, they scroll sideways). 35 tables become cards. At 1270 px all 3,630 cells have the same size as before.
 
@@ -1383,3 +1384,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR #122 merged (`391e3aa`) and live on the study site; backup made first, only three lesson rows changed (§4.67).
 - 23 Dec 2026 · Claude · Lesson video links checked (all open); 7 Infra lessons marked as interview essentials on `feat/infra-gaps`; picture waits for the owner (§4.71).
 - 23 Dec 2026 · Claude · Container ship picture (owner's pick) on the Infra card and track page, on `feat/infra-gaps`, not pushed (§4.71).
+- 23 Dec 2026 · Claude · PR #123 (tables on phones) merged and live (§4.70). PR #124 (Infra picture and marks) open. 15 Python & Data lessons marked as interview essentials on `feat/python-essentials`, not pushed (§4.71).
