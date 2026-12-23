@@ -75,6 +75,14 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.71 Infra gaps and lesson videos (23 Dec)
+
+- Branch `feat/infra-gaps` (folder `DSA-sysdesign`, cut from `feat/phone-tables`). Not pushed.
+- **Videos:** all 130 YouTube videos linked in the lessons open, and each title was compared with its lesson. Nobody has watched them. Nothing changed.
+- **Interview essentials:** 7 of the 13 Infra lessons marked `fast_track` (containers, pods and deployments, services, rolling update, queue or log, Kafka partitions, consumer groups). The choice is Claude's; the owner can change it. Python & Data still has none.
+- **Card picture:** the owner picked "Container ship" (Storyset, bro style). File: `frontend/src/assets/illustrations/tracks/infra_messaging.svg`, background removed, colours changed to `--ds-ill-*`. Checked on Home (dark, light, 390 px) and on the track page.
+- **Next:** owner says yes, then push, merge and put live.
+
 ### 4.70 Lesson tables fit a phone (23 Dec)
 
 - Branch `feat/phone-tables` (folder `DSA-sysdesign`, cut from `feat/system-design-old-pages`). Owner: "Build the table fix", and the big screen must stay as it is. **Not pushed, not merged, not live.**
@@ -179,11 +187,11 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - Dry run on a copy of the real DB (made with SQLite's backup, read-only): lessons 388 -> 397, modules 79 -> 82; every table with the owner's data has the same rows before and after; a second start changes nothing. The owner has no progress on the 4 old lessons. With made-up progress, "done" moved to the new lesson and a half-finished check was dropped (the questions differ).
 - Checks: full backend tests 1,419 pass (1 skipped), 260 journey tests pass, tsc and curriculum checks clean. In the app on the copy: Home, track page and an old lesson link opened at 390 px (Home at 1280 px only), all 4 old ids answer with the new lesson, one lesson passed with a test user and the next one unlocked.
 - The 12 field stories in the 4 old lessons are not carried over. They stay in git history.
-- Not like the other tracks: Infra is not in the Progress page's peaks and has no Interview essentials marks (`fast_track`), and the Home card and track page have **no picture** (other tracks use a Storyset SVG), so there is an empty box.
+- Not like the other tracks: Infra is not in the Progress page's peaks and has no Interview essentials marks (`fast_track`), and the Home card and track page had no picture. Marks and picture added 23 Dec, see § 4.71.
 - **Live since 22 Dec 2026** (owner: "Put Infra live"). `feat/infra-track-live` was fast-forwarded into the study site's folder (`/home/suhas/Desktop/DSA-merge`, detached HEAD, was `6c43f20`) and the backend restarted on the real DB. Compared with the backup: only the lesson, module and prerequisite tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-infra-live.db` (git-ignored). To go back: stop the backend, check out `6c43f20` in `DSA-merge`, put the backup back as `patternforge.db` (remove the `-wal` and `-shm` files first), start again. Study done after the switch would be lost.
 - Start the study site only from `DSA-merge` or a checkout that has PR #114; starting an older checkout on the real DB brings the old DevOps lessons back.
-- **Next:** a picture for the Infra card (owner picks).
+- The card picture is done, see § 4.71.
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1373,3 +1381,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · System Design: #120 and #121 merged. The 29 old pages, their animations and tasks removed on `feat/system-design-old-pages`; three interactive pieces rebuilt inside their lessons; old links forward. Not merged, not live (§4.67).
 - 23 Dec 2026 · Claude · Lesson tables fit a phone, big screen unchanged. Branch `feat/phone-tables`, not pushed (§4.70).
 - 23 Dec 2026 · Claude · PR #122 merged (`391e3aa`) and live on the study site; backup made first, only three lesson rows changed (§4.67).
+- 23 Dec 2026 · Claude · Lesson video links checked (all open); 7 Infra lessons marked as interview essentials on `feat/infra-gaps`; picture waits for the owner (§4.71).
+- 23 Dec 2026 · Claude · Container ship picture (owner's pick) on the Infra card and track page, on `feat/infra-gaps`, not pushed (§4.71).
