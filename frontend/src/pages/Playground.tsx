@@ -7,6 +7,7 @@ import { ThemeToggle } from '../components/effects'
 import AccountMenu from '../components/AccountMenu'
 import { Button, ErrorNote } from '../components/ui'
 import VisualizerHost from '../components/visualizers/VisualizerHost'
+import { usePlayback } from '../components/visualizers/stage/usePlayback'
 import ResizableSplit from '../components/workspace/ResizableSplit'
 import { precomputeTraceNarration } from '../lib/narrator/index.ts'
 
@@ -220,6 +221,15 @@ export default function Playground() {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [tracedCode, setTracedCode] = useState('')
+  const playback = usePlayback({
+    trace,
+    index,
+    onIndex: setIndex,
+    playing,
+    onPlaying: setPlaying,
+    speed,
+    onSpeed: setSpeed,
+  })
 
   const load = (i: number) => {
     const p = PRESETS[i]
@@ -394,11 +404,11 @@ export default function Playground() {
                 config={{}}
                 code={tracedCode || code}
                 playing={playing}
-                onTogglePlay={() => setPlaying(!playing)}
-                onStepForward={() => setIndex(Math.min(steps.length - 1, index + 1))}
-                onStepBackward={() => setIndex(Math.max(0, index - 1))}
-                onJumpFirst={() => setIndex(0)}
-                onJumpLast={() => setIndex(Math.max(0, steps.length - 1))}
+                onTogglePlay={playback.togglePlay}
+                onStepForward={playback.stepForward}
+                onStepBackward={playback.stepBackward}
+                onJumpFirst={playback.jumpFirst}
+                onJumpLast={playback.jumpLast}
                 onSeek={setIndex}
                 speed={speed}
                 onSpeedChange={setSpeed}

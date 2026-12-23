@@ -6,7 +6,7 @@
  * the browser can't: SQL and FastAPI labs, code that starts threads or calls asyncio.run (see
  * serverOnly.json), or when Pyodide didn't load. D4: today's step cap (200) and time limits.
  */
-import type { RunError, ScaleResult, TestResult } from '../api/types'
+import type { RunError, TestResult } from '../api/types'
 
 export type ServerOnlyRule = { pattern: string; reason: 'threads' | 'event_loop' | string }
 export type Where = 'browser' | 'server'
@@ -75,16 +75,6 @@ export function fatalResult(
     })),
     trace: null,
   }
-}
-
-/** The big test didn't finish inside the browser's limit: shown as too slow, like the server's timer. */
-export function scaleTimedOut(n: number): ScaleResult {
-  return { n, passed: false, too_slow: true, runtime_ms: null, limit_ms: SCALE_MS, reference_ms: null, error: null, estimate: null }
-}
-
-/** The runner stopped during the big test (for example a stack overflow in deep recursion). */
-export function scaleStopped(n: number, message: string): ScaleResult {
-  return { n, passed: false, too_slow: false, runtime_ms: null, limit_ms: null, reference_ms: null, error: `big test could not run: ${message}`, estimate: null }
 }
 
 const NO_THREAD = "can't start new thread"

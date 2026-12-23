@@ -22,8 +22,6 @@ import {
   packagesFor,
   runLimitMs,
   PRACTICAL_TRACE_MS,
-  scaleStopped,
-  scaleTimedOut,
   startedAThread,
 } from './runPlan'
 
@@ -148,9 +146,10 @@ export async function runQuestionCode(opts: {
       [],
       SCALE_MS,
     )
-    if (big.kind === 'done') scale = (big.result as { scale?: ScaleResult | null }).scale ?? null
-    else if (big.kind === 'timeout') scale = scaleTimedOut(bigTest.n)
-    else if (big.kind === 'crashed') scale = scaleStopped(bigTest.n, big.message)
+    // No answer from the browser doesn't mean the code is slow: Python may have died. The server
+    // has a real timer, so it decides, and it records the run.
+    if (big.kind !== 'done') return server()
+    scale = (big.result as { scale?: ScaleResult | null }).scale ?? null
   }
 
   const recorded = await api.recordBrowserRun(slug, {

@@ -59,13 +59,6 @@ test('a run past its limit looks like the server one', () => {
   assert.deepEqual(P.countPassed(out), { passedCount: 0, totalCount: 2, passed: false })
 })
 
-test('a big test that runs out of time shows as too slow', () => {
-  const s = P.scaleTimedOut(100000)
-  assert.equal(s.too_slow, true)
-  assert.equal(s.passed, false)
-  assert.equal(s.n, 100000)
-})
-
 test('pandas loads only for practical code that uses it', () => {
   assert.deepEqual(P.packagesFor('python_practical', 'df = pd.DataFrame(rows)'), ['pandas'])
   assert.deepEqual(P.packagesFor('python_practical', 'return sorted(xs)'), [])
@@ -91,9 +84,3 @@ test('a thread started while the file loads is caught too, and threading.Timer i
   assert.equal(plan({ code: '_thread.start_new_thread(f, ())' }).reason, 'threads')
 })
 
-test('a big test the runner could not finish says so', () => {
-  const s = P.scaleStopped(5000, 'The runner stopped.')
-  assert.equal(s.passed, false)
-  assert.equal(s.too_slow, false)
-  assert.equal(s.error, 'big test could not run: The runner stopped.')
-})

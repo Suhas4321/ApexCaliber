@@ -171,6 +171,8 @@ Separate `video/` folder with its own `package.json`. The app's visualizers use 
 
 ## 6. App problems found
 
+Items 1 to 3 are fixed on `fix/app-bugs` (23 Dec 2026, HANDOFF § 4.72). Items 4 to 6 are open.
+
 1. **Playground Play does not play.** `Playground.tsx` sets `playing` but never calls `usePlayback`, so it stays on step 1; arrow keys do nothing. Next works. Seen for 5 s and 10 s runs.
 2. **Pointer labels are cut off** at the top of `LinkedListVisualizer.tsx` when a node has two labels (`cur` + `head`), and "-> None" runs into the next node.
 3. **False "too slow".** In the browser runner a correct reverse-list solution showed "Correct, but too slow. We stopped it after 16.0 s; our solution took ." Seen in 2 separate sessions. The server runner finishes the same N = 5,000 test in 6.5 ms. Cause not found; low memory may play a part.

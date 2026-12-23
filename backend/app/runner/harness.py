@@ -14,6 +14,7 @@ import bisect
 import collections
 import copy
 import functools
+import gc
 import heapq
 import io
 import itertools
@@ -43,10 +44,44 @@ FLOAT_TOL = 1e-5
 # ---------------------------------------------------------------------------------------------
 
 
+# Dropping the first node of a long chain drops the next one, and so on. In Pyodide (the browser
+# runner) a chain of a few thousand nodes overflows the stack that way and Python dies, after a
+# correct answer. So there, linked objects stay alive until the run ends, then lose their links and
+# go one at a time. The server's Python handles long chains itself.
+UNLINK_NODES = sys.platform == "emscripten"
+SOLUTION_MODULE = "__solution__"
+HELD_LIMIT = 500_000  # code that makes nodes without end must not fill the browser's memory
+_held = {}  # id -> object
+
+
+def _hold(node):
+    """Our own nodes register as they are made: code may drop a whole list before it returns."""
+    if UNLINK_NODES and len(_held) < HELD_LIMIT:
+        _held[id(node)] = node
+
+
+def hold_learner_nodes():
+    """The same for classes the learner wrote, as far as they are still alive after a call."""
+    if not UNLINK_NODES:
+        return
+    for obj in gc.get_objects():
+        if not isinstance(obj, type) and type(obj).__dict__.get("__module__") == SOLUTION_MODULE:
+            _held[id(obj)] = obj
+
+
+def release_nodes():
+    """Runs once the results are plain JSON: nothing reads the nodes after this."""
+    for obj in _held.values():
+        if hasattr(obj, "__dict__"):
+            obj.__dict__.clear()
+    _held.clear()
+
+
 class ListNode:
     def __init__(self, val=0, next=None):
         self.val = val
         self.next = next
+        _hold(self)
 
     def __repr__(self):
         return f"ListNode({self.val})"
@@ -57,6 +92,7 @@ class TreeNode:
         self.val = val
         self.left = left
         self.right = right
+        _hold(self)
 
     def __repr__(self):
         return f"TreeNode({self.val})"
@@ -69,6 +105,7 @@ class RandomNode:
         self.val = int(x)
         self.next = next
         self.random = random
+        _hold(self)
 
     def __repr__(self):
         return f"Node({self.val})"
@@ -80,6 +117,7 @@ class GraphNode:
     def __init__(self, val=0, neighbors=None):
         self.val = val
         self.neighbors = neighbors if neighbors is not None else []
+        _hold(self)
 
     def __repr__(self):
         return f"Node({self.val})"
@@ -683,7 +721,7 @@ def _make_safe_builtins() -> dict:
 
 
 def make_namespace(function_spec):
-    ns = {"__name__": "__solution__", "__builtins__": _make_safe_builtins()}
+    ns = {"__name__": SOLUTION_MODULE, "__builtins__": _make_safe_builtins()}
     for name in typing.__all__:
         ns[name] = getattr(typing, name)
     ns.update({
@@ -760,6 +798,7 @@ def call_once(ns, spec, test_args, tracer=None):
                     results.append(plain(getattr(obj, op)(*a)))
             finally:
                 sys.settrace(None)
+                hold_learner_nodes()
             actual = results
         else:
             sol_cls = ns.get("Solution")
@@ -785,6 +824,7 @@ def call_once(ns, spec, test_args, tracer=None):
                 ret = method(*args)
             finally:
                 sys.settrace(None)
+                hold_learner_nodes()
             if spec.get("inplace_arg") is not None:
                 idx = spec["inplace_arg"]
                 actual = to_json_value(args[idx], params[idx].get("type", "any") if idx < len(params) else "any")
@@ -1076,6 +1116,13 @@ def _scale_or_error(ns, spec, code, scale):
 
 
 def run(payload):
+    try:
+        return _run(payload)
+    finally:
+        release_nodes()
+
+
+def _run(payload):
     code = payload["code"]
     spec = payload["function"]
     tests = payload["tests"]

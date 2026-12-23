@@ -75,6 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.72 Three app bugs fixed (BUG-1, 23 Dec 2026)
+
+Branch `fix/app-bugs`, cut from `feat/python-essentials`. Not pushed. Found while filming (`docs/video/VIDEO_PLAN.md` § 6, items 1 to 3).
+
+- **Playground Play:** `Playground.tsx` now uses `usePlayback`, like the question page. Play, pause, replay from the end and the arrow keys work.
+- **False "too slow":** in Pyodide, dropping a chain of a few thousand linked nodes overflows the stack and Python dies without an answer; the page waited 16 s and called it too slow. Our own solutions failed on 6 of the 111 questions with a big test (reverse-linked-list, reorder-list, reverse-nodes-in-k-group, merge-k-sorted-lists, intersection-of-two-linked-lists, lru-cache). Now `harness.py` keeps nodes until the run ends and unlinks them one by one (browser only), the worker reports a dead Python at once, and when the browser gives no answer to the big test the server decides.
+- **Linked list picture:** room for the tallest stack of labels in the run; "None" fits beside a neighbour; new arrows start in place; numbers on dark nodes can be read in light mode.
+- **Step counter:** the rolling number lagged behind the real step, so it is a plain number now (`number-ticker.tsx` removed).
+- Checked: all 111 big tests pass in real Pyodide; `check_browser_parity.py` 1,242 cases, 0 differ; runner tests 43 pass; 287 frontend tests, tsc, build. The full backend suite was not run here (GitHub runs it).
+- **Next:** the owner says yes, then push, merge and put live (backend restart, no lesson change).
+
 ### 4.71 Infra gaps and lesson videos (23 Dec)
 
 - Branch `feat/infra-gaps` (folder `DSA-sysdesign`, cut from `feat/phone-tables`). Not pushed.
@@ -1386,3 +1397,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Container ship picture (owner's pick) on the Infra card and track page, on `feat/infra-gaps`, not pushed (§4.71).
 - 23 Dec 2026 · Claude · PR #123 (tables on phones) merged and live (§4.70). PR #124 (Infra picture and marks) open. 15 Python & Data lessons marked as interview essentials on `feat/python-essentials`, not pushed (§4.71).
 - 23 Dec 2026 · Claude · PR #124 (Infra picture and interview marks) merged and live; backup first (§4.71).
+- 23 Dec 2026 · Claude · Three app bugs fixed on `fix/app-bugs`: Playground Play, false "too slow" on 6 linked-node questions, cut-off linked list labels (§4.72). Not pushed.
