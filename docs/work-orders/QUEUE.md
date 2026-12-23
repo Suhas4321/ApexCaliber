@@ -39,6 +39,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | TAB-1 | C | **Lesson tables fit a phone**: phone-only style in `ResultGrid`, small cards for long tables (HANDOFF § 4.70) | none | **done 23 Dec**: PR #123 merged, on the study site |
 | BUG-1 | C | **Three app bugs**: Playground Play, false "too slow" on linked nodes, cut-off linked list labels (HANDOFF § 4.72) | none | **done 23 Dec**: PR #126 merged, on the study site |
 | PHONE-2 | C | **Phone buttons** at least 44 px, Playground on a phone, old landing demo deleted (HANDOFF § 4.73) | none | **built 23 Dec** on `fix/phone-buttons`, not pushed |
+| LAND-2 | C | **Landing page redesign**: scroll effects, new words, nine tracks, one Undo lesson (HANDOFF § 4.74) | none | **built 23 Dec** on `feat/landing-redesign`, not pushed |
 
 **Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
 

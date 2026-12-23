@@ -53,7 +53,7 @@ A focused study desk that moves from a first idea to a working engineering solut
 - **Markets and language:** English-language product; the repository does not define a country-specific market.
 - **Usage scene:** A laptop for lessons and code practice, with a phone-friendly public entrance and reading flow.
 - **Register:** Hybrid. `/` is a marketing entrance, `/sign-in` is the auth transition, and `/app` plus the other learning routes are product UI.
-- **Signature:** A small two-sum learning example that moves from reasoning to code on the homepage.
+- **Signature:** On the homepage the scroll runs a five-line loop, one step at a time, beside its picture (`components/landing/LoopDemo.tsx`).
 - **Restraint:** Explanations and real practice should lead. Avoid invented outcome numbers, testimonials, or complete-curriculum claims while the authored foundation library is growing.
 - **Anti-references:** Generic gradient SaaS heroes, three identical benefit cards, and decorative code windows with no actual teaching content.
 - **Token ownership:** This file documents the runtime source of truth. Product tokens live in `frontend/src/index.css`; public-page tokens live in the `.landing` scope of `frontend/src/pages/LandingPage.css`. The existing product contract is detailed in `docs/APEXCALIBER_DESIGN_SYSTEM.md`.
@@ -129,7 +129,6 @@ Say what learners will actually do: understand, trace, write, and check. The hom
 - [Aceternity Startup](https://ui.aceternity.com/template-preview/startup-landing-page-template) informed the hero grid and action alignment.
 - [systemcraft.in HLD pages](https://systemcraft.in/hld/) informed the three-column lesson layout and Focus mode; content and palette are ours.
 - [Codecademy dashboard](https://www.codecademy.com/learn) and [Exercism tracks](https://exercism.org/tracks/python) informed the quiet, legible learning home and topic lists. These are design references, not copied layouts or assets.
-- The static homepage example remains the placeholder for a future motion graphic. Its final animation will follow the approved lesson and editor UI.
 
 ## Canonical runtime mapping and approved migration
 
@@ -147,4 +146,4 @@ The owner approved the Route Map direction in brand green on 8 December 2026, re
 | Demonstration state | `frontend/src/components/ConceptPreview.tsx` | User-paced sample, independent of learner progress |
 | Public palette adapter | `frontend/src/pages/LandingPage.css` | Public entrance |
 
-See `UX-CONTRACT.md` for behavioral ownership. All authored learning data stays unchanged. The final homepage motion graphic remains deferred.
+See `UX-CONTRACT.md` for behavioral ownership. All authored learning data stays unchanged.
