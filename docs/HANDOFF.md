@@ -85,7 +85,18 @@ Branch `content/genai-beginner` (folder `.claude/worktrees/genai-beginner`, cut 
 
 ### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
 
-Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). **Live on the study site since 28 Dec 2026** (owner: "Put it live"): all 49 lessons and all 197 DSA questions are in plain words (`docs/dsa-lesson-audit.md`, `docs/dsa-question-audit.md`). PR #138 into `main`: merge when the GitHub checks are green.
+Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). **Live on the study site since 28 Dec 2026** (owner: "Put it live"): all 49 lessons and all 197 DSA questions are in plain words (`docs/dsa-lesson-audit.md`, `docs/dsa-question-audit.md`). PR #138 into `main` is merged.
+**28 Dec 2026, second round (local only, NOT live yet).** PR #138 is **merged** (all 6 checks green, merge commit `03255e95`). After that the owner read the live "number programs" lesson and did not like the wording: "`%` means what is left over" is talking to a child. The readers are freshers of 18 and older. New writing standard, applied to all 49 lessons and all 197 DSA questions again:
+
+1. Technical words stay. A new one gets its meaning in brackets: "**remainder** (the part left after dividing)".
+2. Show the calculation, not only the answer: 10 × 48 = 480, 482 − 480 = 2, so `482 % 10` is 2.
+3. No childish or vague words ("left over", "boss", "goes in", "cut", "piece"). One term for one thing everywhere: remainder, quotient, index, node, root, subarray, iteration.
+
+- **Not changed:** code, tests, answer numbers, number and order of checks, ids, links. A script compared every file with the last commit: only explanation text differs.
+- **Checked:** `validate_dsa.py` (only D17 left, see below), `check_python_figures.py` (80 snippets, 0 wrong), `validate_curriculum.py`, lesson traces, `validate_content.py` for worlds 1 to 12 and 43 to 46 (197 of 197 ok), 491 lesson tests, 3 pages looked at in the browser on a scratch database.
+- **Not reviewed:** stories, interview scripts, twists, drills and quizzes of the questions.
+- **Next:** owner's yes to push this and put it live. After that the same standard for GenAI (branch `content/genai-beginner`; modules 0 to 5 have a first draft, 6 to 13 and the questions are open).
+
 
 - **How it went live:** tried on a copy of the real database first. Then backup, `DSA-merge` fast-forwarded from `bfcdc8a` to `0adca4a`, backend restarted. Compared with the backup: only the lesson, prerequisite and question tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-dsa-beginner.db` (git-ignored). To go back: stop the backend, check out `bfcdc8a` in `DSA-merge`, start again (the text comes from the files). Put the backup back only if data is wrong; study done after the switch would be lost.
@@ -1525,4 +1536,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · All other DSA lessons rewritten for a beginner (37 lessons + pattern printing fix), so all 49 are done; lesson tests pass (552); same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · All 197 DSA questions read as a fresher and rewritten in plain words (task, example reasons, simple way, idea, hints, explanation); hint 3 now shows one step per line (it was squashed); code, tests, quizzes, drills not touched; question checker 197 of 197 ok, 115 question and API tests pass, full suites not run again; `docs/dsa-question-audit.md`; same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · DSA lessons and questions put live on the study site after the owner said "Put it live": dry run on a copy, backup, code fast-forwarded, backend restarted, data compared (only lesson and question tables changed). PR #138 open, merge when green (§4.78).
+- 28 Dec 2026 · Claude · PR #138 merged into `main` (`03255e95`) after the owner said "Check and merge". Then all 49 DSA lessons and 197 DSA questions edited again to the owner's new standard: technical words with the meaning in brackets, the calculation shown, nothing childish. Same branch, local only, not live (§4.78).
 - 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).

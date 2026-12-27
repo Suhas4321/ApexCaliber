@@ -327,3 +327,25 @@ One module at a time, with validators, tests and build after each.
 - D17: change it to match the new rubric? (§ 2)
 - Split the other crowded lessons too (§ 1.6)? Suggested: yes, the number programs split shows why.
 - Step titles "AI engineer must know" and "Watch and read next": change them for DSA?
+
+## 5. Second round: written for 18+, not for children (28 Dec 2026)
+
+The owner read the live lesson on digits and stopped at "`482 % 10` gives 2. The `%` sign means what is left over." The word **remainder** was missing, and so was the division. The first rewrite had replaced technical words with vague ones. That was a mistake in the writing, not a decision of the owner.
+
+**The standard for every lesson and question from now on**
+
+1. The reader is a fresher, 18 or older. They know school maths and normal English, and are new to coding.
+2. Technical words stay. A new one gets its meaning in brackets right after it.
+3. Say the operation, show the calculation, then name the result.
+4. No childish tone. Easy means clear steps in the right order.
+
+| Before | Now |
+|---|---|
+| `%` means "what is left over" | `482 % 10` divides 482 by 10 and gives the **remainder** (the part left after dividing): 10 × 48 = 480, 482 − 480 = 2 |
+| the boss of a group | the **root** (the representative of the group) |
+| cut the list, take a piece | slice the list, take a **subarray** or **substring** |
+| a round of the loop | an **iteration** (one run of the loop) |
+| the partner number | the **complement** (the number that is missing for the target) |
+| a number goes in, comes out | it is **pushed**, **popped**, added or removed |
+
+**Result:** all 49 lessons edited, local only. Code, checks and links are unchanged.
