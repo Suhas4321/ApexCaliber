@@ -2,7 +2,7 @@
 
 **What was read:** all 63 lessons in `content/genai/` (modules 0 to 13) and the 11 GenAI practice questions, on `main` at `8587aa17`.
 **Reader:** a fresher of at least 18 who knows school maths and normal English, but is new to coding and AI.
-**Status:** all 63 lessons, all 14 module summaries and all 11 questions are rewritten. Branch `content/genai-beginner`, local only. **Not pushed, not live.**
+**Status:** all 63 lessons, all 14 module summaries and all 11 questions are rewritten. Branch `content/genai-beginner`. **Live on the study site since 28 Dec 2026, not pushed to GitHub.**
 
 ## 1. The writing standard (owner, 28 Dec 2026)
 
