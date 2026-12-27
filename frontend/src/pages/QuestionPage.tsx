@@ -3,10 +3,8 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Lock,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -86,8 +84,6 @@ function QuestionWorkspace() {
   // Set by the lesson page so the top bar can offer the way back.
   const from = search.get('from')
   const fromLesson = from && /^[a-z0-9-]+$/.test(from) ? from : null
-  // Opened from Interview sets or Patterns: lessons are offered, never required (owner decision, 11 Dec 2026).
-  const viaPrep = search.get('via') === 'prep'
   const [skipLessons, setSkipLessons] = useState(false)
   // TAG-1 "Before you start" card: × hides it for this question until the page is left.
   const [lessonCardHiddenFor, setLessonCardHiddenFor] = useState<string | null>(null)
@@ -127,8 +123,6 @@ function QuestionWorkspace() {
   const [referenceTrace, setReferenceTrace] = useState<Trace | null>(null)
   const [referenceLoading, setReferenceLoading] = useState(false)
   const [referenceError, setReferenceError] = useState<string | null>(null)
-  const [fastTracking, setFastTracking] = useState(false)
-  const [fastTrackError, setFastTrackError] = useState<string | null>(null)
 
   const [stepIndex, setStepIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -554,23 +548,6 @@ function QuestionWorkspace() {
     )
   }
 
-  const handleSkipFoundations = async () => {
-    if (hostedAuthEnabled || !question) return
-    setFastTracking(true)
-    setFastTrackError(null)
-    try {
-      await api.fastTrackPath(question.citadel_id || 'dsa')
-      const refreshed = await api.question(slug)
-      setQuestion(refreshed)
-      setProgress(refreshed.progress)
-      progressRef.current = refreshed.progress
-    } catch (e) {
-      setFastTrackError(e instanceof Error ? e.message : 'Could not fast-track prerequisites')
-    } finally {
-      setFastTracking(false)
-    }
-  }
-
   const lessonTags = question.lesson_tags ?? []
   const showLessonCard = lessonTags.some(isOpenLesson) && lessonCardHiddenFor !== slug
   const handleKnowLessons = async () => {
@@ -592,10 +569,11 @@ function QuestionWorkspace() {
   }
 
   const prerequisiteLessons = question.required_lessons
-  // Owner decision (18 Dec 2026): DSA questions are never locked; the card above offers the lessons instead.
-  const missingLessons = progress.solved || skipLessons || question.citadel_id === 'dsa' ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
-  if (missingLessons.length > 0 && viaPrep) {
-    const direct = missingLessons[missingLessons.length - 1] // prerequisites come in order; the last is the one this problem uses
+  const direct = prerequisiteLessons[prerequisiteLessons.length - 1] // they come in order; the last is the one this problem uses
+  // Owner decision (27 Dec 2026): no question is locked, in any track. The lesson is offered once, and not to someone
+  // who has done it or just came from a lesson. DSA has its own card (above) for this.
+  if (direct && !direct.mastered && !progress.solved && !skipLessons && !fromLesson && question.citadel_id !== 'dsa') {
+    const missingLessons = prerequisiteLessons.filter((lesson) => !lesson.mastered)
     return (
       <div className="flex h-dvh w-full flex-col overflow-hidden">
         <TopBar question={question} fromLesson={fromLesson} />
@@ -627,46 +605,6 @@ function QuestionWorkspace() {
       </div>
     )
   }
-  if (missingLessons.length > 0) {
-    const first = missingLessons[0]
-    return (
-      <div className="flex h-dvh w-full flex-col overflow-hidden">
-        <TopBar question={question} fromLesson={fromLesson} />
-        <div className="flex-1 overflow-y-auto">
-          {/* Locked: say why and link to what comes first (UI_UX_PLAN § 6.2), as the lesson page does. */}
-          <section className="mx-auto max-w-[720px] px-[var(--shell-px)] py-10 sm:py-14" aria-labelledby="first-h">
-            <h2 id="first-h" className="flex items-center gap-2 text-[26px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>
-              <Lock size={19} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first
-            </h2>
-            <p className="mt-3 max-w-[60ch] text-[16px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
-              {question.title} builds on the ideas below. Each is a short lesson; finish them in order and you come straight back here.
-            </p>
-            <ol className="ds-index ds-index--dense mt-6">
-              {prerequisiteLessons.map((lesson, index) => (
-                <li key={lesson.id} data-state={lesson.mastered ? 'done' : 'next'}>
-                  <span className="ds-index-n" aria-hidden>{lesson.mastered ? <Check size={16} strokeWidth={2.25} /> : String(index + 1).padStart(2, '0')}</span>
-                  <Link to={`/lesson/${lesson.id}?practice=${encodeURIComponent(slug)}`} className="ds-index-title">{displayTitle(lesson.title)}</Link>
-                  <span className="ds-index-meta">{lesson.mastered ? 'Done' : lesson.id === first.id ? 'Up next' : 'Later'}</span>
-                </li>
-              ))}
-            </ol>
-            {fastTrackError && <div className="mt-4"><ErrorNote message={fastTrackError} /></div>}
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Link to={`/lesson/${first.id}?practice=${encodeURIComponent(slug)}`} className="ds-btn ds-btn--primary no-underline">
-                {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {displayTitle(first.title)} <ArrowRight size={16} aria-hidden />
-              </Link>
-              {question.citadel_id === 'dsa' && !hostedAuthEnabled && (
-                <button type="button" disabled={fastTracking} onClick={handleSkipFoundations} className="ds-btn ds-btn--secondary">
-                  {fastTracking ? 'Unlocking…' : 'I already write Python well: unlock this question'}
-                </button>
-              )}
-            </div>
-          </section>
-        </div>
-      </div>
-    )
-  }
-
   const content = question.content
   const isFastApiLab = question.runner_type === 'fastapi_lab' && Boolean(question.lab_view)
   const freeAccess = Boolean(progress.solved || progress.quiz_passed || blind)

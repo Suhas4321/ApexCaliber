@@ -42,7 +42,7 @@ def master(client, lesson_id):
         assert client.post(f"/api/lessons/{lesson_id}/checks/{index}", json={"answer": answer}).json()["correct"]
 
 
-def test_os_track_unlocks_in_order_and_backs_up_mastery(client, backup_dir):
+def test_os_track_is_open_in_any_order_and_backs_up_mastery(client, backup_dir):
     path = client.get("/api/learning-paths/os_concurrency")
     assert path.status_code == 200
     modules = path.json()["modules"]
@@ -57,16 +57,20 @@ def test_os_track_unlocks_in_order_and_backs_up_mastery(client, backup_dir):
     assert first["lessons"][0]["ready"] and not first["lessons"][1]["ready"]
     assert first["cue_card"] is None
 
-    # A moved Python lab stays gated by the OS lessons it needs.
+    # A moved Python lab lists the OS lessons it needs, but runs without them (owner decision, 27 Dec 2026).
     challenge = client.get("/api/questions/asyncio-event-loop-semaphore").json()
     assert challenge["citadel_id"] == "python_data"
     assert {"os-m7-asyncio-event-loop", "os-m3-semaphore"} <= {item["id"] for item in challenge["required_lessons"]}
     assert all(not item["mastered"] for item in challenge["required_lessons"])
-    assert client.post("/api/questions/asyncio-event-loop-semaphore/run", json={"code": "pass"}).status_code == 409
+    assert client.post("/api/questions/asyncio-event-loop-semaphore/run", json={"code": "pass"}).status_code == 200
     assert client.get("/api/questions/memory-isolation-threads-vs-processes").status_code == 404  # archived
 
     assert "answer" not in client.get("/api/lessons/os-m0-what-an-os-does").json()["content"]["checks"][0]
-    assert client.post("/api/lessons/os-m0-user-kernel-mode/checks/0", json={"answer": 0}).status_code == 409
+    # A lesson in the middle can be finished before the ones it builds on, and only that lesson counts as done.
+    master(client, "os-m0-syscalls")
+    middle = {item["id"]: item for item in client.get("/api/learning-paths/os_concurrency").json()["modules"][0]["lessons"]}
+    assert middle["os-m0-syscalls"]["mastered"]
+    assert not middle["os-m0-what-an-os-does"]["mastered"] and not middle["os-m0-user-kernel-mode"]["mastered"]
     wrong = client.post("/api/lessons/os-m0-what-an-os-does/checks/0",
                         json={"answer": (OS_ANSWERS["os-m0-what-an-os-does"][0] + 1) % 3}).json()
     assert not wrong["correct"] and not wrong["mastered"]
@@ -340,3 +344,17 @@ def test_python_labs_are_linked_to_lessons_and_new_links_never_lock(client):
     # The six labs that were locked before the switch still are, by the lesson that replaced the old one.
     undo = client.get("/api/questions/command-undo-history-editor").json()["required_lessons"]
     assert undo[-1]["id"] == "python-m3-command"
+
+
+def test_a_saved_answer_comes_back_and_an_unpassed_one_stays_secret(client):
+    """Bug, 27 Dec 2026: a right answer was saved, but the page showed the question blank on the next visit."""
+    lesson_id = "os-m9-numericals"  # no other test here answers it
+    url, right = f"/api/lessons/{lesson_id}", OS_ANSWERS[lesson_id][0]
+    checks = client.get(url).json()["content"]["checks"]
+    assert len(checks) > 1 and all("passed" not in check for check in checks)
+    wrong = client.post(f"{url}/checks/0", json={"answer": (right + 1) % 3}).json()
+    assert not wrong["correct"] and wrong["passed_checks"] == []
+    assert client.post(f"{url}/checks/0", json={"answer": right}).json()["passed_checks"] == [0]
+    first, second = client.get(url).json()["content"]["checks"][:2]
+    assert first["passed"]["answer"] == right and first["passed"]["explanation"]
+    assert "passed" not in second and "answer" not in second

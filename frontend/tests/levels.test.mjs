@@ -44,6 +44,12 @@ test('tally counts done lessons, minutes left and the first open lesson', () => 
   assert.equal(t.next.id, 'c')
 })
 
+test('nothing is locked: when every lesson left builds on something not done, the first one left is next', () => {
+  const t = L.tally([lesson('a', { mastered: true }), lesson('b', { ready: false }), lesson('c', { ready: false })])
+  assert.equal(t.next.id, 'b')
+  assert.equal(L.tally([lesson('a', { mastered: true })]).next, null)
+})
+
 test('an advanced lesson nudges a newcomer towards the first open beginner lesson, never otherwise', () => {
   const p = path(lesson('b1'), lesson('b2'), lesson('x', { level: 'advanced' }))
   assert.equal(L.beginnerNudge(p, 'advanced').id, 'b1')
@@ -52,9 +58,9 @@ test('an advanced lesson nudges a newcomer towards the first open beginner lesso
   // Half the beginner lessons done: no more note.
   const half = path(lesson('b1', { mastered: true }), lesson('b2'), lesson('x', { level: 'advanced' }))
   assert.equal(L.beginnerNudge(half, 'advanced'), null)
-  // A locked beginner lesson is skipped for one that is open.
-  const locked = path(lesson('b1', { ready: false }), lesson('b2'), lesson('b3'))
-  assert.equal(L.beginnerNudge(locked, 'advanced').id, 'b2')
+  // A lesson whose earlier lessons are done is suggested before one whose are not.
+  const later = path(lesson('b1', { ready: false }), lesson('b2'), lesson('b3'))
+  assert.equal(L.beginnerNudge(later, 'advanced').id, 'b2')
 })
 
 test('minutes read as minutes, then as hours to the nearest half', () => {

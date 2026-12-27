@@ -22,7 +22,7 @@ Our edge (what others don't do well): plain-language explanations, everyday anal
 1. **Land** → understand the method in 30 seconds, see the real product.
 2. **Sign in** → arrive at **Home**.
 3. **Home** shows *everything at a glance*: all tracks with progress, one clear **Continue** (or **Start here** for new learners), today's plan, rank.
-4. **Track** page shows *every module and lesson openly*. Nothing hidden behind a lock: locked items are visible, readable in summary, and say what to learn first.
+4. **Track** page shows *every module and lesson openly*. Nothing is locked (owner decision, 27 Dec 2026): any lesson can be opened and finished in any order. The order on the page is a suggestion.
 5. **Lesson** → Understand → See it → Check. Story, analogy, visual and interview cards are part of the flow, not hidden tabs.
 6. **Practice** → the question workspace, which links back to the lesson that teaches it.
 7. **Back** always returns to exactly where the learner was.

@@ -16,7 +16,7 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export const isOpenable = (l: Pick<DsLesson, 'state' | 'status'>) => l.state !== 'planned' && l.status !== 'planned'
 
 export const STATE_LABEL: Record<DsLessonState, string> = {
-  locked: 'Locked', available: 'Not started', started: 'Started', mastered: 'Mastered', planned: 'Coming',
+  available: 'Not started', started: 'Started', mastered: 'Mastered', planned: 'Coming',
 }
 
 /** "24 of 24 available now" comes from the API counts, never from a typed number. */

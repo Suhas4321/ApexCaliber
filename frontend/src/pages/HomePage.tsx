@@ -4,7 +4,7 @@
  */
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import type { LearningPath, LessonStep } from '../api/learningTypes'
+import type { LearningPath } from '../api/learningTypes'
 import type { QuestionSummary, World } from '../api/types'
 import { displayTitle } from '../components/learn/format'
 import ContinuePanel, { type FocusItem } from '../components/learn/ContinuePanel'
@@ -257,52 +257,35 @@ function buildTrackCells(
   paths: Record<string, LearningPath>,
 ): TrackCellData[] {
   const trackMap = new Map(tracks.map((t) => [t.id, t]))
-  const allLessonsById = new Map<string, LessonStep & { trackName: string }>()
+  const trackOfLesson = new Map<string, string>()
   for (const t of tracks) {
     for (const m of paths[t.id]?.modules ?? []) {
       for (const l of m.lessons) {
-        allLessonsById.set(l.id, { ...l, trackName: t.citadel.shortName })
+        trackOfLesson.set(l.id, t.citadel.shortName)
       }
     }
   }
 
   return STUDIO_TRACKS.map((meta) => {
     const t = trackMap.get(meta.id)
-    const lessons = paths[meta.id]?.modules.flatMap((m) => m.lessons) ?? []
-    const firstUnmastered = lessons.find((l) => !l.mastered) ?? null
     const nextQ = t ? nextQuestionInTrack(t, worlds) : null
 
     let nextAction: TrackNextAction | null = null
     if (t?.next) {
+      // The lesson can build on another track (Backend on Networking lesson 1): name that track as a hint.
+      const unmet = t.next.prerequisite_details.find((p) => p.gating !== false && !p.mastered)
+      const from = unmet && trackOfLesson.get(unmet.id)
       nextAction = {
         verb: t.lessonsDone > 0 ? 'Continue' : 'Start',
         label: displayTitle(t.next.title),
         to: `/tracks/${meta.id}/${t.next.id}`,
-      }
-    } else if (firstUnmastered && t && t.lessonsDone === 0 && t.practiceSolved === 0) {
-      // Cross-track prerequisite (e.g. FastAPI & Backend requires Networking lesson 1): show lesson preview + prereq note.
-      const unmetId = firstUnmastered.prerequisite_details?.find((p) => p.gating !== false && !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
-      const prereqMeta = unmetId ? allLessonsById.get(unmetId) : undefined
-      nextAction = {
-        verb: 'Start',
-        label: displayTitle(firstUnmastered.title),
-        to: `/tracks/${meta.id}/${firstUnmastered.id}`,
-        note: prereqMeta ? `Prereq: ${prereqMeta.trackName}` : undefined,
+        note: from && from !== t.citadel.shortName ? `Builds on ${from}` : undefined,
       }
     } else if (nextQ) {
       nextAction = {
         verb: nextQ.progress.status === 'in_progress' || nextQ.progress.status === 'review_due' ? 'Continue' : 'Practice',
         label: nextQ.title,
         to: questUrl(nextQ),
-      }
-    } else if (firstUnmastered) {
-      const unmetId = firstUnmastered.prerequisite_details?.find((p) => p.gating !== false && !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
-      const prereqMeta = unmetId ? allLessonsById.get(unmetId) : undefined
-      nextAction = {
-        verb: 'Start',
-        label: displayTitle(firstUnmastered.title),
-        to: `/tracks/${meta.id}/${firstUnmastered.id}`,
-        note: prereqMeta ? `Prereq: ${prereqMeta.trackName}` : undefined,
       }
     }
 

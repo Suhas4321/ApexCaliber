@@ -371,7 +371,7 @@ class DsLessonOut(BaseModel):
     home_track: Literal["dbms", "backend"]
     tier: Literal["A", "B", "C"]
     status: Literal["planned", "live", "new"]
-    state: Literal["locked", "available", "started", "mastered", "planned"]
+    state: Literal["available", "started", "mastered", "planned"]
     lab_pending: bool = False  # becomes real with the lab gate (WO-B03a); false until then
     pattern: str
     also_patterns: list[str] = []

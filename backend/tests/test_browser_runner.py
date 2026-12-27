@@ -232,7 +232,7 @@ def test_browser_run_checks_the_counts_and_the_runner(client):
     sql = next(p for p in CONTENT.glob("*/*.yaml") if "runner_type: sql_sqlite" in p.read_text())
     slug = yaml.safe_load(sql.read_text())["slug"]
     r = client.post(f"/api/questions/{slug}/browser-run", json={"code": "select 1", "passed_count": 0, "total_count": 0})
-    assert r.status_code in (400, 409)  # 409 if its lessons come first; either way nothing runs
+    assert r.status_code == 400
 
 
 def test_browser_run_is_paused_on_the_hosted_site(client, monkeypatch):
@@ -264,9 +264,8 @@ def test_a_file_that_fails_to_load_is_recorded_not_rejected(client):
     assert out["results"] == [] and out["fatal_error"]["type"] == "ZeroDivisionError"
     r = client.post(f"/api/questions/{q['slug']}/browser-run",
                     json={"code": "x = 1 / 0", "fatal_error": True, "passed_count": 0, "total_count": 0})
-    assert r.status_code in (200, 409)  # 409 only if its lessons come first
-    if r.status_code == 200:
-        assert not r.json()["progress"]["solved"]
+    assert r.status_code == 200
+    assert not r.json()["progress"]["solved"]
 
 
 @pytest.mark.parametrize("slug", ["reverse-linked-list", "lru-cache", "merge-k-sorted-lists",

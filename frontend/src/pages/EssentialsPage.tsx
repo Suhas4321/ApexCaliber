@@ -4,7 +4,7 @@
  * gathers the lessons marked `fast_track: true`. DSA has no fast-track lessons on purpose: its interview sets
  * (Top 30 to Top 120) are its fast track, so its row only links there.
  */
-import { ArrowRight, ListChecks, Lock, Star } from 'lucide-react'
+import { ArrowRight, ListChecks, Star } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -97,13 +97,6 @@ export default function EssentialsPage() {
                   {s.next && (
                     <Link to={`/tracks/${t.id}/${s.next.id}`} className="ds-btn ds-btn--secondary ds-btn--s max-w-full">
                       <span className="truncate">{s.done ? 'Continue' : 'Start'}: {displayTitle(s.next.title)}</span> <ArrowRight size={15} aria-hidden className="shrink-0" />
-                    </Link>
-                  )}
-                  {!s.next && s.done < s.total && (
-                    // Every essential left waits for another track's essential (cross-track gates): open the
-                    // first one, whose page lists what comes first.
-                    <Link to={`/tracks/${t.id}/${essentials.find((l) => !l.mastered)!.id}`} className="ds-btn ds-btn--secondary ds-btn--s max-w-full">
-                      <Lock size={14} aria-hidden className="shrink-0" /> <span className="truncate">See what comes first</span>
                     </Link>
                   )}
                   {essentials.length > 0 && !s.next && s.done === s.total && (

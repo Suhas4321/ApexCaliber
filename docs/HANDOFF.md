@@ -75,6 +75,18 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.77 Every lesson open, and saved quiz answers come back (27 Dec 2026)
+
+Branch `feat/open-lessons` (folder `.claude/worktrees/open-lessons`, cut from `main` at `ef8a13d`). The owner said "put it live" on 27 Dec 2026.
+
+- **Owner decision:** no lesson is locked in any track, and a lesson in the middle can be finished on its own. Questions that waited for their lessons are open too, because some lessons finish only with a lab.
+- Server: the two "409, finish the earlier lessons first" checks are gone. `ready` stays in the API, but only picks the suggested next lesson (`services/gating.py`).
+- Sidebar on the lesson page: a dot is green only when its lesson is finished, a line only when the lessons at both ends are. Before, every lesson above the open one looked passed. The list now scrolls to the open lesson.
+- "I already know Python, skip to practice" used to mark all DSA lessons as finished. Now it only opens practice.
+- **Quiz bug the owner reported** (answers "not saving"): right answers were saved, but the page showed them blank on the next visit, and a wrong answer did not say that the lesson was still open. A passed check now comes back filled in with its explanation; a wrong one says "Not done yet". No database change.
+- Checked on a copy of the real database: a DSA lesson in the middle finished on its own, answers kept after a reload, the last lesson of 9 tracks accepts answers, 1440 px dark and light, 390 px. Backend tests on Python 3.13, frontend tests and build pass.
+- Not checked: Safari, Firefox, a real phone.
+
 ### 4.76 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
 
 Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
@@ -1479,3 +1491,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
 - 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
+- 27 Dec 2026 · Claude · Lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again; branch `feat/open-lessons`, waiting for the owner (§4.77).

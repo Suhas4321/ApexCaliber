@@ -182,9 +182,10 @@ def test_lab_mastery_gate_and_typed_checks(client):
             assert c1_ok["mastered"] is False
             assert c1_ok["lab_pending"] == {"slug": t_slug, "title": "Transfer Lab"}
 
-            # Dependent child lesson stays blocked while parent's lab is unsolved
-            blocked = client.post(f"/api/lessons/{child_id}/checks/0", json={"answer": 0})
-            assert blocked.status_code == 409
+            # The child lesson can be finished while the parent's lab is unsolved, and that never finishes the parent
+            child = client.post(f"/api/lessons/{child_id}/checks/0", json={"answer": 0})
+            assert child.status_code == 200 and child.json()["mastered"] is True
+            assert client.get(f"/api/lessons/{parent_id}").json()["mastered"] is False
 
             # Solving the review lab alone does NOT unlock mastery
             rev_run = client.post(f"/api/questions/{r_slug}/run", json={"code": REV_SOLUTION}).json()
@@ -202,10 +203,6 @@ def test_lab_mastery_gate_and_typed_checks(client):
             det1 = client.get(f"/api/lessons/{parent_id}").json()
             assert det1["mastered"] is True
             assert det1["mastery"] == {"checks_done": True, "lab_done": True}
-
-            # Child lesson is now unlocked
-            child_res = client.post(f"/api/lessons/{child_id}/checks/0", json={"answer": 0})
-            assert child_res.status_code == 200 and child_res.json()["mastered"] is True
 
             # Regression: lesson without labs behaves as before
             plain = client.post(f"/api/lessons/{nolab_id}/checks/0", json={"answer": 0}).json()

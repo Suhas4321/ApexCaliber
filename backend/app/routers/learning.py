@@ -178,9 +178,14 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     gating_chain = _gating_chain(lesson_id, _prerequisite_edges(session), fast)
     progress = session.get(LessonProgress, (user_id, lesson_id)) if user_id else None
     content = dict(lesson.content)
+    # The answer stays secret until this learner has passed the check; then it is sent back, so a saved answer
+    # shows as answered on the next visit.
+    passed = set(progress.passed_checks or []) if progress else set()
     content["checks"] = [
-        {"prompt": item["prompt"], "typed": True} if "typed" in item else {"prompt": item["prompt"], "choices": item["choices"]}
-        for item in content["checks"]
+        {"prompt": item["prompt"], **({"typed": True} if "typed" in item else {"choices": item["choices"]}),
+         **({"passed": {"answer": None if "typed" in item else item["answer"], "explanation": item["explanation"]}}
+            if index in passed else {})}
+        for index, item in enumerate(content["checks"])
     ]
     module = session.get(LearningModule, lesson.module_id)
     raw_practice = content.pop("practice", None)
@@ -280,10 +285,6 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     if not lesson:
         raise HTTPException(404, "Unknown lesson")
     lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
-    parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
-    mastered = _mastered(session, user_id)
-    if any(parent not in mastered for parent in _gating_parents(lesson_id, list(parents), _fast_track_ids(session))):
-        raise HTTPException(409, "Complete the prerequisite lessons first")
     checks = lesson.content["checks"]
     if not 0 <= check_index < len(checks):
         raise HTTPException(404, "Unknown check")

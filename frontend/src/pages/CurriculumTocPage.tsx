@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Circle, LockKeyhole } from 'lucide-react'
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Circle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -205,10 +205,8 @@ export default function CurriculumTocPage() {
                         >
                           {lesson.mastered ? (
                             <CheckCircle2 size={14} className="shrink-0 text-emerald" aria-hidden="true" />
-                          ) : lesson.ready ? (
-                            <Circle size={14} className="shrink-0 text-[var(--study-accent)]" aria-hidden="true" />
                           ) : (
-                            <LockKeyhole size={14} className="shrink-0 text-faint" aria-hidden="true" />
+                            <Circle size={14} className="shrink-0 text-faint" aria-hidden="true" />
                           )}
                           <span className="min-w-0 flex-1 truncate font-medium text-chalk">
                             <InlineCodeText text={lesson.title} />
