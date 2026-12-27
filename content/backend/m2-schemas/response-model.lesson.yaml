@@ -1,274 +1,301 @@
 id: backend-m2-response-model
 track: backend
 module: backend-m2
-title: "Response models: filter on the way out"
-summary: "A handler often builds or loads an internal record with secrets attached. FastAPI's response_model validates and strips the object on the way out, as long as your output schema never inherits those secret fields."
+title: Filter the answer with response_model
+summary: A function often returns more than the client should see, for example a password hash. Learn how FastAPI removes such fields automatically, and which mistake makes this protection useless.
 tier: B
 level: beginner
 fast_track: false
 position: 2
 minutes: 6
-prereqs: [backend-m2-dto-separation]
-as_of: "2026-12"
+prereqs:
+  - backend-m2-dto-separation
+as_of: 2026-12
 sources:
-- title: 'FastAPI docs, "Response Model - Return Type" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/response-model/
-- title: 'Pydantic API docs, "Configuration" (undated page, read 16 Dec 2026)'
-  url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
-
+  - title: FastAPI docs, "Response Model - Return Type" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/response-model/
+  - title: Pydantic API docs, "Configuration" (undated page, read 16 Dec 2026)
+    url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
 lifecycle: serialization
 lifecycle_note: Runs after your handler returns, before bytes leave.
-
-question: "Your handler returns the whole database row. Which fields does the client see?"
-
+question: Your function returns a complete row of the database, with the password hash in it. What does the client see?
 idea:
   text: |-
-    FastAPI runs a second check after your function returns. When you set `response_model` (or a return type annotation), FastAPI validates the returned object against that schema and drops every field not declared on it.
+    Without protection, the client sees everything, also the password hash (a text that was calculated from the password).
 
-    Production APIs split one entity into four schema shapes. A **Create** schema accepts inbound input, an **InDB** schema holds the full stored row, an **Update** schema accepts partial edits, and an **Out** schema defines what leaves the server.
+    FastAPI can filter the answer. You set **`response_model`** to a class. After your function returns, FastAPI does three things:
 
-    **Inheriting `Out` from `InDB` leaks every secret field.** Always build `Out` from a secret-free base class (`Base`), so `password_hash` and internal flags never exist on the output schema.
+    - It checks the data against the class.
+    - It removes all fields that are not in the class.
+    - It sends the rest as JSON.
+
+    In the last lesson, this class was called `Out`. Be careful with inheritance.
+
+    If `Out` inherits from `InDB`, it also gets `password_hash`, and nothing is removed. So both should inherit from a `Base` class without secrets.
   figure:
     kind: table
-    alt: "Four schema shapes for one customer entity: Create takes password, InDB stores password_hash and internal_notes, Update takes optional safe fields, and Out exposes only id, name, and email."
-    caption: "Build Create, InDB, and Out from a secret-free Base class."
+    alt: CustomerBase has name and email. CustomerCreate adds the password. CustomerInDB adds id, password_hash and notes. CustomerOut adds only the id. The last three inherit from CustomerBase.
+    caption: All three classes inherit from Base, and Base contains no secrets.
     tables:
-    - title: "customer schema shapes"
-      columns: [shape, inherits, fields]
-      highlight: [inherits]
-      rows:
-      - cells: ["CustomerBase", "BaseModel", "name, email"]
-      - cells: ["CustomerCreate", "CustomerBase", "password (inbound)"]
-      - cells: ["CustomerInDB", "CustomerBase", "id, password_hash, notes"]
-      - cells: ["CustomerOut", "CustomerBase", "id (no secrets)"]
-
+      - title: Classes for a customer
+        columns:
+          - class
+          - inherits from
+          - fields
+        highlight:
+          - inherits from
+        rows:
+          - cells:
+              - CustomerBase
+              - BaseModel
+              - name, email
+          - cells:
+              - CustomerCreate
+              - CustomerBase
+              - + password
+          - cells:
+              - CustomerInDB
+              - CustomerBase
+              - + id, password_hash, notes
+          - cells:
+              - CustomerOut
+              - CustomerBase
+              - + id
 analogy:
   text: |-
-    Think of a hotel receptionist reading from a guest folder over the phone. The paper folder inside holds the guest's card number and staff notes, while the receptionist reads from a short script listing only name and room number.
+    A hotel has a file for each guest, with the card number and internal notes. If someone calls, the receptionist may read out only two things from a list: the name and the room number.
 
-    Even if you hand the receptionist the thick folder, the script controls what gets spoken out loud.
-  breaks: A script relies on human memory and can slip on a busy shift. `response_model` runs in code on every HTTP response before JSON leaves the server.
-
+    The file contains more, but the list decides what the caller hears.
+  breaks: A person can make a mistake and read out too much. `response_model` is code, so it works in the same way for every answer.
 example:
   text: |-
-    In an e-commerce checkout service, `POST /customers` validates a signup with `CustomerCreate` and hashes the password with SHA-256 into a 64-character hex digest. The handler stores and returns a `CustomerInDB` row carrying `password_hash` and `internal_notes`.
+    A shop creates a customer with `POST /customers`:
 
-    Because the route sets `response_model=CustomerOut`, FastAPI keeps only `id`, `name`, and `email` in the JSON response. A missing customer raises a plain 404 without revealing internal storage details.
+    - `CustomerCreate` checks the data of the client, including the password.
+    - The function calculates a hash of the password and stores the customer as `CustomerInDB`.
+    - It returns this complete object, with `password_hash` and `internal_notes`.
+    - Because of `response_model=CustomerOut`, the client gets only `id`, `name` and `email`.
 
+    To keep the example short, it uses SHA-256 for the hash. For real passwords, use a slow algorithm such as Argon2 or bcrypt.
 annotated_example:
   title: Customer signup and lookup
   domain: e-commerce checkout
   lines:
-  - code: "import hashlib"
-    note: Hashes the raw password before storing the row.
-  - code: "from fastapi import FastAPI, HTTPException"
-  - code: "from pydantic import BaseModel, Field"
-  - code: "app = FastAPI()"
-  - code: "class CustomerBase(BaseModel):"
-    note: Shared safe fields only; never add secrets here.
-  - code: "    name: str"
-  - code: "    email: str"
-  - code: "class CustomerCreate(CustomerBase):"
-    note: Inbound signup schema accepts the raw password once.
-  - code: "    password: str = Field(min_length=8)"
-  - code: "class CustomerInDB(CustomerBase):"
-    note: Stored record carries secret and internal columns.
-  - code: "    id: int"
-  - code: "    password_hash: str"
-  - code: "    internal_notes: str = \"\""
-  - code: "class CustomerOut(CustomerBase):"
-    note: Inherits Base, not InDB, so secrets never appear.
-  - code: "    id: int"
-  - code: "CUSTOMERS: dict[int, CustomerInDB] = {}"
-    note: In-memory table stand-in keyed by customer id.
-  - code: "@app.post(\"/customers\", response_model=CustomerOut,"
-  - code: "          status_code=201)"
-    note: Creation returns 201 and filters through CustomerOut.
-  - code: "async def create_customer(body: CustomerCreate):"
-  - code: "    cid = len(CUSTOMERS) + 1"
-  - code: "    raw = body.password.encode()"
-  - code: "    digest = hashlib.sha256(raw).hexdigest()"
-    note: Stores a 64-char hex digest instead of the raw password.
-  - code: "    row = CustomerInDB(id=cid, name=body.name,"
-  - code: "        email=body.email, password_hash=digest)"
-  - code: "    CUSTOMERS[cid] = row"
-  - code: "    return row"
-    note: Returning CustomerInDB is safe; FastAPI strips extras.
-  - code: "@app.get(\"/customers/{cid}\", response_model=CustomerOut)"
-    note: Read routes also enforce CustomerOut on exit.
-  - code: "async def get_customer(cid: int):"
-  - code: "    row = CUSTOMERS.get(cid)"
-  - code: "    if not row:"
-  - code: "        raise HTTPException(404, detail=\"Customer not found\")"
-    note: Plain 404 detail leaks no internal keys or table names.
-  - code: "    return row"
-
+    - code: import hashlib
+      note: For the hash of the password.
+    - code: from fastapi import FastAPI, HTTPException
+    - code: from pydantic import BaseModel, Field
+    - code: app = FastAPI()
+    - code: 'class CustomerBase(BaseModel):'
+      note: Fields that everyone may see. Never add secrets here.
+    - code: '    name: str'
+    - code: '    email: str'
+    - code: 'class CustomerCreate(CustomerBase):'
+      note: For the sign-up. This is the only class that contains the password.
+    - code: '    password: str = Field(min_length=8)'
+    - code: 'class CustomerInDB(CustomerBase):'
+      note: What the server stores, including secrets.
+    - code: '    id: int'
+    - code: '    password_hash: str'
+    - code: '    internal_notes: str = ""'
+    - code: 'class CustomerOut(CustomerBase):'
+      note: What the client sees. It inherits from Base and not from InDB.
+    - code: '    id: int'
+    - code: 'CUSTOMERS: dict[int, CustomerInDB] = {}'
+      note: A dict replaces the database in this example.
+    - code: '@app.post("/customers", response_model=CustomerOut,'
+    - code: '          status_code=201)'
+      note: 201 means created. CustomerOut filters the answer.
+    - code: 'async def create_customer(body: CustomerCreate):'
+    - code: '    cid = len(CUSTOMERS) + 1'
+    - code: '    raw = body.password.encode()'
+    - code: '    digest = hashlib.sha256(raw).hexdigest()'
+      note: Stores the hash, 64 characters long, and not the password. Real systems use Argon2 or bcrypt here.
+    - code: '    row = CustomerInDB(id=cid, name=body.name,'
+    - code: '        email=body.email, password_hash=digest)'
+    - code: '    CUSTOMERS[cid] = row'
+    - code: '    return row'
+      note: Returns everything. FastAPI removes the secret fields after this line.
+    - code: '@app.get("/customers/{cid}", response_model=CustomerOut)'
+      note: The route for reading needs the filter too.
+    - code: 'async def get_customer(cid: int):'
+    - code: '    row = CUSTOMERS.get(cid)'
+    - code: '    if not row:'
+    - code: '        raise HTTPException(404, detail="Customer not found")'
+      note: A short message without internal details such as table names.
+    - code: '    return row'
 visual:
-  intro: Follow one `CustomerInDB` return value through FastAPI's serialization step before any bytes reach the client.
+  intro: The function returns a complete `CustomerInDB` object. Watch what happens to it before the answer is sent.
   figure:
     kind: flow
-    alt: "Handler returns CustomerInDB with id, name, email, password_hash, and internal_notes; response_model=CustomerOut validates and strips extras; client receives only id, name, and email JSON."
-    caption: "Filtering happens between return and JSON encoding."
+    alt: The function returns a CustomerInDB object with five fields. response_model checks it against CustomerOut and removes the secret fields. Only id, name and email are sent as JSON.
+    caption: The filter runs after your function and before the answer is sent.
     motion: dot
     nodes:
-    - {id: h, label: Handler returns, sub: CustomerInDB row}
-    - {id: rm, label: response_model, sub: CustomerOut check, accent: true}
-    - {id: out, label: JSON sent, sub: "id, name, email"}
+      - id: h
+        label: Your function
+        sub: CustomerInDB
+      - id: rm
+        label: response_model
+        sub: CustomerOut
+        accent: true
+      - id: out
+        label: JSON
+        sub: id, name, email
     edges:
-    - {from: h, to: rm, label: 5 fields}
-    - {from: rm, to: out, label: strips secrets}
+      - from: h
+        to: rm
+        label: 5 fields
+      - from: rm
+        to: out
+        label: 3 fields
   predict:
-  - prompt: "A route sets `response_model=CustomerOut` (`id`, `email`) and its handler returns a `CustomerInDB` object with `id`, `email`, and `password_hash`. Which keys reach the client?"
-    choices:
-    - "`id` and `email` only"
-    - "`id`, `email`, and `password_hash`"
-    - "Only `id`"
-    - "None; FastAPI fails with 500 on extra fields"
-    answer: 0
-    reveal: "By default Pydantic ignores extra attributes when validating into `CustomerOut`. FastAPI serializes only the fields declared on `CustomerOut`, so `id` and `email` go out and `password_hash` is stripped."
-
+    - prompt: A route has `response_model=CustomerOut`, and this class has the fields `id` and `email`. The function returns an object with `id`, `email` and `password_hash`. What does the client get?
+      choices:
+        - Only `id` and `email`
+        - '`id`, `email` and `password_hash`'
+        - Only `id`
+        - Nothing, FastAPI answers with 500 because of the extra field
+      answer: 0
+      reveal: FastAPI sends only the fields of `CustomerOut`. An extra field is no error, it is removed.
 real_life:
   use: |-
-    Set `response_model` (or a strict return type annotation) on **every route** that returns domain records, including internal admin and debug endpoints. Keep secret fields confined to `InDB` and never place them on a shared `Base` class.
+    Set `response_model` for every route that returns stored data, also for internal ones. Instead, you can also write the class as the return type of the function.
 
-    `response_model` does not validate incoming request bodies, and it does not run if your handler returns a raw `Response` or `StreamingResponse` directly. Validate input with `Create` or `Update` schemas at the boundary.
+    Know the limits. It doesn't check the data that a client sends; a `Create` or `Update` class does that. And it doesn't run if your function returns a `Response` object directly.
   story:
     label: illustrative
     text: |-
-      In an illustrative incident, an internal support route returned the stored user record directly for a debug view without a `response_model`. When a mobile client later reused that route to show account details, `password_hash` and internal risk notes shipped over the wire.
+      A company had an internal route for its support team. It returned the complete user, without a `response_model`. Later, the mobile app used the same route to show the profile.
 
-      Adding a dedicated `Out` schema built from a secret-free base removed the extra keys in one change without touching database queries.
-
-engineer_note: 'Declare `response_model` on every route, even internal ones. Secrets placed on a shared base class are the usual leak.'
-
+      Now the password hash and internal notes were sent to every phone. The app didn't show them, so nobody noticed at first. The team added an `Out` class, and the fields disappeared.
+engineer_note: Set `response_model` for every route that returns stored data. The most common mistake is a secret field in the class from which `Out` inherits.
 checks:
-- prompt: "You write `class UserInDB(BaseModel): id: int; email: str; password_hash: str` and then `class UserOut(UserInDB): pass` with `response_model=UserOut`. Which fields reach the client?"
-  choices:
-  - "Only `id` and `email`"
-  - "All three fields, including `password_hash`"
-  - "None; FastAPI rejects `UserInDB` subclasses"
-  answer: 1
-  explanation: "A `UserOut` name sounds safe, which is the trap. Inheriting from `UserInDB` copies every field onto `UserOut`, so `password_hash` passes right through the filter."
-- prompt: "Name the FastAPI path decorator argument that validates and filters the returned object."
-  typed:
-    accept: ["^response_model$"]
-    show: "response_model"
-  explanation: "Passing `response_model=...` on `@app.get(...)` or `@app.post(...)` makes FastAPI validate and strip the returned value against that schema."
-
+  - prompt: '`class UserInDB(BaseModel)` has the fields `id`, `email` and `password_hash`. Then you write `class UserOut(UserInDB): pass` and use `response_model=UserOut`. Which fields does the client get?'
+    choices:
+      - Only `id` and `email`
+      - All three, also `password_hash`
+      - None, because FastAPI doesn't allow this inheritance
+    answer: 1
+    explanation: The name `UserOut` sounds safe, but the class inherits all fields from `UserInDB`. So `password_hash` is part of it and is sent.
+  - prompt: Which argument of `@app.get(...)` checks and filters the data that your function returns?
+    typed:
+      accept:
+        - ^response_model$
+      show: response_model
+    explanation: 'You pass a class: `response_model=UserOut`. FastAPI then sends only the fields of this class.'
 deck:
-- level: core
-  question: What does FastAPI's `response_model` do when a handler returns?
-  weak: It turns a dictionary into JSON.
-  s15: "It validates the return value against your output schema, converts types, documents the response in OpenAPI, and drops any fields not on that schema."
-  s45: |-
-    After your handler returns, FastAPI runs the returned dict or ORM object through the Pydantic schema given in `response_model`. That single step validates that required fields exist and strips extra attributes like `password_hash` before JSON is sent. If the handler returns invalid data that violates the output contract, FastAPI raises a server error instead of shipping bad output.
-  followup:
-    question: What happens if a handler returns a raw `JSONResponse` directly?
-    answer: FastAPI sends that `Response` straight to the client and skips `response_model` filtering and validation.
-- level: why
-  question: Why should `Out` and `InDB` share a clean `Base` instead of `Out` inheriting from `InDB`?
-  weak: Keeping classes flat is easier to read.
-  s15: "Any field on `InDB` is copied onto subclasses. Building both from a secret-free `Base` guarantees new secret columns never leak into responses."
-  s45: |-
-    If `UserOut` inherits from `UserInDB`, every field you add later for internal storage—like `password_hash`, `pin_hash`, or `fraud_notes`—automatically becomes part of the public `UserOut` schema. Separating them under a secret-free `Base` gives you dry field definitions while forcing an explicit decision before exposing anything new.
-  followup:
-    question: Can you use `Field(exclude=True)` instead of a separate `Out` schema?
-    answer: It works on a single field, but mixing stored and public fields on one model makes accidental exposure easy if a flag is forgotten.
-- level: tradeoff
-  question: What is the cost of `response_model`, and when do flags like `response_model_exclude_unset` help?
-  weak: It adds extra lines of code.
-  s15: "If you already construct and return a `CustomerOut` instance, FastAPI validates the data twice. `response_model_exclude_unset=True` drops defaulted fields so PATCH or sparse responses stay small."
-  s45: |-
-    By default `response_model` re-validates whatever your handler returns, even if the handler already built a Pydantic model. Returning a plain `InDB` object or dict avoids doing that check twice in Python. Setting `response_model_exclude_unset=True` omits fields the data did not explicitly populate, though clients must not assume defaulted keys are always present.
-  followup:
-    question: When does FastAPI prefer `response_model` over a `-> MyOut` return annotation?
-    answer: "`response_model` wins when both are set, which lets a handler's return annotation stay `Any` or `InDB` for type checkers."
-
+  - level: core
+    question: What does FastAPI's `response_model` do when a handler returns?
+    weak: It turns a dictionary into JSON.
+    s15: It validates the return value against your output schema, converts types, documents the response in OpenAPI, and drops any fields not on that schema.
+    s45: After your handler returns, FastAPI runs the returned dict or ORM object through the Pydantic schema given in `response_model`. That single step validates that required fields exist and strips extra attributes like `password_hash` before JSON is sent. If the handler returns invalid data that violates the output contract, FastAPI raises a server error instead of shipping bad output.
+    followup:
+      question: What happens if a handler returns a raw `JSONResponse` directly?
+      answer: FastAPI sends that `Response` straight to the client and skips `response_model` filtering and validation.
+  - level: why
+    question: Why should `Out` and `InDB` share a clean `Base` instead of `Out` inheriting from `InDB`?
+    weak: Keeping classes flat is easier to read.
+    s15: Any field on `InDB` is copied onto subclasses. Building both from a secret-free `Base` guarantees new secret columns never leak into responses.
+    s45: If `UserOut` inherits from `UserInDB`, every field you add later for internal storage—like `password_hash`, `pin_hash`, or `fraud_notes`—automatically becomes part of the public `UserOut` schema. Separating them under a secret-free `Base` gives you dry field definitions while forcing an explicit decision before exposing anything new.
+    followup:
+      question: Can you use `Field(exclude=True)` instead of a separate `Out` schema?
+      answer: It works on a single field, but mixing stored and public fields on one model makes accidental exposure easy if a flag is forgotten.
+  - level: tradeoff
+    question: What is the cost of `response_model`, and when do flags like `response_model_exclude_unset` help?
+    weak: It adds extra lines of code.
+    s15: If you already construct and return a `CustomerOut` instance, FastAPI validates the data twice. `response_model_exclude_unset=True` drops defaulted fields so PATCH or sparse responses stay small.
+    s45: By default `response_model` re-validates whatever your handler returns, even if the handler already built a Pydantic model. Returning a plain `InDB` object or dict avoids doing that check twice in Python. Setting `response_model_exclude_unset=True` omits fields the data did not explicitly populate, though clients must not assume defaulted keys are always present.
+    followup:
+      question: When does FastAPI prefer `response_model` over a `-> MyOut` return annotation?
+      answer: '`response_model` wins when both are set, which lets a handler''s return annotation stay `Any` or `InDB` for type checkers.'
 docs_card:
   title: FastAPI & Pydantic Response Schemas
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "@app.get(path, *, response_model=..., status_code=..., response_model_exclude_unset=False)"
-    params:
-    - name: response_model
-      meaning: Output schema used to filter, convert, and validate the returned data.
-    - name: status_code
-      meaning: Default HTTP status code for successful responses (for example 201 on POST create).
-    - name: response_model_exclude_unset
-      meaning: Omit fields that were not explicitly set when serializing the model.
-    gotcha: "`response_model` filters AND validates; inherit `Out` from a secret-free base."
-    url: https://fastapi.tiangolo.com/tutorial/response-model/
-  - signature: "pydantic.Field(default=..., *, ge, le, min_length, max_length, pattern, exclude)"
-    params:
-    - name: ge / le
-      meaning: Inclusive lower and upper numeric bounds checked on inbound validation.
-    - name: pattern
-      meaning: Regular expression that a string value must match.
-    - name: exclude
-      meaning: When True, omits the field during model serialization.
-    gotcha: "`exclude=True` hides a field on serialization, but keeping a separate `Out` class is safer."
-    url: https://pydantic.dev/docs/validation/latest/api/pydantic/fields/
-  - signature: "BaseModel.model_validate(obj, *, strict=None, extra=None, from_attributes=None)"
-    params:
-    - name: from_attributes
-      meaning: Read attribute values from ORM objects or dataclasses, not only dicts.
-    - name: strict
-      meaning: Disable type coercion when True.
-    gotcha: "Set `from_attributes=True` in `model_config` when returning ORM instances."
-    url: https://pydantic.dev/docs/validation/latest/api/pydantic/base_model/
-  - signature: "ConfigDict(extra='ignore' | 'forbid' | 'allow', from_attributes=...)"
-    params:
-    - name: extra
-      meaning: Controls unknown keys ('ignore' drops them, 'forbid' raises ValidationError, 'allow' keeps them).
-    gotcha: "Default `extra` in Pydantic v2 is `'ignore'`, which is why response filtering drops unlisted fields."
-    url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
-  - signature: "HTTPException(status_code, detail=None, headers=None)"
-    params:
-    - name: status_code
-      meaning: HTTP error status code returned to the client (such as 404 or 422).
-    - name: detail
-      meaning: JSON-serializable payload placed under `detail` in the error body.
-    gotcha: "`detail` goes straight to the client; never put stack traces or internal secrets in it."
-    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
-  - signature: "response: Response  ->  response.headers['Location'] = f'/items/{item_id}'"
-    params:
-    - name: response
-      meaning: FastAPI-injected `Response` object used to attach headers while keeping `response_model`.
-    gotcha: "Mutating `response.headers` avoids returning a raw `Response` that bypasses `response_model`."
-    url: https://fastapi.tiangolo.com/advanced/response-headers/
-
+    - signature: '@app.get(path, *, response_model=..., status_code=..., response_model_exclude_unset=False)'
+      params:
+        - name: response_model
+          meaning: The class that filters and checks the returned data.
+        - name: status_code
+          meaning: The status code for success, for example 201 after creating something.
+        - name: response_model_exclude_unset
+          meaning: If `True`, fields that were never set are missing in the answer.
+      gotcha: It filters and also checks. If a required field is missing, the client gets a 500.
+      url: https://fastapi.tiangolo.com/tutorial/response-model/
+    - signature: pydantic.Field(default=..., *, ge, le, min_length, max_length, pattern, exclude)
+      params:
+        - name: ge / le
+          meaning: The smallest and the largest allowed value. `ge` means greater or equal, `le` means less or equal.
+        - name: pattern
+          meaning: A regular expression (a pattern for text) that the value must match.
+        - name: exclude
+          meaning: If `True`, the field is missing when the object is converted to JSON.
+      gotcha: '`exclude=True` hides a field, but a separate `Out` class is safer.'
+      url: https://pydantic.dev/docs/validation/latest/api/pydantic/fields/
+    - signature: BaseModel.model_validate(obj, *, strict=None, extra=None, from_attributes=None)
+      params:
+        - name: from_attributes
+          meaning: Also accepts objects with attributes, for example a row from a database library.
+        - name: strict
+          meaning: If `True`, types are not converted. The text "5" is then not accepted as a number.
+      gotcha: Set `from_attributes=True` in `model_config` if you return objects from a database library.
+      url: https://pydantic.dev/docs/validation/latest/api/pydantic/base_model/
+    - signature: ConfigDict(extra='ignore' | 'forbid' | 'allow', from_attributes=...)
+      params:
+        - name: extra
+          meaning: 'What happens to unknown fields: `''ignore''` removes them, `''forbid''` causes an error, `''allow''` keeps them.'
+      gotcha: '`''ignore''` is the default. That is why `response_model` can remove fields without an error.'
+      url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
+    - signature: HTTPException(status_code, detail=None, headers=None)
+      params:
+        - name: status_code
+          meaning: The status code that the client gets, for example 404.
+        - name: detail
+          meaning: The message for the client. It appears in the JSON under `detail`.
+      gotcha: The client sees `detail`. Never put internal information into it.
+      url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+    - signature: 'response: Response  ->  response.headers[''Location''] = f''/items/{item_id}'''
+      params:
+        - name: response
+          meaning: An object from FastAPI. You can use it to add headers, and `response_model` still works.
+      gotcha: If you return your own `Response` object instead, `response_model` is skipped.
+      url: https://fastapi.tiangolo.com/advanced/response-headers/
 resources:
-- title: 'FastAPI docs, "Response Model - Return Type" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/response-model/
-  kind: docs
-  level: beginner
-  minutes: 10
-- title: 'Pydantic API docs, "Configuration" (undated page, read 16 Dec 2026)'
-  url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
-  kind: docs
-  level: beginner
-  minutes: 6
-
+  - title: FastAPI docs, "Response Model - Return Type" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/response-model/
+    kind: docs
+    level: beginner
+    minutes: 10
+  - title: Pydantic API docs, "Configuration" (undated page, read 16 Dec 2026)
+    url: https://pydantic.dev/docs/validation/latest/api/pydantic/config/
+    kind: docs
+    level: beginner
+    minutes: 6
 deeper:
-  summary: Return annotations vs `response_model`, validating twice, and `exclude_unset`.
+  summary: The return type instead of `response_model`, and why you shouldn't create the `Out` object yourself.
   minutes: 3
   text: |-
-    **Return annotations.** In modern FastAPI you can write `async def get_customer(...) -> CustomerOut:`. If your function returns a `CustomerInDB`, static type checkers will warn unless the return type allows it, so `response_model=CustomerOut` lets your Python return annotation stay accurate without leaking fields.
+    **Return type.** You can also write `async def get_customer(...) -> CustomerOut:`. FastAPI uses this type as a filter too.
 
-    **Validating twice.** Constructing `CustomerOut(...)` inside your handler and also declaring `response_model=CustomerOut` runs Pydantic validation twice on the same fields. Returning the `CustomerInDB` row or a plain dict directly lets FastAPI validate and filter once at the serialization boundary.
+    But if your function really returns a `CustomerInDB`, tools that check types will complain. In this case, use `response_model`.
 
+    **Checked twice.** If you create `CustomerOut(...)` in your function and also set `response_model`, the same data is checked twice. Return the stored object or a dict instead. Then FastAPI checks it only once.
 practice:
   signals:
-  - when: 'route decorator has no `response_model` or return schema'
-    think: output is unfiltered
-  - when: '`class XOut(XInDB)` in a schema file'
-    think: secret fields inherited
-  - when: 'handler returns raw `dict` from storage or DB row'
-    think: no field filter
-  - when: '`POST` creation route returns 200 without `Location`'
-    think: should be 201 + Location
-  patterns: [api-contracts-encoding-evolution]
-  asked: [lab-response-model-wallet, lab-response-model-pr-clinic]
+    - when: route decorator has no `response_model` or return schema
+      think: output is unfiltered
+    - when: '`class XOut(XInDB)` in a schema file'
+      think: secret fields inherited
+    - when: handler returns raw `dict` from storage or DB row
+      think: no field filter
+    - when: '`POST` creation route returns 200 without `Location`'
+      think: should be 201 + Location
+  patterns:
+    - api-contracts-encoding-evolution
+  asked:
+    - lab-response-model-wallet
+    - lab-response-model-pr-clinic
   first: lab-response-model-wallet
   labs:
     transfer: lab-response-model-wallet
@@ -279,10 +306,10 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A profile route returns the database row as it is. Nobody noticed, because the app only shows the email, but the JSON also carried the password hash and an admin flag.
+      The profile page of an app shows only the email address. But the JSON behind it contains the complete row, with the password hash and the field `is_admin`. Nobody noticed, because the app doesn't show them.
 
-      The program below serves the same row twice, with and without a response model.
-  goal: Fetch the same row from two routes and compare which fields reach the client.
+      The program returns the same row twice, once without and once with a `response_model`.
+  goal: Compare which fields the client gets from the two routes.
   code: |-
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -311,48 +338,70 @@ worked_scenario:
         return {"without_model": sorted(leaked),
                 "with_model": sorted(filtered)}
   walkthrough:
-  - line: 5
-    note: "`UserOut` lists only what the client should see: `id` and `email`."
-  - line: 14
-    note: With no response model, FastAPI sends every key of the dict it gets back.
-  - line: 17
-    note: "`response_model=UserOut` validates the return value against `UserOut` and drops every other field."
-  - line: 25
-    note: Without the model the client gets four fields, `password_hash` and `is_admin` included. With it, only `email` and `id`.
+    - line: 5
+      note: '`UserOut` contains only the two fields that the client may see.'
+    - line: 14
+      note: Without a `response_model`, FastAPI sends everything that the function returns.
+    - line: 17
+      note: With `response_model=UserOut`, FastAPI removes every field that is not in `UserOut`.
+    - line: 25
+      note: 'First route: four fields, also `password_hash`. Second route: only `email` and `id`.'
 practice_scenario:
   domain: staff directory
   story:
     label: illustrative
-    text: |-
-      A staff directory API returns rows from the HR table, which also holds salaries. The team wants a filter that behaves like its response model, where every field is optional and defaults to `None`.
+    text: A company has a list of its employees. The table also contains the salaries. The API needs a filter that returns only the allowed fields.
   task: |-
-    Write `public_fields(row, fields)`. `fields` is the list of field names the response may show.
+    Write `public_fields(row, fields)`. `row` is a dict with one employee, and `fields` is the list of allowed field names.
 
-    Return a dict with exactly those fields. Like an optional field with a default of `None`, a field missing from `row` comes back as `None`. Every other key of `row` is left out.
+    Return a new dict that contains exactly these fields. If a field is missing in `row`, its value is `None`. All other fields of `row` are ignored.
 
-    A required field in a real response model is different: if it's missing, FastAPI raises an error and the client gets a 500.
+    (In a real `response_model`, a missing field is only allowed if it is optional. If a required field is missing, the client gets a 500.)
   function:
     name: public_fields
-    params: [row, fields]
+    params:
+      - row
+      - fields
   starter: |-
     def public_fields(row, fields):
         return dict(row)
   tests:
-  - name: a salary is left out
-    args: [{"name": "Lee", "team": "Ops", "salary": 91000}, ["name", "team"]]
-    expected: {"name": "Lee", "team": "Ops"}
-  - name: a row in another order gives the same fields
-    args: [{"team": "Ops", "name": "Lee"}, ["name", "team"]]
-    expected: {"name": "Lee", "team": "Ops"}
-  - name: a missing field is None
-    args: [{"name": "Lee"}, ["name", "team"]]
-    expected: {"name": "Lee", "team": null}
-  - name: no fields gives an empty dict
-    args: [{"name": "Lee", "salary": 91000}, []]
-    expected: {}
+    - name: a salary is left out
+      args:
+        - name: Lee
+          team: Ops
+          salary: 91000
+        - - name
+          - team
+      expected:
+        name: Lee
+        team: Ops
+    - name: a row in another order gives the same fields
+      args:
+        - team: Ops
+          name: Lee
+        - - name
+          - team
+      expected:
+        name: Lee
+        team: Ops
+    - name: a missing field is None
+      args:
+        - name: Lee
+        - - name
+          - team
+      expected:
+        name: Lee
+        team: null
+    - name: no fields gives an empty dict
+      args:
+        - name: Lee
+          salary: 91000
+        - []
+      expected: {}
   hints:
-  - Loop over `fields`, not over `row`, so only listed fields can appear.
-  - "`row.get(name)` gives `None` for a missing key."
+    - Loop over `fields`, not over `row`. Then no other field can get into the result.
+    - '`row.get(name)` returns `None` if the key doesn''t exist.'
   solution: |-
     def public_fields(row, fields):
         return {name: row.get(name) for name in fields}
