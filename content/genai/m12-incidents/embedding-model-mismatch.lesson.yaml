@@ -1,59 +1,82 @@
 id: genai-m12-embedding-model-mismatch
 track: genai
 module: genai-m12
-title: 'Incident: queries and documents embedded by different models'
-summary: An index built with one embedding model was queried with another. The vectors had the same length, so nothing failed, but search returned the wrong documents.
+title: 'Incident: the search returns wrong documents after an update'
+summary: The documents were embedded with one model and the questions with another. There was no error, but the search results were wrong.
 tier: B
 level: builder
 position: 2
 minutes: 7
-prereqs: [genai-m5-vector-search]
+prereqs:
+  - genai-m5-vector-search
 as_of: 2026-12
 sources:
-- title: 'MongoDB docs, "Migrate to a New Embedding Model - Voyage AI by MongoDB - MongoDB Docs" (undated page, read 17 Dec 2026)'
-  url: https://www.mongodb.com/docs/voyageai/tutorials/migrate-embedding-model/
-- title: 'Microsoft Learn, "Generate Embeddings - Azure AI Search" (updated 2 Jul 2026)'
-  url: https://learn.microsoft.com/en-my/Azure/search/vector-search-how-to-generate-embeddings
-
-question: After an upgrade, your RAG bot answers refund questions with the shipping-delay article. Every request returns 200, and the vectors are the same length as before. What changed?
-
+  - title: MongoDB docs, "Migrate to a New Embedding Model - Voyage AI by MongoDB - MongoDB Docs" (undated page, read 17 Dec 2026)
+    url: https://www.mongodb.com/docs/voyageai/tutorials/migrate-embedding-model/
+  - title: Microsoft Learn, "Generate Embeddings - Azure AI Search" (updated 2 Jul 2026)
+    url: https://learn.microsoft.com/en-my/Azure/search/vector-search-how-to-generate-embeddings
+question: After an update, your bot answers questions about refunds with an article about late parcels. There is no error, and the vectors have the same length as before. What went wrong?
 idea:
   text: |-
-    An embedding model turns text into a vector, and each model places meanings in its own space. MongoDB's migration guide says embeddings from different models aren't comparable, even when they have the same number of dimensions.
+    The search compares the vector of the question with the vectors of the documents. This works only if both come from the **same embedding model**.
 
-    So the model that embeds a query must be the model that embedded the documents.
+    Each model arranges meanings in its own way. In model A, the first number may be high for texts about refunds. In model B, the first number may stand for something completely different.
 
-    Say the query code moves to a new model while the index stays on the old one. Cosine similarity still returns numbers, but they are unreliable. Retrieval gets worse, and nothing raises an error.
+    In this incident, the update changed the model for the questions, but the stored documents still had the vectors of the old one. The cosine similarity can still be calculated, because the lengths are equal. But the result has no meaning, and no error is raised.
 
-    The fix is to store which model built the index, check it on every query, and re-embed the whole corpus when the model changes.
+    **The fix:**
+
+    - Store the name of the model together with the index
+    - Compare it with the model of each question
+    - When you change the model, embed all documents again
   figure:
     kind: flow
-    alt: "Documents are embedded by model A into the index. A query embedded by model B is compared with them and returns the wrong document. A query embedded by model A returns the right one."
+    alt: Documents are embedded by model A into the index. A query embedded by model B is compared with them and returns the wrong document. A query embedded by model A returns the right one.
     caption: Only vectors from the same model can be compared.
     nodes:
-    - {id: docs, label: documents, sub: embedded by A}
-    - {id: index, label: index, sub: model A vectors}
-    - {id: qb, label: query by B, sub: same length}
-    - {id: qa, label: query by A, accent: true}
+      - id: docs
+        label: Documents
+        sub: embedded with A
+      - id: index
+        label: Index
+        sub: vectors of model A
+      - id: qb
+        label: Question with B
+        sub: same length
+      - id: qa
+        label: Question with A
+        accent: true
     edges:
-    - {from: docs, to: index}
-    - {from: qb, to: index, label: wrong match}
-    - {from: qa, to: index, label: right match}
-
+      - from: docs
+        to: index
+      - from: qb
+        to: index
+        label: wrong result
+      - from: qa
+        to: index
+        label: right result
 analogy:
-  text: |-
-    Two libraries both shelve books by number, but each uses its own numbering. A call number from one library points to a real shelf in the other, just not to your book.
-  breaks: A librarian would notice the label is from another library. A vector carries no label, so your code has to keep the model name next to it.
-
+  text: Two libraries give each book a number, but each library uses its own system. With the number from library A, you also find a book in library B. But it is a different book.
+  breaks: A librarian would see that the number belongs to another library. A vector is only a list of numbers, so your code must store the name of its model.
 example:
   text: |-
-    Save the model name with the index, and refuse a query from any other model. When you change models, re-embed every document into a new index. Then switch queries to it in one step.
+    Here is a small example. Two models count the same three words, but in a different order:
 
-    Azure AI Search's guide gives the same rule: use the same embedding model for indexing and for queries.
+    - Model A: [refund, late, login]
+    - Model B: [login, refund, late]
+
+    For the question "where is my refund":
+
+    - Model A returns [1, 0, 0].
+    - Model B returns [0, 1, 0].
+
+    The article about late parcels was stored with model A as [0, 1, 0]. This is exactly the vector that model B returns for the refund question. So the similarity is 1.0, and the wrong article wins.
+
+    The code below prevents this. It compares the names of the models before it searches.
   figure:
     kind: code
-    alt: "A search function first compares the query model with the model saved for the index and raises an error if they differ. Only then does it embed the query and search."
-    caption: Check the model before you search.
+    alt: A search function first compares the query model with the model saved for the index and raises an error if they differ. Only then does it embed the query and search.
+    caption: Compare the names of the models before the search.
     lang: python
     code: |-
       INDEX_MODEL = load_index_meta()["model"]
@@ -64,116 +87,115 @@ example:
                   f"index uses {INDEX_MODEL}, not {model}")
           vector = embed(question, model=model)
           return index.query(vector, top_k=5)
-
 visual:
-  intro: The worked program below builds a help-centre index with stand-in model a, then asks "where is my refund" with each model.
+  intro: The program at the end of this lesson asks this question three times.
   figure:
     kind: table
-    alt: "A query embedded by model b returns the delays article with no error. A query embedded by model a returns the refunds article. With the guard on, the model b query is refused."
-    caption: The wrong model gives a wrong answer, not an error.
+    alt: A query embedded by model b returns the delays article with no error. A query embedded by model a returns the refunds article. With the guard on, the model b query is refused.
+    caption: The wrong model gives a wrong article, not an error.
     tables:
-    - title: one question, index built with model a
-      columns: [query, top article]
-      highlight: [top article]
-      rows:
-      - cells: ["embedded by model b", "delays (wrong)"]
-      - cells: ["embedded by model a", "refunds"]
-      - cells: ["model b, with the guard", "refused: index uses model_a"]
+      - title: one question, index built with model A
+        columns:
+          - question
+          - best article
+        highlight:
+          - best article
+        rows:
+          - cells:
+              - embedded with model B
+              - delays (wrong)
+          - cells:
+              - embedded with model A
+              - refunds
+          - cells:
+              - model B, with the check
+              - 'refused: index uses model_a'
   predict:
-  - prompt: Both stand-in models return vectors of length 3. What happens when the model b query is compared with the model a index?
-    choices:
-    - Python raises an error because the models differ
-    - Cosine runs and returns the wrong article
-    - The search returns no results
-    answer: 1
-    reveal: The lengths match, so the maths works. Nothing in a vector says which model made it, so only a check you write can catch the mix-up.
-  - prompt: The team switches to a new model with the same number of dimensions. What must happen to the stored vectors?
-    choices:
-    - Nothing, because the dimensions match
-    - Re-embed every document with the new model
-    - Re-embed only the documents added since the switch
-    answer: 1
-    reveal: MongoDB's guide says to regenerate the corpus even when the dimensions match, because query embeddings must come from the same model as stored ones.
-
+    - prompt: Both models return vectors with 3 numbers. What happens when you compare a question from model B with an index from model A?
+      choices:
+        - Python raises an error because the models are different
+        - The similarity is calculated, and the wrong article is returned
+        - The search returns no result
+      answer: 1
+      reveal: The lengths are equal, so the calculation works. A vector doesn't contain the name of its model. Only a check in your code finds the error.
+    - prompt: The team changes to a new model that returns vectors of the same length. What must happen with the stored vectors?
+      choices:
+        - Nothing, because the length is the same
+        - Embed all documents again with the new model
+        - Embed only the documents that were added after the change
+      answer: 1
+      reveal: All documents must be embedded again. The same length doesn't mean that the numbers have the same meaning.
 real_life:
-  use: |-
-    Keep the embedding model's name and version with every index, and log it with every query. Treat a model change as a migration: build a new index, re-embed everything, run your retrieval evals, then switch.
-
-    MongoDB's guide notes that its voyage-4 series models make comparable embeddings, yet it still recommends re-embedding the corpus when you move between them. Check the provider's docs before you skip a re-index.
+  use: 'Store the name and version of the embedding model with each index. Treat a new model like a move to another house: build a new index, embed all documents, test the search, and then switch all questions to the new index at once.'
   story:
     label: illustrative
     text: |-
-      A support bot's team upgraded its embedding SDK, and the default model changed with it. The index was months old.
+      A team updated the library for its embedding model, and the default model in it had changed. The index was several months old.
 
-      Answers got worse, but no alert fired, because every search succeeded. A retrieval eval caught it a week later, and the team rebuilt the index with the new model.
-
-engineer_note: Store the embedding model name with the index and check it on every query. A model change is a re-index, not a config edit.
-
+      The answers got worse, but there was no alert, because every search worked without an error. One week later, an eval found the problem. The team built the index again.
+engineer_note: Store the name of the embedding model with the index, and check it for each question. A new model means that you have to build a new index.
 checks:
-- prompt: Why doesn't a query from a different embedding model raise an error when the dimensions match?
-  choices:
-  - The database converts it to the right model
-  - A vector is just numbers, so cosine can be computed between any two vectors of the same length
-  - Embedding models all share one space
-  answer: 1
-  explanation: The maths only needs equal lengths. Different models place meanings in different spaces, so the score is computed but can't be trusted.
-- prompt: You switch to a new embedding model. What is the safe plan?
-  choices:
-  - Embed new documents with the new model and keep the old vectors
-  - Re-embed the whole corpus into a new index, test it, then switch queries to it
-  - Keep the old model for queries and the new one for documents
-  answer: 1
-  explanation: Mixing models in one index, or between queries and documents, breaks comparisons. Rebuild the index and switch queries at the same time.
-
+  - prompt: Why is there no error when the question was embedded with another model of the same length?
+    choices:
+      - The database converts the vector to the right model
+      - A vector is only a list of numbers, so the similarity can always be calculated if the length is equal
+      - All embedding models use the same meaning for each number
+    answer: 1
+    explanation: The cosine similarity only needs two lists of the same length. It can't know that the numbers have a different meaning.
+  - prompt: You change to a new embedding model. What is the safe way?
+    choices:
+      - Embed new documents with the new model and keep the old vectors
+      - Embed all documents into a new index, test it, and then switch the questions to it
+      - Use the old model for questions and the new one for documents
+    answer: 1
+    explanation: All vectors that are compared must come from the same model. So build a complete new index, test it, and then switch.
 deck:
-- level: core
-  question: Why must queries and documents use the same embedding model?
-  weak: Because the vectors must be the same length.
-  s15: Each model places meanings in its own vector space, so similarity is only meaningful between vectors from the same model, even when the lengths match.
-  s45: |-
-    An embedding model maps text to a point in a space that it learned. Two models with the same number of dimensions still use those dimensions differently, so a query vector from one compared with document vectors from the other gives scores that look normal but are unreliable. Search then returns worse documents with no error. Store the model name with the index, check it on every query, and re-embed the corpus when you change models.
-  followup:
-    question: How would you catch this in production?
-    answer: Log the model name with each query and alert on a mismatch, and run a small retrieval eval with known answers after every deploy.
-- level: tradeoff
-  question: Re-embedding a large corpus is expensive. What does a safe model migration look like?
-  weak: Embed new documents with the new model and leave the old ones.
-  s15: Build a second index with the new model, backfill it, evaluate it, then switch queries over in one step and keep the old index for rollback.
-  s45: |-
-    A mixed index compares vectors from two spaces, so a gradual change is not safe inside one index. Build a new index alongside the old one and re-embed every document into it, which costs embedding calls and storage for a while. Run your retrieval evals against both. Then switch the query model and the index together, and keep the old index until you are sure you won't roll back.
-  followup:
-    question: Can two models ever share an index?
-    answer: Assume not. MongoDB documents its voyage-4 series as comparable, but even there it recommends regenerating the corpus when you migrate.
-
+  - level: core
+    question: Why must queries and documents use the same embedding model?
+    weak: Because the vectors must be the same length.
+    s15: Each model places meanings in its own vector space, so similarity is only meaningful between vectors from the same model, even when the lengths match.
+    s45: An embedding model maps text to a point in a space that it learned. Two models with the same number of dimensions still use those dimensions differently, so a query vector from one compared with document vectors from the other gives scores that look normal but are unreliable. Search then returns worse documents with no error. Store the model name with the index, check it on every query, and re-embed the corpus when you change models.
+    followup:
+      question: How would you catch this in production?
+      answer: Log the model name with each query and alert on a mismatch, and run a small retrieval eval with known answers after every deploy.
+  - level: tradeoff
+    question: Re-embedding a large corpus is expensive. What does a safe model migration look like?
+    weak: Embed new documents with the new model and leave the old ones.
+    s15: Build a second index with the new model, backfill it, evaluate it, then switch queries over in one step and keep the old index for rollback.
+    s45: A mixed index compares vectors from two spaces, so a gradual change is not safe inside one index. Build a new index alongside the old one and re-embed every document into it, which costs embedding calls and storage for a while. Run your retrieval evals against both. Then switch the query model and the index together, and keep the old index until you are sure you won't roll back.
+    followup:
+      question: Can two models ever share an index?
+      answer: Assume not. MongoDB documents its voyage-4 series as comparable, but even there it recommends regenerating the corpus when you migrate.
 resources:
-- title: 'MongoDB docs, "Migrate to a New Embedding Model - Voyage AI by MongoDB - MongoDB Docs" (undated page, read 17 Dec 2026)'
-  url: https://www.mongodb.com/docs/voyageai/tutorials/migrate-embedding-model/
-  kind: docs
-  level: builder
-  minutes: 10
-- title: 'Microsoft Learn, "Generate Embeddings - Azure AI Search" (updated 2 Jul 2026)'
-  url: https://learn.microsoft.com/en-my/Azure/search/vector-search-how-to-generate-embeddings
-  kind: docs
-  level: builder
-  minutes: 10
-
+  - title: MongoDB docs, "Migrate to a New Embedding Model - Voyage AI by MongoDB - MongoDB Docs" (undated page, read 17 Dec 2026)
+    url: https://www.mongodb.com/docs/voyageai/tutorials/migrate-embedding-model/
+    kind: docs
+    level: builder
+    minutes: 10
+  - title: Microsoft Learn, "Generate Embeddings - Azure AI Search" (updated 2 Jul 2026)
+    url: https://learn.microsoft.com/en-my/Azure/search/vector-search-how-to-generate-embeddings
+    kind: docs
+    level: builder
+    minutes: 10
 deeper:
-  summary: Why the same length is not enough.
+  summary: Why a check of the length is not enough, and one exception.
   minutes: 2
   text: |-
-    The worked program uses two stand-in models that count the same three words in a different order. Real models differ far more, but the result is the same: each number means something only inside its own model's space.
+    **The length is not enough.** Many models return vectors of the same length, for example 1,024 numbers. So a wrong model can pass this check. Always compare the name and the version too.
 
-    That is why a length check alone, like the one in the practice, is not enough. Check the model name too.
+    **An exception.** Some providers offer several models whose vectors can be compared with each other. An example is the voyage-4 series.
+
+    But even then, MongoDB's guide recommends embedding all documents again. Read the documentation of the provider first.
 format: v3.1
 worked_scenario:
   domain: parcel delivery help centre
   story:
     label: illustrative
     text: |-
-      A parcel company indexed its help articles with one embedding model, then moved its query code to a newer model. The vectors had the same length, so nothing raised an error, but searches returned the wrong article.
+      A parcel company embedded its help articles with one model. Later the code for the questions used a newer model. The vectors had the same length, but the search returned the wrong article.
 
-      The program below asks one question with each model, then checks the index's model before it searches.
-  goal: "Query an index built with model a three times: with model b, with model a, and with model b behind a guard."
+      The program uses two very simple models that only count three words. It asks the same question three times.
+  goal: Search an index of model A with model B, with model A, and with model B plus a check.
   code: |-
     import math
     # Stand-in models: same 3 words, in different dimensions.
@@ -207,33 +229,39 @@ worked_scenario:
         return {"query with model b": top(question, model_b),
                 "query with model a": top(question, model_a),
                 "model b, guarded": top(question, model_b, True)}
-
   walkthrough:
-  - line: 2
-    note: "The two models are stand-ins that count three words. They return vectors of the same length, but each puts the words in a different order."
-  - line: 19
-    note: "The index is built once with `model_a`. Real indexes keep the vectors for months, long after the query code changes."
-  - line: 20
-    note: "Saving the model's name with the vectors lets the search code check it. Nothing in a list of numbers says which model made it."
-  - line: 23
-    note: "The guard compares names before searching, so a mixed-up query fails loudly instead of returning a wrong article."
-  - line: 30
-    note: "A model b query for a refund matches the delays article best. The lengths match, so cosine runs without an error."
-  - line: 32
-    note: "With model a the refunds article wins, and the guard refuses the model b query."
+    - line: 2
+      note: Both models count three words, but in a different order. So the lists have the same length, but a different meaning.
+    - line: 19
+      note: The index is built once with `model_a`. In a real app, it often stays the same for months.
+    - line: 20
+      note: The name of the model is stored with the vectors. The numbers alone don't show where they come from.
+    - line: 23
+      note: The check compares the names first. So a wrong model causes a clear message and not a wrong article.
+    - line: 30
+      note: With model B, the question about a refund finds the article about delays. The lengths are equal, so no error is raised.
+    - line: 32
+      note: With model A, the article about refunds wins. With the check, the question from model B is refused.
 practice_scenario:
   domain: museum audio guide search
   story:
     label: illustrative
     text: |-
-      A museum's audio guide finds the right gallery recording for a visitor's question. After a model upgrade, some questions played recordings from the wrong gallery.
-  task: |-
-    Write `search(index, query, k)`. `index` is `{"model": name, "rows": [[id, vector], ...]}` and `query` is `{"model": name, "vec": vector}`.
+      The audio guide of a museum finds the right recording for a question. After an update of the embedding model, it sometimes played a recording from another room.
 
-    Return `"model mismatch"` if the model names differ, and `"dimension mismatch"` if any row's vector has a different length from the query's. Otherwise return the ids of the `k` rows with the highest cosine similarity, best first. Break a tie by id, and score a zero vector as 0.
+      Write a search that checks the model and the length first.
+  task: |-
+    Write `search(index, query, k)`. `index` is `{"model": name, "rows": [[id, vector], ...]}`, and `query` is `{"model": name, "vec": vector}`.
+
+    If the names of the models are different, return `"model mismatch"`. If a vector in the index has a different length from the query vector, return `"dimension mismatch"`.
+
+    Otherwise return the IDs of the `k` rows with the highest cosine similarity, best first. If two are equal, sort them by ID. If a vector contains only zeros, its similarity is 0.
   function:
     name: search
-    params: [index, query, k]
+    params:
+      - index
+      - query
+      - k
   starter: |-
     import math
 
@@ -250,27 +278,113 @@ practice_scenario:
         ranked = sorted(index["rows"], key=score)
         return [row_id for row_id, _ in ranked[:k]]
   tests:
-  - name: the nearest row wins
-    args: [{"model": "m1", "rows": [["hall-1", [1, 0]], ["hall-2", [0, 1]], ["hall-3", [1, 1]]]}, {"model": "m1", "vec": [0, 2]}, 1]
-    expected: ["hall-2"]
-  - name: the top 2, best first
-    args: [{"model": "m1", "rows": [["hall-1", [1, 0]], ["hall-2", [0, 1]], ["hall-3", [1, 1]]]}, {"model": "m1", "vec": [2, 1]}, 2]
-    expected: ["hall-3", "hall-1"]
-  - name: another model is refused
-    args: [{"model": "m1", "rows": [["hall-1", [1, 0]]]}, {"model": "m2", "vec": [1, 0]}, 1]
-    expected: "model mismatch"
-  - name: a different length is refused
-    args: [{"model": "m1", "rows": [["hall-1", [1, 0]]]}, {"model": "m1", "vec": [1, 0, 0]}, 1]
-    expected: "dimension mismatch"
-  - name: a tie is broken by id
-    args: [{"model": "m1", "rows": [["b", [1, 0]], ["a", [2, 0]]]}, {"model": "m1", "vec": [1, 0]}, 2]
-    expected: ["a", "b"]
-  - name: a zero query scores every row 0
-    args: [{"model": "m1", "rows": [["b", [1, 0]], ["a", [0, 1]]]}, {"model": "m1", "vec": [0, 0]}, 2]
-    expected: ["a", "b"]
+    - name: the nearest row wins
+      args:
+        - model: m1
+          rows:
+            - - hall-1
+              - - 1
+                - 0
+            - - hall-2
+              - - 0
+                - 1
+            - - hall-3
+              - - 1
+                - 1
+        - model: m1
+          vec:
+            - 0
+            - 2
+        - 1
+      expected:
+        - hall-2
+    - name: the top 2, best first
+      args:
+        - model: m1
+          rows:
+            - - hall-1
+              - - 1
+                - 0
+            - - hall-2
+              - - 0
+                - 1
+            - - hall-3
+              - - 1
+                - 1
+        - model: m1
+          vec:
+            - 2
+            - 1
+        - 2
+      expected:
+        - hall-3
+        - hall-1
+    - name: another model is refused
+      args:
+        - model: m1
+          rows:
+            - - hall-1
+              - - 1
+                - 0
+        - model: m2
+          vec:
+            - 1
+            - 0
+        - 1
+      expected: model mismatch
+    - name: a different length is refused
+      args:
+        - model: m1
+          rows:
+            - - hall-1
+              - - 1
+                - 0
+        - model: m1
+          vec:
+            - 1
+            - 0
+            - 0
+        - 1
+      expected: dimension mismatch
+    - name: a tie is broken by id
+      args:
+        - model: m1
+          rows:
+            - - b
+              - - 1
+                - 0
+            - - a
+              - - 2
+                - 0
+        - model: m1
+          vec:
+            - 1
+            - 0
+        - 2
+      expected:
+        - a
+        - b
+    - name: a zero query scores every row 0
+      args:
+        - model: m1
+          rows:
+            - - b
+              - - 1
+                - 0
+            - - a
+              - - 0
+                - 1
+        - model: m1
+          vec:
+            - 0
+            - 0
+        - 2
+      expected:
+        - a
+        - b
   hints:
-  - "Check the model names first, then the lengths, and only then rank."
-  - "`zip` stops at the shorter vector, so a length mismatch gives a score instead of an error. Compare `len` yourself."
+    - First check the names, then the lengths. Only then calculate the similarities.
+    - '`zip` stops at the end of the shorter list, so there would be no error. Compare the lengths with `len`.'
   solution: |-
     import math
 

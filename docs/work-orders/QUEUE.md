@@ -10,6 +10,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 **Where we are (11 Dec 2026):** WO-01, WO-02, WO-03, WO-04, WO-05 done and merged. UI-2 part 1 built (sign-off pending). UI-2 part 1b built 11 Dec (owner's notes: connected mode bar, six equal set cards, problems drawer, hour pills, soft lesson screen instead of the hard lock for set/pattern problems). Next: UI-2 part 2; Antigravity does WO-06 (written); owner writes signals for hash map and stack (and the 8 M4 patterns after WO-06).
 **27 Dec 2026:** lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again: *implemented (Claude, `feat/open-lessons`)*, waiting for the owner (HANDOFF § 4.77).
 **27 Dec 2026:** DSA beginner audit + pilots (number programs split into digits, primes and GCD; Big-O): *implemented, then redone after owner feedback (Claude, `content/dsa-beginner-pilots`)*, all 49 read as a fresher; then all 49 rewritten or fixed; all 197 DSA questions rewritten too (`docs/dsa-question-audit.md`); **live on the study site 28 Dec**, PR #138 waits for its checks (HANDOFF § 4.78).
+**28 Dec 2026:** GenAI for a fresher of 18+ (63 lessons, 14 module summaries, 11 questions): *implemented (Claude, `content/genai-beginner`)*, local only, waits for the owner's yes to push and go live (HANDOFF § 4.79).
 
 **How status is kept:** every step gets one line here the same day: *implemented (who, commit)* → *reviewed (verdict)* → *merged (commit)* → *owner signed off*. A new agent should never have to guess.
 

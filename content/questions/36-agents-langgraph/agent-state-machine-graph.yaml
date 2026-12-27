@@ -4,39 +4,44 @@ citadel_id: ai_resume
 brick_layer: 5
 runner_type: python_practical
 concept:
-  problem_it_solves: How do agentic orchestration frameworks like LangGraph and CrewAI
-    coordinate multi-step LLM workflows without fragile if-else spaghetti? By modeling
-    execution as a directed cyclic StateGraph, shared state dictionaries flow through
-    node functions, while conditional routing edges dynamically inspect output state
-    to steer control flow or terminate safely.
-  brute_force: Hardcoded sequential script execution that cannot handle non-linear
-    branching, human-in-the-loop validation, or cyclical agent retries.
+  problem_it_solves: "An agent with many steps quickly becomes a long list of nested `if` statements. Libraries such as LangGraph describe it as a graph: **nodes** do the work, and **edges** define which node comes next."
+  brute_force: "Write all steps one after another in one function. Then it is difficult to add branches, to repeat a step or to test a single one."
   brute_force_complexity: O(N) rigid script execution that breaks on unpredictable
     LLM outputs.
-  key_insight: Separating state mutation (nodes) from control routing (conditional
-    edges) allows deterministic testing of agent workflows with strict step budgets.
+  key_insight: "Separate two tasks. A node changes the **state** (the data that all nodes share). An edge only decides which node is next. A maximum number of steps ensures that the loop always ends."
   real_world: LangGraph multi-agent customer support routers, Drizz autonomous mobile
     test agents, and LangChain graph executors.
 statement:
-  clean: "Implement a finite state machine workflow engine with nodes and conditional\
-    \ edges:\n`run_state_graph(self, initial_state: dict, max_steps: int = 10) ->\
-    \ dict`.\n\nThe workflow models an agentic customer support router across 4 nodes:\n\
-    - `'classifier'`: Inspects `state['query']`.\n  - If query contains `'refund'`\
-    \ (case-insensitive), set `state['intent'] = 'billing'`.\n  - If query contains\
-    \ `'reset'` (case-insensitive), set `state['intent'] = 'auth'`.\n  - Otherwise,\
-    \ set `state['intent'] = 'general'`.\n  - Append `'classified'` to `state['log']`.\n\
-    - `'billing_agent'`: Appends `'billing_resolved'` to `state['log']`, sets `state['resolved']\
-    \ = True`.\n- `'auth_agent'`: Appends `'auth_resolved'` to `state['log']`, sets\
-    \ `state['resolved'] = True`.\n- `'general_agent'`: Appends `'general_resolved'`\
-    \ to `state['log']`, sets `state['resolved'] = True`.\n\nConditional Edge Rules:\n\
-    1. Start node is `'classifier'`.\n2. After `'classifier'`:\n   - If `state['intent']\
-    \ == 'billing'` -> route to `'billing_agent'`.\n   - If `state['intent'] == 'auth'`\
-    \ -> route to `'auth_agent'`.\n   - If `state['intent'] == 'general'` -> route\
-    \ to `'general_agent'`.\n3. After any agent node (`billing_agent`, `auth_agent`,\
-    \ `general_agent`) -> route to `'__end__'`.\n\nTermination & Guard:\n- Stop execution\
-    \ when current node is `'__end__'` or when steps executed reaches `max_steps`.\n\
-    - Return a dictionary:\n  `{'final_state': state, 'visited_nodes': visited_nodes,\
-    \ 'status': 'completed' | 'max_steps_exceeded'}`."
+  clean: |
+    Write a small **state machine workflow engine** with nodes and **conditional edges** (connections where a condition decides which node is next). It sends a support request to the right agent.
+
+    `run_state_graph(self, initial_state, max_steps=10)`
+
+    `initial_state` is a dict with the keys `query` (the text of the customer) and `log` (a list).
+
+    **The nodes:**
+
+    - `'classifier'` reads `state['query']`, ignoring upper and lower case. It sets `state['intent']` (what the customer wants):
+      - The text contains `'refund'`: `'billing'`
+      - Otherwise, it contains `'reset'`: `'auth'`
+      - Otherwise: `'general'`
+
+      Then it adds `'classified'` to `state['log']`.
+    - `'billing_agent'` adds `'billing_resolved'` to the log and sets `state['resolved'] = True`.
+    - `'auth_agent'` adds `'auth_resolved'` and also sets `resolved`.
+    - `'general_agent'` adds `'general_resolved'` and also sets `resolved`.
+
+    **The edges:**
+
+    1. The run starts at `'classifier'`.
+    2. After it, the intent decides: `'billing'` leads to `'billing_agent'`, `'auth'` to `'auth_agent'`, and `'general'` to `'general_agent'`.
+    3. After one of the three agents, the next node is `'__end__'`.
+
+    Each visited node is one step. Stop at `'__end__'` or after `max_steps` steps. Return:
+
+    `{'final_state': state, 'visited_nodes': visited_nodes, 'status': status}`
+
+    `visited_nodes` is the list of visited nodes without `'__end__'`. `status` is `'completed'` if `'__end__'` was reached, otherwise `'max_steps_exceeded'`.
   oa_story: "**Payments Support Agent Platform (illustrative) \u2014 Autonomous Support Escalation Engine**\n\
     \nDuring a payment network disruption, a payments app's customer support inbox was\
     \ flooded with 200,000 queries an hour ranging from urgent refund requests to\
@@ -55,15 +60,13 @@ statement:
     output: '{''final_state'': {''query'': ''I need a refund on order 123'', ''log'':
       [''classified'', ''billing_resolved''], ''intent'': ''billing'', ''resolved'':
       True}, ''visited_nodes'': [''classifier'', ''billing_agent''], ''status'': ''completed''}'
-    explanation: Classifier routes to billing_agent which marks resolved and transitions
-      to __end__.
+    explanation: "The text contains \"refund\", so the intent is \"billing\". The next node is `billing_agent`, and after it the run ends."
   - input: 'initial_state = {''query'': ''Please reset my password'', ''log'': []},
       max_steps = 10'
     output: '{''final_state'': {''query'': ''Please reset my password'', ''log'':
       [''classified'', ''auth_resolved''], ''intent'': ''auth'', ''resolved'': True},
       ''visited_nodes'': [''classifier'', ''auth_agent''], ''status'': ''completed''}'
-    explanation: Classifier routes to auth_agent which resolves the authentication
-      intent.
+    explanation: "The text contains \"reset\", so the intent is \"auth\". The next node is `auth_agent`, and after it the run ends."
   constraints:
   - 1 <= max_steps <= 100
   - query is a non-empty string
@@ -250,9 +253,22 @@ drills:
     \ int) -> bool:\n        return steps >= max_steps\n"
   hint: Return steps >= max_steps.
 hints:
-- Initialize state copy and start at node 'classifier'.
-- In each step, record current_node into visited_nodes and increment step counter.
-- Inspect state intent to pick next node, or transition to '__end__' after agent execution.
+  - "Which node is first? And which value decides what comes after it?"
+  - "Store the name of the current node in a variable. In a `while` loop, run this node and then set the variable to the next one. Work with a copy of the state and of its log."
+  - |-
+    ```text
+    node = 'classifier', steps = 0, visited = []
+    while node is not '__end__' and steps < max_steps:
+        add node to visited, steps = steps + 1
+        if node is 'classifier':
+            set the intent, add 'classified' to the log
+            node = the agent for this intent
+        else:
+            add '..._resolved' to the log, resolved = True
+            node = '__end__'
+    status = 'completed' if node is '__end__'
+             else 'max_steps_exceeded'
+    ```
 solution:
   code: "class Solution:\n    def run_state_graph(self, initial_state: dict, max_steps:\
     \ int = 10) -> dict:\n        state = dict(initial_state)\n        state[\"log\"\
@@ -280,9 +296,12 @@ solution:
     \   \n        status = \"completed\" if current_node == \"__end__\" else \"max_steps_exceeded\"\
     \n        return {\n            \"final_state\": state,\n            \"visited_nodes\"\
     : visited_nodes,\n            \"status\": status,\n        }\n"
-  explanation: The graph executor cleanly separates node state mutation from conditional
-    edge transitions. By checking the step budget at each iteration, it prevents infinite
-    execution loops.
+  explanation: |
+    The variable `current_node` contains the name of the next node. Each pass of the loop runs one node and then sets this variable.
+
+    The loop has two conditions: the end is not reached, and there are steps left. So it always ends, even if the graph contains a loop.
+
+    The function copies the state first. So it doesn't change the data of the caller.
   time: O(S) where S is the number of executed steps (bounded by max_steps)
   space: O(S + N) for state log and visited nodes trail
 pitch_script: '**(Clarify)** "We are implementing an agentic StateGraph finite state

@@ -2,61 +2,87 @@ id: genai-m13-ingestion-pipeline
 track: genai
 module: genai-m13
 title: 'Project: an ingestion pipeline that embeds only what changed'
-summary: Build the nightly job that feeds a vector index. Chunk each document with overlap, skip documents whose hash hasn't changed, and delete the chunks of documents that are gone.
+summary: Compare a hash of each document with the stored one. Embed only changed documents, and delete the chunks of documents that no longer exist.
 tier: B
 level: builder
 position: 4
 minutes: 8
-prereqs: [genai-m5-parsing-chunking, backend-m9-background-tasks-202]
+prereqs:
+  - genai-m5-parsing-chunking
+  - backend-m9-background-tasks-202
 as_of: 2026-12
 sources:
-- title: 'Python docs, "hashlib — Secure hashes and message digests" (undated page, read 17 Dec 2026)'
-  url: https://docs.python.org/3/library/hashlib.html
-- title: 'LangChain docs, "Text splitter integrations" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/integrations/splitters
-
-question: Your nightly job embeds every document again, though most haven't changed, and a deleted page still shows up in answers. What should the job compare before it embeds anything?
-
+  - title: Python docs, "hashlib — Secure hashes and message digests" (undated page, read 17 Dec 2026)
+    url: https://docs.python.org/3/library/hashlib.html
+  - title: LangChain docs, "Text splitter integrations" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/integrations/splitters
+question: Every night your job embeds all documents again, although most of them haven't changed. And a deleted page still appears in answers. How do you fix both?
 idea:
   text: |-
-    An ingestion pipeline turns documents into chunks and embeds each chunk. Splitters break large documents into chunks that can be retrieved one at a time and fit a model's context window.
+    An **ingestion pipeline** is the job that prepares documents for the search. It splits them into chunks, embeds each chunk and stores the vectors in the index.
 
-    Embedding costs time and money, so the job should embed only what changed. A **hash** of the text is a fingerprint: the same text always gives the same hash. Store it with the chunks, and skip a document whose hash matches.
+    Each embedding costs time and money. So the job must know which documents have changed.
 
-    The job must also delete. A document that is gone from the source should lose its chunks, or search keeps returning it.
+    For this it uses a **hash**: a short value that is calculated from the text. The same text always gives the same hash, and a changed text gives a different one.
+
+    For each document:
+
+    - The hash is the same as the stored one: skip it.
+    - The hash is new or different: embed the document and store the new hash.
+    - The document no longer exists: delete its chunks from the index. Otherwise the search still returns them.
   figure:
     kind: flow
-    alt: "Each document is hashed. If the hash matches the stored one, the job skips it. If not, the job chunks and embeds it and stores the new hash. Documents missing from the source are deleted from the index."
-    caption: Hash first, then embed only what changed.
+    alt: Each document is hashed. If the hash matches the stored one, the job skips it. If not, the job chunks and embeds it and stores the new hash. Documents missing from the source are deleted from the index.
+    caption: Calculate the hash first, then embed only what has changed.
     motion: dot
     nodes:
-    - {id: doc, label: document}
-    - {id: hash, label: hash the text, sub: SHA-256}
-    - {id: skip, label: skip, sub: hash matches}
-    - {id: embed, label: chunk and embed, sub: hash changed}
-    - {id: gone, label: delete chunks, sub: doc is gone}
-    - {id: index, label: vector index, accent: true}
+      - id: doc
+        label: Document
+      - id: hash
+        label: Calculate hash
+        sub: SHA-256
+      - id: skip
+        label: Skip
+        sub: hash is the same
+      - id: embed
+        label: Split and embed
+        sub: hash is different
+      - id: gone
+        label: Delete chunks
+        sub: document is gone
+      - id: index
+        label: Vector index
+        accent: true
     edges:
-    - {from: doc, to: hash}
-    - {from: hash, to: skip, label: same}
-    - {from: hash, to: embed, label: different}
-    - {from: embed, to: index}
-    - {from: gone, to: index}
-
+      - from: doc
+        to: hash
+      - from: hash
+        to: skip
+        label: same
+      - from: hash
+        to: embed
+        label: different
+      - from: embed
+        to: index
+      - from: gone
+        to: index
 analogy:
-  text: |-
-    Think of a library re-cataloguing its shelves each night. A careful librarian checks each book's edition stamp and re-catalogues only the books that changed. Books that left the library come off the catalogue.
-  breaks: An edition stamp is printed by the publisher. Your job has to compute the fingerprint itself, from the text it is about to embed.
-
+  text: A shop updates its catalogue each night. For products that haven't changed, nothing happens. Changed products get a new page, and products that are no longer sold are removed.
+  breaks: In a shop, an employee knows which products have changed. Your job doesn't know it. It must compare the hashes to find out.
 example:
   text: |-
-    Python's hashlib has one constructor for each hash, such as `sha256()`. Its `hexdigest()` returns the digest as a string of hexadecimal digits, which is easy to store next to the chunks.
+    The text "Permits renew every year in March" has a SHA-256 hash with 64 characters. If you change "March" to "April", the hash is completely different.
 
-    A web app can start this job in the background and answer with 202 at once, as the Backend track shows. The job itself looks like this.
+    Two runs of the job:
+
+    - **Run 1:** the documents "parking" and "bins" are new. Each has 2 chunks, so there are 2 × 2 = 4 embedding calls.
+    - **Run 2:** "parking" was changed, and "bins" was deleted. Only "parking" is embedded again, so there are 2 calls. The chunks of "bins" are deleted.
+
+    In Python, `hashlib.sha256(text.encode()).hexdigest()` calculates the hash. `encode()` converts the text into bytes, because the hash is calculated from bytes.
   figure:
     kind: code
-    alt: "A function that hashes each document, skips it if the stored hash matches, otherwise splits and embeds it and replaces its chunks, then deletes chunks for documents that are no longer in the source."
-    caption: Skip the unchanged, replace the changed, delete the gone.
+    alt: A function that hashes each document, skips it if the stored hash matches, otherwise splits and embeds it and replaces its chunks, then deletes chunks for documents that are no longer in the source.
+    caption: Skip unchanged documents, embed changed ones, and delete old ones.
     lang: python
     code: |-
       def ingest(docs, index):
@@ -68,105 +94,110 @@ example:
               index.replace(doc_id, embed(chunks), digest)
           for doc_id in sorted(index.doc_ids() - docs.keys()):
               index.delete(doc_id)
-
 visual:
-  intro: The worked program below ingests two notices, then runs again after one is edited and the other is removed. Its stand-in embedder counts calls.
+  intro: This table shows the two runs from the example.
   figure:
     kind: table
-    alt: "The first run embeds 4 chunks and stores both notices. The second run embeds 2 chunks for the edited notice and deletes the removed notice, leaving only parking."
-    caption: The second run embeds only the edited notice.
+    alt: The first run embeds 4 chunks and stores both notices. The second run embeds 2 chunks for the edited notice and deletes the removed notice, leaving only parking.
+    caption: The second run embeds only the changed document.
     tables:
-    - title: two runs of the same job
-      columns: [run, embedding calls, stored notices]
-      highlight: [embedding calls]
-      rows:
-      - cells: ["first", "4", "parking, bins"]
-      - cells: ["after one edit, one removal", "2", "parking"]
+      - title: two runs of the same job
+        columns:
+          - run
+          - embedding calls
+          - stored documents
+        highlight:
+          - embedding calls
+        rows:
+          - cells:
+              - first run
+              - 4
+              - parking, bins
+          - cells:
+              - one changed, one deleted
+              - 2
+              - parking
   predict:
-  - prompt: The job runs again and no document has changed. How many embedding calls does it make?
-    choices:
-    - "0"
-    - "4"
-    - One per document
-    answer: 0
-    reveal: Every hash matches the stored one, so every document is skipped.
-  - prompt: The bins notice is removed from the source. What should the job do with its chunks?
-    choices:
-    - Keep them, in case the notice comes back
-    - Delete them, so search can't return the notice
-    - Embed them again with the new model
-    answer: 1
-    reveal: Chunks of a deleted document still match questions. Deleting them is the simplest way to stop the answers.
-
+    - prompt: The job runs again, and no document has changed. How many embedding calls are there?
+      choices:
+        - '0'
+        - '4'
+        - One per document
+      answer: 0
+      reveal: 0. The hash of each document is the same as the stored one, so all documents are skipped.
+    - prompt: The document "bins" was deleted. What should the job do with its chunks?
+      choices:
+        - Keep them, because the document may come back
+        - Delete them, so that the search can't return them
+        - Embed them again with the new model
+      answer: 1
+      reveal: Delete them. Otherwise the search still finds them, and the bot answers with old information.
 real_life:
   use: |-
-    Every RAG system needs this job, and first versions often forget the delete step. Run it on a schedule or when the source changes, and log how many documents it skipped, changed and deleted.
+    Every RAG app needs such a job. In first versions, the deletion is often forgotten.
+
+    Run the job at a fixed time or after each change of the documents. Log how many documents were skipped, embedded and deleted.
   story:
     label: illustrative
     text: |-
-      A town council's search bot embedded all its notices every night. The bill grew with each new notice, though only a few changed each day.
+      The search bot of a town embedded all announcements every night. The cost increased with each new one, although only a few changed per day. An old parking rule also appeared in answers, although it had been deleted.
 
-      Worse, a withdrawn parking rule kept appearing in answers. Hashing each notice cut the nightly calls, and a delete step removed the old rule.
-
-engineer_note: Store the hash, the chunk settings and the embedding model's name with each document, and re-embed when any of them changes. Keep the chunk ids too, so old chunks can be deleted.
-
+      With hashes, there were far fewer embedding calls per night. A deletion step removed the old rule from the index.
+engineer_note: Store the hash, the chunk settings and the name of the embedding model for each document. If one of them changes, embed the document again.
 checks:
-- prompt: Why store a hash of each document's text?
-  choices:
-  - To skip documents whose text hasn't changed since the last run
-  - To encrypt the documents
-  - To make chunks shorter
-  answer: 0
-  explanation: The same text always gives the same hash, so a match means there is nothing new to embed.
-- prompt: Why do chunks share a few words with their neighbours?
-  choices:
-  - To make the index bigger
-  - So the words at each cut appear in both chunks
-  - Because embedding models need an even number of words
-  answer: 1
-  explanation: A cut can fall in the middle of an idea. Overlap puts the words at the cut in both chunks, so neither loses them.
-
+  - prompt: Why do you store a hash of each document?
+    choices:
+      - To skip documents that haven't changed since the last run
+      - To encrypt the documents
+      - To make the chunks shorter
+    answer: 0
+    explanation: The same text always gives the same hash. If the new hash is equal to the stored one, the document hasn't changed and you can skip it.
+  - prompt: Why do neighbouring chunks share a few words?
+    choices:
+      - To make the index larger
+      - So that the words around a cut are in both chunks
+      - Embedding models need an even number of words
+    answer: 1
+    explanation: This is the **overlap**. The text can be split in the middle of a thought. With an overlap, the words around the cut are in both chunks.
 deck:
-- level: core
-  question: How do you keep a nightly ingestion job from embedding everything again?
-  weak: Embed everything; storage is cheap.
-  s15: Store a hash of each document's text. Skip a document whose hash matches, re-embed one that changed, and delete chunks of documents that are gone.
-  s45: |-
-    Embedding is the slow, paid step, so do it only when the text changed. For each document, compute a hash such as SHA-256 of its text and compare it with the hash stored next to its chunks. A match means skip; a difference means split the text, embed the chunks and replace the old ones with the new hash. Then delete the chunks of any document that is no longer in the source. Log the three counts, so a run that re-embeds everything stands out.
-  followup:
-    question: When should you re-embed a document whose hash didn't change?
-    answer: When you change the embedding model or the chunk settings. Store both with the hash, and treat a change in either like a change in the text.
-
+  - level: core
+    question: How do you keep a nightly ingestion job from embedding everything again?
+    weak: Embed everything; storage is cheap.
+    s15: Store a hash of each document's text. Skip a document whose hash matches, re-embed one that changed, and delete chunks of documents that are gone.
+    s45: Embedding is the slow, paid step, so do it only when the text changed. For each document, compute a hash such as SHA-256 of its text and compare it with the hash stored next to its chunks. A match means skip; a difference means split the text, embed the chunks and replace the old ones with the new hash. Then delete the chunks of any document that is no longer in the source. Log the three counts, so a run that re-embeds everything stands out.
+    followup:
+      question: When should you re-embed a document whose hash didn't change?
+      answer: When you change the embedding model or the chunk settings. Store both with the hash, and treat a change in either like a change in the text.
 resources:
-- title: 'Python docs, "hashlib — Secure hashes and message digests" (undated page, read 17 Dec 2026)'
-  url: https://docs.python.org/3/library/hashlib.html
-  kind: docs
-  level: builder
-  minutes: 10
-- title: 'LangChain docs, "Text splitter integrations" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/integrations/splitters
-  kind: docs
-  level: builder
-  minutes: 10
-
+  - title: Python docs, "hashlib — Secure hashes and message digests" (undated page, read 17 Dec 2026)
+    url: https://docs.python.org/3/library/hashlib.html
+    kind: docs
+    level: builder
+    minutes: 10
+  - title: LangChain docs, "Text splitter integrations" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/integrations/splitters
+    kind: docs
+    level: builder
+    minutes: 10
 deeper:
-  summary: Picking a chunk size and overlap.
+  summary: How large should chunks and their overlap be?
   minutes: 2
   text: |-
-    The LangChain splitters take a chunk size and a chunk overlap, for example `chunk_size=100, chunk_overlap=0`.
+    **Example with LangChain.** Its tools for splitting texts have two settings, for example `chunk_size=100, chunk_overlap=0`. The size is counted in characters or in tokens, depending on the tool.
 
-    Overlap repeats words at each cut. Too much overlap stores the same text many times and costs more embedding calls.
+    **What does overlap cost?** Suppose a chunk has 100 words, and 50 of them are overlap. Then each new chunk contains only 50 new words. So you need about twice as many chunks and embedding calls as without overlap.
 
+    Start with a small overlap, for example 10 to 20%, and test the search with real questions.
 format: v3.1
 worked_scenario:
   domain: town council notices
   story:
     label: illustrative
     text: |-
-      A town council's search bot re-embedded every notice each night. Most notices hadn't changed, and a deleted notice still turned up in answers.
+      The search bot of a town embedded all announcements again every night. A deleted announcement still appeared in the answers.
 
-      The program below ingests two notices, then runs again after one is edited and the other is removed.
-  goal: "Embed a document only when its text changed, and delete the stored chunks of a document that is gone."
+      The program runs the job twice with two short texts. Between the runs, one text is changed and the other one is deleted. The embedding function only counts its calls.
+  goal: Embed a document only if its text has changed, and delete the chunks of a document that no longer exists.
   code: |-
     import hashlib
 
@@ -200,33 +231,41 @@ worked_scenario:
         del docs["bins"]
         ingest(docs, store, calls)
         return [first, len(calls) - first, sorted(store)]
-
   walkthrough:
-  - line: 3
-    note: "The embedder is a stand-in that counts calls. A real one would call an embedding model for each chunk."
-  - line: 10
-    note: "Chunks are windows of 4 words, and each shares 1 word with the window before, so the word at each cut appears in both chunks."
-  - line: 15
-    note: "A SHA-256 digest of the text is a fingerprint. The same text always gives the same digest."
-  - line: 16
-    note: "If the stored digest matches, the document hasn't changed and the loop skips it, with no embedding calls."
-  - line: 20
-    note: "Any stored document that is no longer in the source is deleted, so search can't return it."
-  - line: 32
-    note: "The first run makes 4 embedding calls. The second makes 2, for the edited notice only, and only `parking` is left."
+    - line: 3
+      note: This function only counts the calls. A real one would call an embedding model for each chunk.
+    - line: 10
+      note: Each chunk has 4 words and starts 3 words after the last one. So neighbouring chunks share 1 word.
+    - line: 15
+      note: The hash of the text. The same text always gives the same hash.
+    - line: 16
+      note: If the hash is equal to the stored one, nothing has changed. `continue` skips this document.
+    - line: 20
+      note: These documents are stored but no longer exist, so they are deleted.
+    - line: 32
+      note: 'First run: 4 calls. Second run: 2 calls for the changed text. Only `parking` is still stored.'
 practice_scenario:
   domain: hotel guest FAQ
   story:
     label: illustrative
     text: |-
-      A hotel's FAQ bot splits each answer into word windows before it embeds them. Some answers produced a last chunk that repeated words already in the chunk before it.
-  task: |-
-    Write `chunk(text, size, overlap)`. Split `text` into words and return windows of `size` words, each starting `size - overlap` words after the one before.
+      The FAQ bot of a hotel splits each answer into chunks with a fixed number of words. For some answers, the last chunk contained only words that were already in the chunk before it.
 
-    Stop after the first window that reaches the last word. Return `[]` for text with no words, and `"bad sizes"` unless `0 <= overlap < size`.
+      Write the function without this error.
+  task: |-
+    Write `chunk(text, size, overlap)`. Split the text into words.
+
+    Return a list of chunks with `size` words each. Each chunk starts `size - overlap` words after the one before.
+
+    Stop after the first chunk that contains the last word of the text. The last chunk can be shorter.
+
+    If the text has no words, return `[]`. If `0 <= overlap < size` is not true, return `"bad sizes"`.
   function:
     name: chunk
-    params: [text, size, overlap]
+    params:
+      - text
+      - size
+      - overlap
   starter: |-
     def chunk(text, size, overlap):
         words = text.split()
@@ -234,27 +273,50 @@ practice_scenario:
         return [" ".join(words[i:i + size])
                 for i in range(0, len(words), step)]
   tests:
-  - name: fits in one chunk
-    args: ["Breakfast is from seven", 4, 1]
-    expected: ["Breakfast is from seven"]
-  - name: two chunks share a word
-    args: ["Checkout is at eleven every day", 4, 1]
-    expected: ["Checkout is at eleven", "eleven every day"]
-  - name: a negative overlap
-    args: ["Pool opens at nine", 2, -1]
-    expected: "bad sizes"
-  - name: extra spaces, no overlap
-    args: ["  Towels   by the pool  ", 2, 0]
-    expected: ["Towels by", "the pool"]
-  - name: an empty text
-    args: ["", 4, 1]
-    expected: []
-  - name: overlap as big as size
-    args: ["Late checkout costs extra", 2, 2]
-    expected: "bad sizes"
+    - name: fits in one chunk
+      args:
+        - Breakfast is from seven
+        - 4
+        - 1
+      expected:
+        - Breakfast is from seven
+    - name: two chunks share a word
+      args:
+        - Checkout is at eleven every day
+        - 4
+        - 1
+      expected:
+        - Checkout is at eleven
+        - eleven every day
+    - name: a negative overlap
+      args:
+        - Pool opens at nine
+        - 2
+        - -1
+      expected: bad sizes
+    - name: extra spaces, no overlap
+      args:
+        - '  Towels   by the pool  '
+        - 2
+        - 0
+      expected:
+        - Towels by
+        - the pool
+    - name: an empty text
+      args:
+        - ''
+        - 4
+        - 1
+      expected: []
+    - name: overlap as big as size
+      args:
+        - Late checkout costs extra
+        - 2
+        - 2
+      expected: bad sizes
   hints:
-  - "Check the sizes first: with `overlap >= size` the step is 0 or less, and the loop would never move on."
-  - "Use a `while` loop, and stop once `i + size >= len(words)`."
+    - Check the sizes first. If `overlap` is equal to or larger than `size`, the start never moves forward and the loop doesn't end.
+    - Use a `while` loop, and stop when `i + size >= len(words)`.
   solution: |-
     def chunk(text, size, overlap):
         if not 0 <= overlap < size:

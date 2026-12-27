@@ -1,62 +1,89 @@
 id: genai-m6-tool-calling-loop
 track: genai
 module: genai-m6
-title: 'Tool calling: the agent loop as a bounded state machine'
-summary: The model asks for a tool, your code runs it and sends the result back, and the loop repeats. Step limits, repair budgets and human approval keep it safe.
+title: 'Tool calling: how an agent uses your functions'
+summary: The model requests a tool, your code runs it and returns the result, and this repeats. Limits in your code stop the loop.
 tier: A
 level: builder
 fast_track: true
 position: 2
 minutes: 8
-prereqs: [genai-m6-workflows-vs-agents]
-legacy_ids: [ai-agents-mcp]
+prereqs:
+  - genai-m6-workflows-vs-agents
+legacy_ids:
+  - ai-agents-mcp
 as_of: 2026-12
 sources:
-- title: Claude docs, "Tool use with Claude"
-  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
-- title: Claude docs, "Handle tool calls"
-  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
-- title: Anthropic, "Building effective agents" (19 Dec 2024)
-  url: https://www.anthropic.com/engineering/building-effective-agents
-
-question: The model never runs your code. So how does an agent "use" a tool, and what stops it looping forever?
-
+  - title: Claude docs, "Tool use with Claude"
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+  - title: Claude docs, "Handle tool calls"
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+  - title: Anthropic, "Building effective agents" (19 Dec 2024)
+    url: https://www.anthropic.com/engineering/building-effective-agents
+question: A model can only generate text. So how does an agent look up an order, and what stops it from running forever?
 idea:
   text: |-
-    You send the model a list of tools, each with a name, a description and a JSON schema for its inputs. When it wants one, the reply stops with `stop_reason: "tool_use"` and a block naming the tool and its inputs.
+    The model never runs a function itself. It only writes which function it wants, and your code runs it. Such a function is called a **tool**.
 
-    **Your code** runs the tool and sends back a `tool_result` with the matching `tool_use_id`. The model reads it and either calls another tool or answers. That loop is the whole agent, so your code decides when it must stop.
+    You send the model a list of tools. Each one has a name, a description and a schema for its **arguments** (the input values). Then a loop starts:
+
+    - The model answers with a **tool call**: the name of a tool and the arguments.
+    - Your code runs the tool.
+    - Your code sends the result back to the model.
+    - The model requests another tool, or it writes the final answer.
+
+    This is the **agent loop**. The model decides the next step, but your code decides when the loop must stop.
   figure:
     kind: flow
-    alt: "The task goes to the model; when it asks for a tool, your code runs it and returns the result to the model; when it answers, the loop ends."
-    caption: The model asks; your code runs the tool; the result goes back.
+    alt: The task goes to the model; when it asks for a tool, your code runs it and returns the result to the model; when it answers, the loop ends.
+    caption: The model requests a tool, your code runs it, and the result goes back.
     motion: dot
     nodes:
-    - {id: task, label: Task}
-    - {id: model, label: Model decides, sub: one step each turn}
-    - {id: tool, label: Your code runs it}
-    - {id: done, label: Final answer, accent: true}
+      - id: task
+        label: Task
+      - id: model
+        label: Model decides
+        sub: one step per turn
+      - id: tool
+        label: Your code runs it
+      - id: done
+        label: Final answer
+        accent: true
     edges:
-    - {from: task, to: model}
-    - {from: model, to: tool, label: tool_use}
-    - {from: tool, to: model, label: tool_result}
-    - {from: model, to: done, label: answer}
-
+      - from: task
+        to: model
+      - from: model
+        to: tool
+        label: tool call
+      - from: tool
+        to: model
+        label: result
+      - from: model
+        to: done
+        label: answer
 analogy:
   text: |-
-    The model is an assistant with a phone and a budget of calls. It cannot leave the room; it tells you who to ring and what to ask, you make the call and read back the answer.
-  breaks: |-
-    A person stops when the budget runs out. A model will keep asking for calls, so the budget has to live in your code, not in the prompt.
+    A manager sits in an office without a phone. They tell an assistant whom to call and what to ask.
 
+    The assistant calls and reports the answer. Then the manager decides what to do next.
+
+    The manager is the model, and the assistant is your code.
+  breaks: A manager notices when the calls don't help. A model may request the same call again and again. So the maximum number of steps must be in your code, not only in the prompt.
 example:
   text: |-
-    Here is the loop in Python. Every model turn costs one step, and the loop ends on a final answer or when the steps run out.
+    A user asks: "Where is order 1182?"
 
-    Each tool result goes back in a user message. If a tool fails, set `is_error: true` with the error text, so the model can try another way instead of guessing.
+    - **Step 1:** the model requests `get_order` with the argument `id="1182"`. Your code runs it. The result is "shipped, tracking JD01".
+    - **Step 2:** the model requests `track_parcel` with `tracking="JD01"`. The result is "arrives 12 Dec".
+    - **Step 3:** the model has all the information and writes the answer.
+
+    In the code below, `stop_reason` says why the model stopped. If it is `"tool_use"`, run the tool. Otherwise it is the final answer.
+
+    `MAX_STEPS` is the **step limit**. If a tool fails, send the error message back with `is_error: true`, so that the model can try something else.
   figure:
     kind: code
-    alt: "A Python loop that runs at most MAX_STEPS model turns: call the model with the tools, append its reply, return it if it did not ask for a tool, otherwise run each requested tool and append the results; after the loop, raise a step-limit error."
-    caption: A bounded tool loop with the Anthropic SDK.
+    alt: 'A Python loop that runs at most MAX_STEPS model turns: call the model with the tools, append its reply, return it if it did not ask for a tool, otherwise run each requested tool and append the results; after the loop, raise a step-limit error.'
+    caption: The agent loop with a step limit, written with the Anthropic SDK.
     lang: python
     code: |-
       for step in range(MAX_STEPS):
@@ -72,152 +99,161 @@ example:
           messages.append({"role": "user", "content": results})
 
       raise StepLimit(f"no answer after {MAX_STEPS} steps")
-
 visual:
-  intro: Three tasks for a shop's support agent. Set the guards, then step through the loop one state at a time. The tools and replies are made up for teaching; the loop logic is real.
+  intro: Here are three tasks for the support agent of a shop. Set the limits, then go through the loop step by step. The tools and answers are invented, but the logic of the loop is real.
   simulator:
     component: AgentLoopFlow
-    alt: "An agent loop with states Model decides, Repair, Human approval, Run tool, Done, Step limit and Failed. Controls set the step limit, how many broken replies may be repaired, and whether a person must approve risky tools. Next step adds one entry to the trace and highlights the current state."
+    alt: An agent loop with states Model decides, Repair, Human approval, Run tool, Done, Step limit and Failed. Controls set the step limit, how many broken replies may be repaired, and whether a person must approve risky tools. Next step adds one entry to the trace and highlights the current state.
     config:
-      defaults: {max_steps: 6, max_repairs: 1, approval: true}
+      defaults:
+        max_steps: 6
+        max_repairs: 1
+        approval: true
       scenarios:
-      - label: Order status
-        task: Where is order 1182, and when will it arrive?
-        events:
-        - {kind: call, tool: get_order, args: 'id="1182"', result: '{"status": "shipped", "tracking": "JD01"}'}
-        - {kind: call, tool: track_parcel, args: 'tracking="JD01"', result: '{"eta": "12 Dec"}'}
-        - {kind: final, text: Order 1182 has shipped and should arrive on 12 Dec.}
-      - label: Refund
-        task: Refund order 1182. It arrived broken.
-        events:
-        - {kind: call, tool: get_order, args: 'id="1182"', result: '{"status": "delivered", "total": 49.0}'}
-        - {kind: invalid, text: '{"tool": "issue_refund", "amount": 49.0'}
-        - {kind: call, tool: issue_refund, args: 'order="1182", amount=49.0', result: '{"refund_id": "R77", "status": "ok"}', risky: true, if_denied: "I can't refund without approval, so I've passed this to a person."}
-        - {kind: final, text: Refunded 49.00 for order 1182 (refund R77).}
-      - label: Stuck search
-        task: Find the 2019 version of the returns policy.
-        events:
-        - {kind: call, tool: search_docs, args: 'q="returns policy 2019"', result: '[] (no results)'}
+        - label: Order status
+          task: Where is order 1182, and when will it arrive?
+          events:
+            - kind: call
+              tool: get_order
+              args: id="1182"
+              result: '{"status": "shipped", "tracking": "JD01"}'
+            - kind: call
+              tool: track_parcel
+              args: tracking="JD01"
+              result: '{"eta": "12 Dec"}'
+            - kind: final
+              text: Order 1182 has shipped and should arrive on 12 Dec.
+        - label: Refund
+          task: Refund order 1182. It arrived broken.
+          events:
+            - kind: call
+              tool: get_order
+              args: id="1182"
+              result: '{"status": "delivered", "total": 49.0}'
+            - kind: invalid
+              text: '{"tool": "issue_refund", "amount": 49.0'
+            - kind: call
+              tool: issue_refund
+              args: order="1182", amount=49.0
+              result: '{"refund_id": "R77", "status": "ok"}'
+              risky: true
+              if_denied: I can't refund without approval, so I've passed this to a person.
+            - kind: final
+              text: Refunded 49.00 for order 1182 (refund R77).
+        - label: Stuck search
+          task: Find the 2019 version of the returns policy.
+          events:
+            - kind: call
+              tool: search_docs
+              args: q="returns policy 2019"
+              result: '[] (no results)'
   predict:
-  - prompt: In "Stuck search", the search never finds anything. With the step limit at 6, how does the run end?
-    choices:
-    - The model finds the policy on a later try
-    - It loops until someone closes the app
-    - It stops after 6 model turns with no answer
-    answer: 2
-    reveal: It stops after 6 turns. The model keeps asking for the same search, and only the step limit in your code ends the run. Without it, this would burn tokens forever.
-  - prompt: In "Refund", set Repairs allowed to 0. What happens?
-    choices:
-    - The run fails at the broken reply, before any refund
-    - The broken JSON is sent to the payment system
-    - The refund goes through anyway
-    answer: 0
-    reveal: It fails at the broken reply. With no repair budget, the first unparseable output ends the run, so nothing half-formed reaches the refund tool. With 1 repair, the error goes back to the model and it tries again.
-  - prompt: In "Refund", set the person to Deny. Does issue_refund run?
-    choices:
-    - Yes, the model already decided
-    - No, and the model is told it was denied
-    - Yes, but only for half the amount
-    answer: 1
-    reveal: No. The approval gate sits between the model's request and your code, so a denied call never runs. The model is told, and answers without it.
-
+    - prompt: In "Stuck search", the search never finds anything. The step limit is 6. How does the run end?
+      choices:
+        - The model finds the document on a later attempt
+        - It runs until someone closes the app
+        - It stops after 6 steps without an answer
+      answer: 2
+      reveal: It stops after 6 steps. The model requests the same search again and again, and only the step limit in your code ends the run. Without it, the run would continue and cost money.
+    - prompt: In "Refund", set "Repairs allowed" to 0. What happens?
+      choices:
+        - The run fails at the invalid answer, before any refund
+        - The invalid JSON is sent to the payment system
+        - The refund is made anyway
+      answer: 0
+      reveal: The model sends invalid JSON, and no repair is allowed, so the run stops there. No refund is made. With 1 repair, the error message goes back to the model and it can correct its answer.
+    - prompt: In "Refund", set the person to Deny. Does `issue_refund` run?
+      choices:
+        - Yes, the model already decided
+        - No, and the model is told that it was denied
+        - Yes, but only for half the amount
+      answer: 1
+      reveal: No. Your code asks the person before it runs the tool. If they deny it, the tool never runs. The model gets this information and answers without a refund.
 real_life:
-  use: |-
-    Production agents wrap this loop with the same guards: a step or token budget, validation of every tool input, a few retries for broken output, and a person approving anything that moves money or deletes data. Claude's docs warn that after an error the model may call the tool again, so limit retries.
+  use: 'Every agent in a real product needs these limits in its code: a maximum number of steps, validation of all arguments, and a maximum number of repairs. A person must approve everything that moves money or deletes data. This is called **human approval**.'
   story:
     label: illustrative
     text: |-
-      A research agent had no step limit. One night a search tool started returning empty results, and the agent kept rephrasing the query for hours.
+      A research agent had no step limit. One night its search tool returned only empty results. The agent changed the search words again and again, for hours.
 
-      The bill arrived before anyone noticed. The fix was three lines: a step limit, a retry cap per tool and an alert when either is hit.
-
-engineer_note: Put every limit in code, never only in the prompt. Log each step with its tool, inputs, result and token count, so a bad run can be replayed.
-
+      The team noticed it only when the bill arrived. They added a step limit, a maximum number of attempts per tool, and an alert when a limit is reached.
+engineer_note: Put every limit in your code, never only in the prompt. For each step, log the tool, the arguments, the result and the number of tokens.
 checks:
-- prompt: The model replies with stop_reason "tool_use". What does your code do next?
-  choices:
-  - Show the reply to the user
-  - Run the requested tool and send a tool_result with the matching tool_use_id
-  - Wait for the model to run the tool itself
-  answer: 1
-  explanation: Client tools run in your application. The model only describes the call; your code runs it and returns the result in the next user message.
-- prompt: A tool times out. What is the best thing to send back?
-  choices:
-  - A tool_result with is_error set to true and the error text
-  - Nothing; drop the call and continue
-  - A made-up result so the run can finish
-  answer: 0
-  explanation: Skipping the result breaks the pairing the API expects, and a made-up result teaches the model something false. An honest error lets it retry or change course.
-
+  - prompt: The model answers with stop_reason "tool_use". What does your code do next?
+    choices:
+      - Show the answer to the user
+      - Run the requested tool and send back a tool_result with the same tool_use_id
+      - Wait until the model has run the tool
+    answer: 1
+    explanation: The model only describes the call. Your code runs the tool and returns the result in the next message. The ID tells the model to which call the result belongs.
+  - prompt: A tool doesn't answer in time. What is the best thing to send back?
+    choices:
+      - A tool_result with is_error set to true and the error message
+      - Nothing, skip the call and continue
+      - An invented result, so the run can finish
+    answer: 0
+    explanation: The API expects a result for each tool call. With an honest error message, the model can try again or select another tool. An invented result would lead to a wrong answer.
 deck:
-- level: core
-  question: Walk me through how tool calling works.
-  weak: The model calls the API for you.
-  s15: I send tool definitions with JSON schemas. The model replies with a tool_use block; my code runs the tool and returns a tool_result with the same ID. It loops until the model answers or a limit stops it.
-  s45: |-
-    Each tool has a name, a description and an input schema. The model reads them and, when it needs one, stops with stop_reason "tool_use" and a block holding the tool name, inputs and an ID. My code validates the inputs, runs the tool and sends a tool_result with that tool_use_id in the next user message, using is_error for failures. The model then calls another tool or answers. So the agent is just this loop, and my code owns the stopping rules, permissions and logging.
-  followup:
-    question: Where do tools that the provider runs fit in?
-    answer: Server tools such as web search run on the provider's side, so their results come back inside the same reply and you do not send tool_results for them. Your own tools always run in your code.
-- level: why
-  question: Why model the agent loop as a state machine?
-  weak: It looks nicer in diagrams.
-  s15: Naming the states, such as deciding, running a tool, awaiting approval, done, limit hit or failed, makes every exit explicit. Each guard becomes a tested transition instead of a hope in the prompt.
-  s45: |-
-    An unbounded while-loop has one exit: the model saying it is done. A state machine lists every state and transition: decide, validate, repair, await approval, run the tool, and the terminal states done, step limit and failed. Each guard is then a transition you can unit-test, such as "a third broken reply moves to failed". It also makes pausing and resuming natural, because the current state can be saved, which is what human approval and crash recovery need.
-  followup:
-    question: What goes in the saved state?
-    answer: The message history, the step and repair counters, pending tool calls and their IDs, and any approval waiting on a person, enough to resume the run exactly where it stopped.
-- level: tradeoff
-  question: How do you choose the step limit?
-  weak: Set it high so the agent never gets cut off.
-  s15: Look at how many steps successful runs actually take on your evals, then set the limit a little above that. Too low cuts good runs short; too high lets stuck runs burn money.
-  s45: |-
-    I measure the step counts of successful runs on a realistic eval set and set the limit somewhat above the high end, with a token or cost budget as a second guard. When a run hits the limit, I return a clear partial result or hand off to a person rather than failing silently, and I alert on the rate of limit hits. A rising rate usually means a tool broke or the task changed, not that the limit is too low.
-  followup:
-    question: Step limit or token budget?
-    answer: Both. A step limit stops loops of cheap calls; a token or cost budget stops a few huge ones, such as a tool that returns a whole database.
-- level: core
-  question: Which tool calls need human approval?
-  weak: None; that defeats the point of an agent.
-  s15: Anything hard to undo or with outside effects, such as payments, deletes, sending messages or changing permissions. Reads can usually run freely; writes that matter wait for a person.
-  s45: |-
-    I sort tools by risk. Reads, like fetching an order, run without asking. Writes that are cheap to undo may run with logging. Anything that moves money, deletes data, contacts customers or changes access pauses the loop until a person approves, with the exact tool and inputs shown. The approval check lives in code between the model's request and the tool, so the model cannot talk its way past it. MCP's spec says the same: there should always be a human able to deny tool invocations.
-  followup:
-    question: What if approvals slow the agent down too much?
-    answer: Narrow them with limits, such as auto-approve refunds under a set amount, and keep the rest manual. Review the logs of auto-approved actions regularly.
-
+  - level: core
+    question: Walk me through how tool calling works.
+    weak: The model calls the API for you.
+    s15: I send tool definitions with JSON schemas. The model replies with a tool_use block; my code runs the tool and returns a tool_result with the same ID. It loops until the model answers or a limit stops it.
+    s45: Each tool has a name, a description and an input schema. The model reads them and, when it needs one, stops with stop_reason "tool_use" and a block holding the tool name, inputs and an ID. My code validates the inputs, runs the tool and sends a tool_result with that tool_use_id in the next user message, using is_error for failures. The model then calls another tool or answers. So the agent is just this loop, and my code owns the stopping rules, permissions and logging.
+    followup:
+      question: Where do tools that the provider runs fit in?
+      answer: Server tools such as web search run on the provider's side, so their results come back inside the same reply and you do not send tool_results for them. Your own tools always run in your code.
+  - level: why
+    question: Why model the agent loop as a state machine?
+    weak: It looks nicer in diagrams.
+    s15: Naming the states, such as deciding, running a tool, awaiting approval, done, limit hit or failed, makes every exit explicit. Each guard becomes a tested transition instead of a hope in the prompt.
+    s45: 'An unbounded while-loop has one exit: the model saying it is done. A state machine lists every state and transition: decide, validate, repair, await approval, run the tool, and the terminal states done, step limit and failed. Each guard is then a transition you can unit-test, such as "a third broken reply moves to failed". It also makes pausing and resuming natural, because the current state can be saved, which is what human approval and crash recovery need.'
+    followup:
+      question: What goes in the saved state?
+      answer: The message history, the step and repair counters, pending tool calls and their IDs, and any approval waiting on a person, enough to resume the run exactly where it stopped.
+  - level: tradeoff
+    question: How do you choose the step limit?
+    weak: Set it high so the agent never gets cut off.
+    s15: Look at how many steps successful runs actually take on your evals, then set the limit a little above that. Too low cuts good runs short; too high lets stuck runs burn money.
+    s45: I measure the step counts of successful runs on a realistic eval set and set the limit somewhat above the high end, with a token or cost budget as a second guard. When a run hits the limit, I return a clear partial result or hand off to a person rather than failing silently, and I alert on the rate of limit hits. A rising rate usually means a tool broke or the task changed, not that the limit is too low.
+    followup:
+      question: Step limit or token budget?
+      answer: Both. A step limit stops loops of cheap calls; a token or cost budget stops a few huge ones, such as a tool that returns a whole database.
+  - level: core
+    question: Which tool calls need human approval?
+    weak: None; that defeats the point of an agent.
+    s15: Anything hard to undo or with outside effects, such as payments, deletes, sending messages or changing permissions. Reads can usually run freely; writes that matter wait for a person.
+    s45: 'I sort tools by risk. Reads, like fetching an order, run without asking. Writes that are cheap to undo may run with logging. Anything that moves money, deletes data, contacts customers or changes access pauses the loop until a person approves, with the exact tool and inputs shown. The approval check lives in code between the model''s request and the tool, so the model cannot talk its way past it. MCP''s spec says the same: there should always be a human able to deny tool invocations.'
+    followup:
+      question: What if approvals slow the agent down too much?
+      answer: Narrow them with limits, such as auto-approve refunds under a set amount, and keep the rest manual. Review the logs of auto-approved actions regularly.
 resources:
-- title: Claude docs, "Handle tool calls"
-  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
-  kind: docs
-  level: builder
-  minutes: 15
-- title: Anthropic, "Building effective agents"
-  url: https://www.anthropic.com/engineering/building-effective-agents
-  kind: article
-  level: builder
-  minutes: 20
-
+  - title: Claude docs, "Handle tool calls"
+    url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: Anthropic, "Building effective agents"
+    url: https://www.anthropic.com/engineering/building-effective-agents
+    kind: article
+    level: builder
+    minutes: 20
 deeper:
-  summary: Validating tool inputs and repairing bad output.
+  summary: How to check the arguments of a tool, and how to repair invalid answers.
   minutes: 3
   text: |-
-    Treat every tool input as untrusted. Validate it against the schema and your own rules, such as an amount no larger than the order total, before running anything.
+    **Validate all arguments.** The arguments come from a model, so they can be wrong. Check them against the schema before you run a tool. Also check your own rules, for example that a refund is not higher than the price of the order.
 
-    When output will not parse, send the parse error back and ask again, with a small cap. Count repairs per run, and stop with a clear error once the cap is hit.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    **Repair invalid answers.** If the answer can't be parsed, send the error message back and ask again. Count these repairs, and stop with a clear error when the maximum is reached.
 format: v3.1
 worked_scenario:
   domain: support desk order lookup
   story:
     label: illustrative
     text: |-
-      A support agent answers "Where is my order?" by calling an order lookup tool. The model sends the order number in lower case, the lookup finds nothing, and the model asks again with the same text.
+      A support agent answers "Where is order A17?". The model writes the order number in lower case: "a17". The lookup finds nothing, and the model requests the same call again.
 
-      The model here is a scripted stand-in, so no live model is called. The step limit in the loop is what ends the run.
-  goal: Run the tool loop with a step limit of 3 and show how the run ends when the tool keeps finding nothing.
+      The model is not real. Its answers are written into the code. The step limit ends the run.
+  goal: Run the agent loop with a step limit of 3, and see how the run ends when the tool never finds anything.
   code: |-
     ORDERS = {"A17": "shipped"}
 
@@ -244,31 +280,38 @@ worked_scenario:
     def main():
         return run_agent("Where is order A17?", max_steps=3)
   walkthrough:
-  - line: 8
-    note: The model asks for the tool. It never runs it; it only names the tool and the input.
-  - line: 11
-    note: The lookup is case-sensitive, so "a17" finds nothing and the tool returns an empty string.
-  - line: 15
-    note: The limit lives in your code. Watch step go 1, 2, 3 while history grows by one tool reply each time.
-  - line: 21
-    note: The loop ran out of steps, so the run stops here instead of asking the model forever.
+    - line: 8
+      note: The model requests the tool. It doesn't run it. It only returns the name and the argument.
+    - line: 11
+      note: The dict distinguishes upper and lower case, so "a17" is not found and the result is an empty string.
+    - line: 15
+      note: The limit is in the code. `step` is 1, 2 and 3, and `history` gets one more tool result each time.
+    - line: 21
+      note: After 3 steps without an answer, the function stops here.
 practice_scenario:
   domain: travel booking assistant
   story:
     label: illustrative
     text: |-
-      A travel assistant checks seat counts before it answers. Sometimes the model's reply can't be parsed, and once it asked for the same tool again and again.
+      A travel assistant checks free seats before it answers. Sometimes the answer of the model is invalid, and once it requested the same tool again and again.
 
-      Write the loop that reads the scripted replies and stops safely in each case.
+      Write the loop that processes the answers and stops safely in each case.
   task: |-
-    Write `book_trip(replies, max_steps, max_repairs)`. Each reply in `replies` is one model turn, in order.
+    Write `book_trip(replies, max_steps, max_repairs)`. Each entry in `replies` is one answer of the model, in order.
 
-    A reply with `"answer"` ends the run with that answer. A reply with `"tool"` is a tool call, so the loop goes on. Any other reply is broken.
+    An answer with the key `"answer"` ends the run. Return its value.
 
-    Count every reply as one step. Return `"stopped: step limit"` when a step would go past `max_steps`, and `"failed: broken reply"` when broken replies go past `max_repairs`. If the replies run out, return `"stopped: no reply"`.
+    An answer with the key `"tool"` is a tool call, so the loop continues. Every other answer is invalid.
+
+    Each answer counts as one step. Return `"stopped: step limit"` when a step would be greater than `max_steps`.
+
+    Return `"failed: broken reply"` when the number of invalid answers is greater than `max_repairs`. If there are no more answers, return `"stopped: no reply"`.
   function:
     name: book_trip
-    params: [replies, max_steps, max_repairs]
+    params:
+      - replies
+      - max_steps
+      - max_repairs
   starter: |-
     def book_trip(replies, max_steps, max_repairs):
         for reply in replies:
@@ -276,21 +319,43 @@ practice_scenario:
                 return reply["answer"]
         return "stopped: no reply"
   tests:
-  - name: answers after one tool call
-    args: [[{"tool": "seats", "args": ["LIS"]}, {"answer": "2 seats left"}], 5, 1]
-    expected: 2 seats left
-  - name: the step limit ends a stuck loop
-    args: [[{"tool": "seats"}, {"tool": "seats"}, {"tool": "seats"}, {"tool": "seats"}, {"answer": "late"}], 3, 1]
-    expected: "stopped: step limit"
-  - name: one broken reply is repaired
-    args: [[{"oops": 1}, {"answer": "ok"}], 5, 1]
-    expected: ok
-  - name: too many broken replies fail the run
-    args: [[{"oops": 1}, {"oops": 2}, {"answer": "ok"}], 5, 1]
-    expected: "failed: broken reply"
+    - name: answers after one tool call
+      args:
+        - - tool: seats
+            args:
+              - LIS
+          - answer: 2 seats left
+        - 5
+        - 1
+      expected: 2 seats left
+    - name: the step limit ends a stuck loop
+      args:
+        - - tool: seats
+          - tool: seats
+          - tool: seats
+          - tool: seats
+          - answer: late
+        - 3
+        - 1
+      expected: 'stopped: step limit'
+    - name: one broken reply is repaired
+      args:
+        - - oops: 1
+          - answer: ok
+        - 5
+        - 1
+      expected: ok
+    - name: too many broken replies fail the run
+      args:
+        - - oops: 1
+          - oops: 2
+          - answer: ok
+        - 5
+        - 1
+      expected: 'failed: broken reply'
   hints:
-  - Number the replies as you loop, for example with `enumerate(replies, 1)`, and check the step count first.
-  - Keep a count of broken replies. A reply is broken when it has neither "answer" nor "tool".
+    - Count the answers in the loop, for example with `enumerate(replies, 1)`, and check the number of steps first.
+    - Count the invalid answers. An answer is invalid when it has neither "answer" nor "tool".
   solution: |-
     def book_trip(replies, max_steps, max_repairs):
         repairs = 0

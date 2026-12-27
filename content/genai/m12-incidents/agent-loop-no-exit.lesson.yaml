@@ -1,59 +1,82 @@
 id: genai-m12-agent-loop-no-exit
 track: genai
 module: genai-m12
-title: 'Incident: an agent that loops until the step limit'
-summary: Two plain edges between the agent and its tool node send every run back and forth until LangGraph stops it. A conditional edge that reads the reply lets an answer end the run.
+title: 'Incident: the agent never stops, although it has the answer'
+summary: The connections between the model and its tool have no exit, so the run continues until the step limit. A condition after the model solves this.
 tier: B
 level: builder
 position: 1
 minutes: 7
-prereqs: [genai-m6-tool-calling-loop]
+prereqs:
+  - genai-m6-tool-calling-loop
 as_of: 2026-12
 sources:
-- title: 'LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/graph-api
-- title: 'LangGraph docs, "GRAPH_RECURSION_LIMIT" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
-
-question: Your agent answered the user's question on its second model call, yet the run still ended with GraphRecursionError. Which part of the graph never looked at the answer?
-
+  - title: LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/graph-api
+  - title: LangGraph docs, "GRAPH_RECURSION_LIMIT" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
+question: The model gave the right answer in its second call. But the run still ended with the error GraphRecursionError. Why did nobody use the answer?
 idea:
   text: |-
-    A LangGraph run moves from node to node along edges. A **normal edge** always goes from one node to the next. A **conditional edge** calls a function that reads the state and picks the next node.
+    **LangGraph** is a library for building agents. You describe the agent as a **graph**: the steps are **nodes**, and the connections between them are **edges**. There are two types of edges:
 
-    If the agent node and the tool node are joined by normal edges both ways, the graph has a cycle with no way out. The model can answer, but the next node is still the tool node. LangGraph stops the run when it passes its **recursion limit** and raises `GraphRecursionError`.
+    - A **normal edge** always leads to the same next node.
+    - A **conditional edge** calls a function. It reads the last message and returns the name of the next node.
 
-    The fix is a conditional edge after the agent: a tool request goes to the tool node, and an answer goes to END.
+    In this incident, two normal edges connected the model and the tool in both directions. So after each answer, the tool was next, and after the tool the model again. This is an endless loop.
+
+    LangGraph has a limit for the number of steps, the **recursion limit**. When it is exceeded, the run ends with `GraphRecursionError`.
+
+    **The fix:** a conditional edge after the model. A tool call leads to the tool, and an answer leads to `END`.
   figure:
     kind: flow
-    alt: "The agent node goes to a route function. A tool request goes to the tools node, which goes back to the agent. An answer goes to END."
-    caption: The route function reads the reply, so an answer can leave the cycle.
+    alt: The agent node goes to a route function. A tool request goes to the tools node, which goes back to the agent. An answer goes to END.
+    caption: The function after the model reads the message. An answer leads to the end.
     motion: dot
     nodes:
-    - {id: agent, label: agent node, sub: calls the model}
-    - {id: route, label: route function, sub: reads the reply}
-    - {id: tools, label: tools node, sub: runs the tool}
-    - {id: end, label: END, accent: true}
+      - id: agent
+        label: agent node
+        sub: calls the model
+      - id: route
+        label: route function
+        sub: reads the message
+      - id: tools
+        label: tools node
+        sub: runs the tool
+      - id: end
+        label: END
+        accent: true
     edges:
-    - {from: agent, to: route}
-    - {from: route, to: tools, label: tool request}
-    - {from: tools, to: agent}
-    - {from: route, to: end, label: answer}
-
+      - from: agent
+        to: route
+      - from: route
+        to: tools
+        label: tool call
+      - from: tools
+        to: agent
+      - from: route
+        to: end
+        label: answer
 analogy:
   text: |-
-    Think of a help desk where every call goes to the specialist and every specialist call goes back to the desk. Even after the customer says "thanks, that's all", the desk forwards the call again, because the forwarding rule never asks.
-  breaks: A desk worker would notice and hang up. A graph does only what its edges say, so the exit has to be in the routing code.
+    At a help desk there is a fixed rule: the desk always forwards a call to the specialist, and the specialist always sends it back to the desk.
 
+    The customer says "Thanks, my problem is solved". But the rule doesn't check that, so the call is forwarded again.
+  breaks: A person would notice this and end the call. A graph only does what its edges say. So the exit must be in the code.
 example:
   text: |-
-    The broken graph adds two plain edges. The fixed one keeps the edge from the tools node back to the agent, and replaces the agent's outgoing edge with a conditional one.
+    In the code below, the first two lines are the wrong version: normal edges in both directions.
 
-    The route function returns a node name. The LangGraph docs also show raising the limit with `{"recursion_limit": ...}` in the config, but a higher limit only lets a broken cycle run longer.
+    In the fixed version, the function `route` reads the last message:
+
+    - It contains a tool call: `route` returns `"tools"`.
+    - It contains no tool call, so it is the answer: `route` returns `END`.
+
+    You could also increase the recursion limit. But the loop still has no exit. It would only run longer and cost more.
   figure:
     kind: code
-    alt: "Two versions of the edges. The broken version adds an edge from agent to tools and from tools to agent. The fixed version adds a conditional edge from agent that calls route, plus the edge from tools back to agent."
-    caption: Plain edges both ways, then a conditional edge from the agent.
+    alt: Two versions of the edges. The broken version adds an edge from agent to tools and from tools to agent. The fixed version adds a conditional edge from agent that calls route, plus the edge from tools back to agent.
+    caption: 'Above: no exit. Below: the message decides what comes next.'
     lang: python
     code: |-
       # broken: no way out of the cycle
@@ -67,113 +90,113 @@ example:
 
       graph.add_conditional_edges("agent", route)
       graph.add_edge("tools", "agent")
-
 visual:
-  intro: The worked program below runs one scripted model twice with a limit of 10 steps. Its first reply asks for a tool and every later reply is an answer.
+  intro: The program at the end of this lesson runs both versions with a limit of 10 steps. The model requests a tool in its first call. In every later call it returns the answer.
   figure:
     kind: table
-    alt: "With plain edges both ways, the run makes 5 model calls and ends with GraphRecursionError after 10 steps. With a conditional edge, it makes 2 model calls and ends at END after 3 steps."
-    caption: Same model, same limit; only the edge after the agent changes.
+    alt: With plain edges both ways, the run makes 5 model calls and ends with GraphRecursionError after 10 steps. With a conditional edge, it makes 2 model calls and ends at END after 3 steps.
+    caption: Same model and same limit. Only the edge after the model is different.
     tables:
-    - title: one scripted model, limit 10
-      columns: [edges, model calls, how the run ends]
-      highlight: [how the run ends]
-      rows:
-      - cells: ["plain edges both ways", "5", "GraphRecursionError"]
-      - cells: ["conditional edge from agent", "2", "END after 3 steps"]
+      - title: one model, limit of 10 steps
+        columns:
+          - edges
+          - model calls
+          - end of the run
+        highlight:
+          - end of the run
+        rows:
+          - cells:
+              - normal edges in both directions
+              - 5
+              - GraphRecursionError
+          - cells:
+              - conditional edge after the model
+              - 2
+              - END after 3 steps
   predict:
-  - prompt: With plain edges both ways, the model answers on its second call. What does the graph do next?
-    choices:
-    - It goes to END, because the model answered
-    - It goes to the tools node again, because a plain edge ignores the reply
-    - It asks the model to try again with a new prompt
-    answer: 1
-    reveal: A plain edge always goes to the same next node. The answer sits in the state, but no edge reads it, so the run keeps going until the limit.
-  - prompt: The team raises the recursion limit from 10 to 1,000. What changes for this graph?
-    choices:
-    - The run now ends with an answer
-    - The run makes more model calls before the same error
-    - The graph stops looping after the first answer
-    answer: 1
-    reveal: The cycle still has no exit, so a higher limit only buys more model calls, and more cost, before the same error.
-
+    - prompt: There are normal edges in both directions, and the model returns the answer in its second call. What happens next?
+      choices:
+        - The run ends, because the model has answered
+        - The tools node is next, because a normal edge doesn't read the message
+        - The model is asked again with a new prompt
+      answer: 1
+      reveal: A normal edge always leads to the same node. No edge reads the message, so the tool is next again, and the run continues until the limit.
+    - prompt: The team increases the limit from 10 to 1,000. What changes?
+      choices:
+        - The run now ends with the answer
+        - There are more model calls before the same error
+        - The loop stops after the first answer
+      answer: 1
+      reveal: The loop still has no exit. So there are up to 1,000 steps instead of 10 before the same error, and each model call costs money.
 real_life:
-  use: |-
-    The LangGraph error page for GRAPH_RECURSION_LIMIT names the usual cause: an infinite loop, such as two nodes linked both ways. Its first fix is to check the graph for cycles. Raise the limit only for a graph that really needs many steps.
+  use: 'The LangGraph documentation names this cause too: two nodes that are connected in both directions without a condition. It recommends checking the graph for loops first. Increase the limit only if your agent really needs that many steps.'
   story:
     label: illustrative
     text: |-
-      A travel helper's agent and tool nodes were joined by two plain edges. Every chat ended with GraphRecursionError, after the model had already answered several times.
+      A travel assistant ended each chat with GraphRecursionError, although the model had already answered several times.
 
-      A teammate raised the limit and the bill went up. The real fix was one conditional edge that sent an answer to END.
-
-engineer_note: When a run hits the recursion limit, draw the graph's edges before raising the limit. Every cycle needs a conditional edge with a way out.
-
+      A developer increased the limit. The error stayed, and the bill got higher. Then the team added one conditional edge, and the problem was solved.
+engineer_note: When a run reaches the recursion limit, first draw the edges of the graph. Each loop needs a conditional edge that leads to the end.
 checks:
-- prompt: What does a normal edge from the agent node to the tools node do?
-  choices:
-  - Goes to the tools node only when the reply asks for a tool
-  - Always goes to the tools node, whatever the reply says
-  - Goes to END when the model has answered
-  answer: 1
-  explanation: The LangGraph docs say normal edges always go from one node to the next. Only a conditional edge calls a function to pick the next node.
-- prompt: A graph with a cycle and no exit raises GraphRecursionError. What is the first fix to try?
-  choices:
-  - Raise recursion_limit in the config
-  - Add a conditional edge that sends an answer to END
-  - Call the model with a lower temperature
-  answer: 1
-  explanation: A higher limit lets the loop run longer and cost more. The cycle needs a way out that reads the state.
-
+  - prompt: What does a normal edge from the agent node to the tools node do?
+    choices:
+      - It leads to the tool only if the model requested one
+      - It always leads to the tool, no matter what the message contains
+      - It leads to END when the model has answered
+    answer: 1
+    explanation: A normal edge doesn't check anything. Only a conditional edge calls a function that selects the next node.
+  - prompt: A graph with a loop ends with GraphRecursionError. What do you try first?
+    choices:
+      - Increase the recursion limit
+      - Add a conditional edge that leads to END when there is an answer
+      - Use a lower temperature
+    answer: 1
+    explanation: The loop needs an exit that depends on the message. A higher limit only makes the endless loop longer and more expensive.
 deck:
-- level: core
-  question: Why would a LangGraph agent hit GraphRecursionError after it already answered?
-  weak: The model is too slow.
-  s15: The agent and tool nodes are joined by normal edges both ways, so no edge reads the reply. The run cycles until the recursion limit stops it.
-  s45: |-
-    LangGraph follows edges, not intentions. A normal edge always goes to the same next node, so with agent to tools and tools to agent the run has no exit, even when the last message is a final answer. The run stops only when it passes the recursion limit, which caps the super-steps in one run, and LangGraph raises GraphRecursionError. The fix is a conditional edge after the agent: a function reads the last message and returns the tools node for a tool request or END for an answer.
-  followup:
-    question: When is raising recursion_limit the right fix?
-    answer: When the graph has a real exit but a long task needs more steps than the limit allows. Check for a cycle with no exit first.
-- level: tradeoff
-  question: What does a step limit cost you, and what does it save?
-  weak: Nothing; always set it as high as possible.
-  s15: A low limit can stop a long but healthy run early. A high one lets a broken loop spend more model calls before anyone notices.
-  s45: |-
-    The recursion limit is a safety net, not a design. Set too low, it cuts off long tasks that would have finished. Set too high, a cycle with no exit keeps calling the model, and every call costs tokens and time. So fix exits in the graph first, then size the limit to the longest healthy run you have measured, and alert when runs come close to it.
-  followup:
-    question: How can a run end politely instead of with an error?
-    answer: Catch GraphRecursionError, or read the steps left with RemainingSteps. The Graph API page points to recipes for both.
-
+  - level: core
+    question: Why would a LangGraph agent hit GraphRecursionError after it already answered?
+    weak: The model is too slow.
+    s15: The agent and tool nodes are joined by normal edges both ways, so no edge reads the reply. The run cycles until the recursion limit stops it.
+    s45: 'LangGraph follows edges, not intentions. A normal edge always goes to the same next node, so with agent to tools and tools to agent the run has no exit, even when the last message is a final answer. The run stops only when it passes the recursion limit, which caps the super-steps in one run, and LangGraph raises GraphRecursionError. The fix is a conditional edge after the agent: a function reads the last message and returns the tools node for a tool request or END for an answer.'
+    followup:
+      question: When is raising recursion_limit the right fix?
+      answer: When the graph has a real exit but a long task needs more steps than the limit allows. Check for a cycle with no exit first.
+  - level: tradeoff
+    question: What does a step limit cost you, and what does it save?
+    weak: Nothing; always set it as high as possible.
+    s15: A low limit can stop a long but healthy run early. A high one lets a broken loop spend more model calls before anyone notices.
+    s45: The recursion limit is a safety net, not a design. Set too low, it cuts off long tasks that would have finished. Set too high, a cycle with no exit keeps calling the model, and every call costs tokens and time. So fix exits in the graph first, then size the limit to the longest healthy run you have measured, and alert when runs come close to it.
+    followup:
+      question: How can a run end politely instead of with an error?
+      answer: Catch GraphRecursionError, or read the steps left with RemainingSteps. The Graph API page points to recipes for both.
 resources:
-- title: 'LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/graph-api
-  kind: docs
-  level: builder
-  minutes: 20
-- title: 'LangGraph docs, "GRAPH_RECURSION_LIMIT" (undated page, read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
-  kind: docs
-  level: builder
-  minutes: 5
-
+  - title: LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/graph-api
+    kind: docs
+    level: builder
+    minutes: 20
+  - title: LangGraph docs, "GRAPH_RECURSION_LIMIT" (undated page, read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
+    kind: docs
+    level: builder
+    minutes: 5
 deeper:
-  summary: What the limit caps and where to set it.
+  summary: What exactly the limit counts, and where you can change it.
   minutes: 2
   text: |-
-    The limit caps the super-steps that one run may execute. It is not a count of model calls, so don't size it from the number of calls you expect.
+    **What it counts.** The limit counts the steps of the graph, not the model calls. A tool step counts too. So an agent with 5 model calls and 5 tool calls needs 10 steps.
 
-    You can pass `recursion_limit` as a top-level config key when you invoke the graph, or set a default with the `LANGGRAPH_DEFAULT_RECURSION_LIMIT` environment variable.
+    **Where to change it.** You can set `recursion_limit` in the configuration when you start a run. For all runs, there is the environment variable `LANGGRAPH_DEFAULT_RECURSION_LIMIT`.
 format: v3.1
 worked_scenario:
   domain: airport flight status helper
   story:
     label: illustrative
     text: |-
-      An airport's chat helper looked up flight status with one tool. Its graph linked the agent node and the tool node with plain edges both ways, so the run never reached the end.
+      The chat assistant of an airport looks up flights with one tool. Its two nodes were connected with normal edges in both directions, so the run never reached the end.
 
-      The program below runs the same scripted replies twice: once with two plain edges and once with a conditional edge.
-  goal: "Run one scripted model through a graph with plain edges both ways, then through one with a conditional edge, with a limit of 10 steps."
+      The program runs the same model answers twice: first with normal edges, then with a conditional edge. The answers are written into the code.
+  goal: Run the same model with normal edges and with a conditional edge, both with a limit of 10 steps.
   code: |-
     class GraphRecursionError(Exception):  # LangGraph raises this
         """The run hit its recursion limit."""
@@ -207,35 +230,40 @@ worked_scenario:
             run(both_ways, limit=10)
         except GraphRecursionError as err:
             return [repr(err), run(tools_or_end, limit=10)]
-
   walkthrough:
-  - line: 4
-    note: "The model is scripted: its first reply asks for `flight_status` and every later reply is an answer. No live model is called."
-  - line: 12
-    note: "Each pass of the loop is one step. LangGraph counts super-steps and raises `GraphRecursionError` when a run passes its limit."
-  - line: 15
-    note: "The route function picks the next node. The tool node only hands back to the agent here; a real one would run `flight_status`."
-  - line: 20
-    note: "Two plain edges, agent to tools and tools to agent, ignore the reply. The run goes back and forth even after the model has answered."
-  - line: 23
-    note: "A conditional edge reads the last reply: a tool request goes to the tools node, and an answer goes to END."
-  - line: 32
-    note: "Plain edges hit the limit after 5 model calls. With the conditional edge the run ends after 3 steps."
+    - line: 4
+      note: The first call requests the tool `flight_status`. Every later call returns the answer. No real model is called.
+    - line: 12
+      note: Each pass of this loop is one step. After `limit` steps, the error is raised.
+    - line: 15
+      note: '`route` selects the next node. The tool does nothing here, it only leads back to the model.'
+    - line: 20
+      note: 'Normal edges: `last` is not used, so the message doesn''t matter.'
+    - line: 23
+      note: 'Conditional edge: a tool call leads to the tool, and an answer leads to END.'
+    - line: 32
+      note: 'Normal edges: 10 steps with 5 model calls, then the error. Conditional edge: finished after 3 steps.'
 practice_scenario:
   domain: recipe assistant
   story:
     label: illustrative
     text: |-
-      A recipe assistant looks up pantry items with a tool before it suggests a dish. Some runs stopped at the step limit even when the model had already answered.
+      A cooking assistant checks with a tool which ingredients are available. Some runs ended at the step limit, although the model had already answered.
+
+      Write a function that shows the path of a run, so that you can see where it goes wrong.
   task: |-
-    Write `trace_route(replies, limit)`. It returns the nodes a run visits, starting at `"agent"`, and ends the list with `"END"` or `"LIMIT"`.
+    Write `trace_route(replies, limit)`. It returns the list of visited nodes. The list starts with `"agent"` and ends with `"END"` or `"LIMIT"`.
 
-    Each agent visit takes the next reply in `replies`. A reply with a `"tool"` key goes to `"tools"`, and any other reply goes to END. If no reply is left, the agent answers.
+    Each visit to `"agent"` uses the next message in `replies`. If the message has the key `"tool"`, the next node is `"tools"`.
 
-    `"tools"` always goes back to `"agent"`. Each visited node is one step, and the run gets at most `limit` steps.
+    Otherwise the run ends with END. If there is no message left, the run also ends with END.
+
+    After `"tools"`, the next node is always `"agent"`. Each visited node is one step, and at most `limit` steps are allowed.
   function:
     name: trace_route
-    params: [replies, limit]
+    params:
+      - replies
+      - limit
   starter: |-
     def trace_route(replies, limit):
         path, node = [], "agent"
@@ -245,27 +273,63 @@ practice_scenario:
             node = "tools" if node == "agent" else "agent"
         return path + ["LIMIT"]
   tests:
-  - name: an answer ends the run
-    args: [[{"answer": "pancakes"}], 5]
-    expected: ["agent", "END"]
-  - name: one tool call, then an answer
-    args: [[{"tool": "pantry"}, {"answer": "soup"}], 10]
-    expected: ["agent", "tools", "agent", "END"]
-  - name: a tool on every reply hits the limit
-    args: [[{"tool": "pantry"}, {"tool": "pantry"}, {"tool": "pantry"}], 4]
-    expected: ["agent", "tools", "agent", "tools", "LIMIT"]
-  - name: an answer on the last allowed step
-    args: [[{"tool": "pantry"}, {"answer": "soup"}], 3]
-    expected: ["agent", "tools", "agent", "END"]
-  - name: no reply left counts as an answer
-    args: [[{"tool": "pantry"}], 10]
-    expected: ["agent", "tools", "agent", "END"]
-  - name: a limit of 0
-    args: [[{"answer": "soup"}], 0]
-    expected: ["LIMIT"]
+    - name: an answer ends the run
+      args:
+        - - answer: pancakes
+        - 5
+      expected:
+        - agent
+        - END
+    - name: one tool call, then an answer
+      args:
+        - - tool: pantry
+          - answer: soup
+        - 10
+      expected:
+        - agent
+        - tools
+        - agent
+        - END
+    - name: a tool on every reply hits the limit
+      args:
+        - - tool: pantry
+          - tool: pantry
+          - tool: pantry
+        - 4
+      expected:
+        - agent
+        - tools
+        - agent
+        - tools
+        - LIMIT
+    - name: an answer on the last allowed step
+      args:
+        - - tool: pantry
+          - answer: soup
+        - 3
+      expected:
+        - agent
+        - tools
+        - agent
+        - END
+    - name: no reply left counts as an answer
+      args:
+        - - tool: pantry
+        - 10
+      expected:
+        - agent
+        - tools
+        - agent
+        - END
+    - name: a limit of 0
+      args:
+        - - answer: soup
+        - 0
+      expected:
+        - LIMIT
   hints:
-  - "Keep an index into `replies`, and add 1 to it on every agent visit."
-  - "Choose the next node after the current one is added to the path, and return as soon as it is END."
+    - Store an index for `replies`, and increase it by 1 at each visit to the agent.
+    - First add the current node to the path, then select the next one. Return the path as soon as the next one is END.
   solution: |-
     def trace_route(replies, limit):
         path, node, used = [], "agent", 0

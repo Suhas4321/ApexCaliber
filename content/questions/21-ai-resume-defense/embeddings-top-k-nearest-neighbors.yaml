@@ -4,26 +4,31 @@ citadel_id: ai_resume
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: Why do many vector search setups L2-normalize embedding vectors
-    upon ingestion? Cosine similarity requires computing vector magnitudes ||u|| and ||v|| using square roots on every distance
-    calculation. If vectors are unit length (||u|| = 1), cosine similarity identically equals the dot product (u . v), saving
-    billions of CPU/GPU square-root operations per second.
-  brute_force: Re-calculating square roots and vector norms for millions of vector comparisons during real-time query serving.
+  problem_it_solves: "A vector search can compare vectors with the cosine similarity or with the dot product. The dot product is faster, because it needs no square roots. If all vectors have the length 1, both give the same result."
+  brute_force: "Calculate the square root for the length of each stored vector again in every search. With millions of vectors, this costs a lot of time."
   brute_force_complexity: O(D) arithmetic operations with expensive sqrt overhead per vector comparison.
-  key_insight: 'Pre-normalizing vectors to unit length converts cosine similarity into a pure dot product: cos(u, v) = u .
-    v.'
+  key_insight: "Cosine similarity = dot product ÷ (length of u × length of v). If both lengths are 1, you divide by 1, so the result is just the dot product. That is why many systems **normalise** the vectors (divide each one by its length) before they store them."
   real_world: Choosing the distance metric when creating a vector index, and normalizing embeddings before storing them.
 statement:
-  clean: "Implement vector nearest neighbors search comparing cosine similarity and dot product:\n`find_nearest_neighbors(self,\
-    \ query_vector: list[float], candidates: list[dict], k: int = 3, metric: str = 'cosine') -> list[dict]`.\n\nGiven:\n-\
-    \ `query_vector`: list of float embedding dimensions\n- `candidates`: list of candidate dicts: `{'id': str, 'vector':\
-    \ list[float]}`\n- `k`: number of nearest neighbors to retrieve (`k >= 1`)\n- `metric`: `'cosine'` or `'dot_product'`\n\
-    \nDistance Metrics:\n- Dot Product: `sum(u_i * v_i)`\n- L2 Norm: `sqrt(sum(v_i^2))`\n- Cosine Similarity: `dot(u, v) /\
-    \ (norm(u) * norm(v))` (if either norm is `0.0`, return `0.0`).\n- If `metric == 'cosine'`: compute cosine similarity.\n\
-    - If `metric == 'dot_product'`: compute dot product.\n- Round similarity score to 5 decimal places: `round(score, 5)`.\n\
-    \nOrdering Rules:\n1. Sort candidates:\n   - Primary: `score` descending\n   - Secondary (tie-breaker): `id` alphabetically\
-    \ ascending\n2. Return top `min(k, len(candidates))` candidates: `[{'id': id, 'score': score}, ...]`.\n3. If `candidates`\
-    \ is empty, return `[]`."
+  clean: |
+    Write a **vector nearest neighbors search comparing cosine similarity and dot product**. The nearest neighbours are the stored vectors that are most similar to the vector of the question.
+
+    `find_nearest_neighbors(self, query_vector, candidates, k=3, metric='cosine')`
+
+    - `query_vector`: a list of floats
+    - `candidates`: a list of dicts `{'id': str, 'vector': list[float]}`
+    - `k`: how many results to return, at least 1
+    - `metric`: `'cosine'` or `'dot_product'`
+
+    **How to calculate the score:**
+
+    - **Dot product**: multiply the numbers at the same position and add the results. For `[1, 1]` and `[2, 2]`: 1 × 2 + 1 × 2 = 4.
+    - **Norm** (the length of a vector): square all numbers, add them, and take the square root. For `[3, 4]`: √(9 + 16) = 5.
+    - **Cosine similarity**: `dot(u, v) / (norm(u) * norm(v))`. If one norm is `0.0`, the result is `0.0`.
+
+    Round each score with `round(score, 5)`.
+
+    Sort by score, highest first. If two scores are equal, sort by `id` in alphabetical order. Return at most `k` results: `[{'id': id, 'score': score}, ...]`. If `candidates` is empty, return `[]`.
   oa_story: '**Ride-Hailing Rider Matching (illustrative) — Geospatial Driver Embedding Search**
 
 
@@ -42,7 +47,7 @@ statement:
   - input: 'query_vector = [1.0, 0.0], candidates = [{''id'': ''v1'', ''vector'': [1.0, 0.0]}, {''id'': ''v2'', ''vector'':
       [0.0, 1.0]}], k = 2, metric = ''cosine'''
     output: '[{''id'': ''v1'', ''score'': 1.0}, {''id'': ''v2'', ''score'': 0.0}]'
-    explanation: v1 is parallel to query with cosine similarity 1.0; v2 is orthogonal with similarity 0.0.
+    explanation: "v1 has the same direction as the question, so its score is 1.0. For v2, the dot product is 1 × 0 + 0 × 1 = 0, so its score is 0.0."
   constraints:
   - 0 <= len(candidates) <= 500
   - 1 <= len(query_vector) <= 1536
@@ -202,9 +207,21 @@ drills:
     \ nv\n        return (dot / denom) if denom > 0 else 0.0\n"
   hint: Check if nu * nv > 0.
 hints:
-- Compute query norm if metric == 'cosine'.
-- Iterate candidates, computing dot product and optionally candidate norm.
-- Sort by (-score, id) and slice top k.
+  - "What is the only difference between the two metrics?"
+  - "Write two small functions, `dot(u, v)` and `norm(v)`. Calculate the norm of the question only once."
+  - |-
+    ```text
+    for each candidate:
+        d = dot(query, vector)
+        if metric is 'cosine':
+            bottom = norm(query) * norm(vector)
+            score = d / bottom, or 0.0 if bottom is 0
+        else:
+            score = d
+        store id and round(score, 5)
+    sort by score (highest first), then by id
+    return the first k
+    ```
 solution:
   code: "import math\n\nclass Solution:\n    def find_nearest_neighbors(self, query_vector: list[float], candidates: list[dict],\
     \ k: int = 3, metric: str = \"cosine\") -> list[dict]:\n        if not candidates:\n            return []\n          \
@@ -216,8 +233,12 @@ solution:
     \            else:\n                score = d\n                \n            scored.append({\n                \"id\":\
     \ c_id,\n                \"score\": round(score, 5),\n            })\n            \n        scored.sort(key=lambda x:\
     \ (-x[\"score\"], x[\"id\"]))\n        return scored[:k]\n"
-  explanation: Calculates cosine or dot product distance for each candidate, returning top-k nearest vector neighbors sorted
-    by similarity score.
+  explanation: |
+    Calculate the dot product for each candidate. For `'cosine'`, also divide it by the product of the two norms.
+
+    If a vector contains only zeros, its norm is 0. Then the score is 0.0, so you never divide by 0.
+
+    The key `(-score, id)` sorts by score from high to low, and by ID for equal scores.
   time: O(N * D + N log N) where N is candidate count and D is vector dimension
   space: O(N) for candidate scores
 pitch_script: '**(Clarify)** "We need to perform vector nearest neighbor retrieval, supporting both cosine similarity and

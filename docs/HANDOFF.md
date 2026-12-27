@@ -75,6 +75,14 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/genai-beginner` (folder `.claude/worktrees/genai-beginner`, cut from `8587aa17`). **Local only: not pushed, not merged, not live.** All 63 GenAI lessons, the 14 module summaries and the 11 live GenAI questions are rewritten to the owner's standard: technical words stay with the meaning in brackets, the calculation is shown, nothing childish. Findings, checks and gaps: `docs/genai-lesson-audit.md`.
+
+- **Not changed:** code, tests, ids, links, number, order and answers of the checks (saved progress still fits).
+- **Not reviewed:** interview cards of the lessons; titles, stories, quizzes, interview scripts, twists and drills of the questions.
+- **Next:** owner's yes to push and put live. The second DSA round waits for the same yes (branch `content/dsa-beginner-pilots`, commit `ab92d450`, notes in its own §4.78). Both branches add lines to this file and to QUEUE.md, so expect a small conflict there: keep both sides.
+
 ### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
 
 Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). **Live on the study site since 28 Dec 2026** (owner: "Put it live"): all 49 lessons and all 197 DSA questions are in plain words (`docs/dsa-lesson-audit.md`, `docs/dsa-question-audit.md`). PR #138 into `main`: merge when the GitHub checks are green.
@@ -1517,3 +1525,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · All other DSA lessons rewritten for a beginner (37 lessons + pattern printing fix), so all 49 are done; lesson tests pass (552); same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · All 197 DSA questions read as a fresher and rewritten in plain words (task, example reasons, simple way, idea, hints, explanation); hint 3 now shows one step per line (it was squashed); code, tests, quizzes, drills not touched; question checker 197 of 197 ok, 115 question and API tests pass, full suites not run again; `docs/dsa-question-audit.md`; same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · DSA lessons and questions put live on the study site after the owner said "Put it live": dry run on a copy, backup, code fast-forwarded, backend restarted, data compared (only lesson and question tables changed). PR #138 open, merge when green (§4.78).
+- 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).
