@@ -34,7 +34,7 @@ What it checks, on top of the v3 teaching contract (backend/app/curriculum_schem
   D22 legacy_ids: only the 14 old dsa-foundations ids, each claimed by exactly one lesson in the track
   D23 every answer index points at a different choice position across the 4 questions
       (not all the same letter, so guessing "always B" fails)
-  D24 --final only: all 47 plan lessons exist and all 14 legacy ids are claimed
+  D24 --final only: all plan lessons exist and all 14 legacy ids are claimed
   D25 every Python code figure runs without an error (python -I, 5 s limit, no network needed)
   D26 if content/dsa/track.yaml exists: every switched module has status "live" or "done" in plan.yaml,
       every module with either status is in track.yaml, its folder holds every plan lesson of that

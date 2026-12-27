@@ -75,16 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.78 DSA lessons for a complete beginner: audit and 2 pilots (27 Dec 2026)
+### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
 
 Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). Local only: not pushed, not merged, not live. **Stopped here on purpose: the owner approves the pilot style first, then the rest goes module by module.**
 
 - **Audit:** all 47 DSA lessons read against the owner's 8 beginner rules. Result in [`docs/dsa-lesson-audit.md`](./dsa-lesson-audit.md): track-level problems, a table per lesson, suggested order.
-- **Pilot 1, `dsa-m1-number-programs`:** one tool (the remainder) and one number (48) through all three parts; real Euclid loop and a dry run instead of `math.gcd`; no Big-O (it is taught two lessons later).
-- **Pilot 2, `dsa-m2-big-o`:** one class list (4, 8, then 1,000 names); counts steps first, then gives them names; the code counts its own steps.
-- Lesson ids, titles, order, linked problems and the number of checks are unchanged. Check 2 of Big-O asks something new (the old one was the next lesson's topic), so an old pass at that place shows as passed on the new question.
-- **Clash, owner decides:** rule D17 in `scripts/validate_dsa.py` wants `# O(...)` on half the code lines; the new rules ban it. Both pilots fail D17 and nothing else. The script was not changed. CI does not run it.
-- Checked on a throwaway database at 1024 px and 375 px: figures, guesses, checks. Backend tests (1,454 pass, 1 skipped), frontend types, lint, 301 tests and build pass. The linked videos were not watched, only their titles and lengths checked.
+- **Second pass, same day:** the owner said the primes and GCD page made no sense to a fresher. The pilots had passed the 8 rules but were never read as a first-time reader. Done now, and the "fresher test" is in the audit file for every next lesson.
+- **Number programs is now 3 lessons:** `dsa-m1-number-programs` (id kept, now only digits), new `dsa-m1-primes` and `dsa-m1-gcd`. One idea, one example and one short loop each. The track has 49 lessons; `plan.yaml`, `problem_lessons.yaml`, the landing page count and 2 test counts were updated. String programs moved from position 3 to 5.
+- **`dsa-m2-big-o`:** says what a step is, starts with three speeds only, and halving comes later in "See it".
+- **Saved progress:** `passed_checks` stores places, not questions. Old passes on number programs and Big-O now show on new questions, so number programs can look finished before its new text is read. The two new lessons start open.
+- **Clash, owner decides:** rule D17 in `scripts/validate_dsa.py` wants `# O(...)` on half the code lines; the new rules ban it. All 4 rewritten lessons fail D17 and nothing else. The script was not changed. CI does not run it.
+- Checked on a throwaway database at 1024 px and 375 px: figures, guesses, checks. Backend tests (1,461 pass, 1 skipped), frontend types, lint, 301 tests and build pass. The linked videos were not watched, only their titles and lengths checked.
 
 ### 4.77 Every lesson open, and saved quiz answers come back (27 Dec 2026)
 
@@ -1504,3 +1505,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
 - 27 Dec 2026 · Claude · Lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again; branch `feat/open-lessons`, waiting for the owner (§4.77).
 - 27 Dec 2026 · Claude · DSA beginner audit written (`docs/dsa-lesson-audit.md`, 47 lessons) and 2 pilot lessons rewritten (number programs, Big-O); branch `content/dsa-beginner-pilots`, local only, waiting for the owner's yes on the style (§4.78).
+- 27 Dec 2026 · Claude · Pilots read again as a fresher (owner feedback): number programs split into digits, primes and GCD, Big-O made simpler; DSA track 47 → 49 lessons; same branch, local only (§4.78).

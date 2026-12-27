@@ -247,7 +247,8 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     path = client.get("/api/learning-paths/dsa")
     assert path.status_code == 200
     modules = path.json()["modules"]
-    # WO-14a retired dsa-foundations and switched on v3 modules M0 and M2-M10 (44 lessons); WO-13 added M1 (47 lessons).
+    # WO-14a retired dsa-foundations and switched on v3 modules M0 and M2-M10 (44 lessons); WO-13 added M1 (47 lessons);
+    # the beginner rewrite split number programs into three (49 lessons).
     assert [m["id"] for m in modules] == [
         "dsa-m0", "dsa-m1", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
         "dsa-m6", "dsa-m7", "dsa-m8", "dsa-m9", "dsa-m10",
@@ -265,7 +266,7 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
     skipped = client.post("/api/learning-paths/dsa/fast-track")
     assert skipped.status_code == 200
-    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 47, "unlocked": True}
+    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 49, "unlocked": True}
 
     q_after = client.get("/api/questions/contains-duplicate").json()
     assert all(item["mastered"] for item in q_after["required_lessons"])

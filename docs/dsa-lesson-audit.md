@@ -2,7 +2,9 @@
 
 **What was checked:** all 47 lessons in `content/dsa/`, read in the order of `content/dsa/plan.yaml`, on `main` at `bfcdc8a`.
 **Against:** the owner's 8 beginner-first rules (short list below).
-**Status:** audit done. Two pilot lessons rewritten (`dsa-m1-number-programs`, `dsa-m2-big-o`). The other 45 are untouched and wait for the owner's yes.
+**Status:** audit done. Pilots rewritten twice. After the first rewrite the owner said the primes and GCD page still made no sense to a fresher, so the pilots were read again as a first-time reader. Number programs is now three lessons (digits, primes, GCD), and Big-O is simpler. The track has 49 lessons. The other 45 old lessons are untouched. The tables below describe the 47 lessons as they were, with their old numbers.
+
+**The fresher test (use it for every next lesson):** read the page as someone who has only finished the lesson before it. For each line ask: do I know every word? Do I know why this step happens, not only what it does? Is there only one new idea? Can I do the next line by hand? If one answer is no, rewrite.
 
 Severity: **High** = a beginner gets stuck, or is taught or quizzed on something the lesson never explained. **Medium** = slows them down or confuses. **Low** = polish.
 
@@ -94,7 +96,7 @@ The order itself (`plan.yaml`) is mostly sound. These are fixes inside lessons, 
 
 Number programs (digits, primes, GCD) · Maths and matrices (digits, rotation, spiral) · Numbers (6 topics) · Knapsack (0/1, subset sum, unlimited) · Design (MinStack, LRU, two-stack queue) · Loops (5 tools) · List pointers (middle, loop, reverse) · References (5 topics).
 
-Splitting a lesson needs a new row in `plan.yaml`, so it needs the owner's yes. Until then the way out is one shared thread through the parts. The number programs pilot shows it: one number (48) and one tool (the remainder).
+Splitting a lesson needs a new row in `plan.yaml`, so it needs the owner's yes. One shared thread through the parts was tried first on number programs. It passed the 8 rules and still confused a first-time reader, so splitting is the better fix.
 
 ### 1.7 Step 4 is finished code, not a dry run (High, 46 lessons)
 
@@ -258,5 +260,5 @@ One module at a time, with validators, tests and build after each.
 **Decisions needed from the owner**
 
 - D17: change it to match the new rubric? (§ 2)
-- Split the crowded lessons, or keep 47 and use one shared thread as in the pilot?
+- Split the other crowded lessons too (§ 1.6)? Suggested: yes, the number programs split shows why.
 - Step titles "AI engineer must know" and "Watch and read next": change them for DSA?

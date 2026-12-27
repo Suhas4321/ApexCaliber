@@ -1,6 +1,6 @@
 /** The nine tracks on the public page. Lesson counts are checked against content/ in tests/landing.test.mjs. */
 export const LANDING_TRACKS = [
-  { id: 'dsa', content: 'dsa', name: 'DSA', what: 'Arrays, trees, graphs, dynamic programming', lessons: 47, path: '/tracks/dsa' },
+  { id: 'dsa', content: 'dsa', name: 'DSA', what: 'Arrays, trees, graphs, dynamic programming', lessons: 49, path: '/tracks/dsa' },
   { id: 'python', content: 'python', name: 'Python', what: 'The language, classes, files and pandas', lessons: 30, path: '/tracks/python_data' },
   { id: 'databases', content: 'dbms', name: 'Databases', what: 'SQL, indexes, transactions, scaling', lessons: 75, path: '/tracks/sql_dbms' },
   { id: 'os', content: 'os', name: 'Operating systems', what: 'Processes, threads, memory and Linux', lessons: 54, path: '/tracks/os_concurrency' },
