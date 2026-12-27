@@ -1,229 +1,257 @@
 id: backend-m5-lost-update-locking
 track: backend
 module: backend-m5
-title: "Lost update: atomic UPDATE, FOR UPDATE, and optimistic version"
-summary: "Concurrent read-modify-write transactions lose updates when two callers read the same row before either commits. Fix it with atomic conditional updates, pessimistic FOR UPDATE locks, or optimistic version checks."
+title: 'Lost update: two users change the same row at the same time'
+summary: Two requests read the same number, both calculate a new one, and one change disappears. Learn why this happens and three ways to prevent it.
 tier: B
 level: builder
 fast_track: true
 position: 5
 minutes: 8
-prereqs: [backend-m5-transactions-acid]
-as_of: "2026-12"
+prereqs:
+  - backend-m5-transactions-acid
+as_of: 2026-12
 sources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-- title: 'SQLAlchemy 2.0 docs, "Session Basics" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - title: SQLAlchemy 2.0 docs, "Session Basics" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
 lifecycle: transaction
 lifecycle_note: Two concurrent read-modify-write handlers overlap between read and write unless serialized by a lock or guarded by a version check.
-
-question: "Flash-sale item has stock = 1. Two buyers click Pay at the exact same millisecond, both handlers read stock == 1, and both ship an order. Why did Read Committed let both succeed, and how do you stop it?"
-
+question: One item is left. Two customers click on "Pay" at the same moment, and both get an order. How is this possible?
 idea:
   text: |-
-    A **lost update** happens whenever two transactions run a **read-modify-write** cycle concurrently: Transaction A reads `stock = 1`, Transaction B also reads `stock = 1`, A writes `0` and commits, then B writes `0` (or overwrites A's value) because B computed its new value from the stale read.
+    Both requests do the same steps at the same time:
 
-    Standard `READ COMMITTED` does not stop lost updates because `SELECT` sees the latest committed value without locking the row against concurrent readers. Snapshot isolation (`REPEATABLE READ` in some engines) does not help if you read and then blindly overwrite without conflict detection unless the engine enforces first-committer-wins.
+    - A reads the stock: 1.
+    - B reads the stock: also 1.
+    - A writes 0 and creates an order.
+    - B writes 0 and creates an order too.
 
-    Three reliable defenses stop lost updates (DDIA Ch 8): **atomic conditional updates** (`WHERE stock >= ?`), **explicit pessimistic locks** (`FOR UPDATE`), or **optimistic compare-and-set** (`WHERE version = ?`).
+    B calculated with an old value. The change of A is overwritten, and this is called a **lost update**. A transaction alone doesn't prevent it, because both may read the row before one of them writes.
+
+    There are three solutions:
+
+    - **One command:** `UPDATE stock SET qty = qty - 1 WHERE qty >= 1`. The database checks and changes the row in one step.
+    - **A lock:** `SELECT ... FOR UPDATE`. A locks the row, and B must wait until A is finished.
+    - **A version number:** each row has a version. You write only if it is still the same as when you read it.
   figure:
     kind: table
-    alt: "Comparison of three lost-update defenses: atomic UPDATE WHERE condition checks and writes in one step; SELECT FOR UPDATE locks the row until commit; optimistic version uses WHERE version = expected and retries or returns 409 when rowcount is 0."
-    caption: "Pick one of three explicit mechanisms—plain SELECT plus UPDATE is always unsafe."
+    alt: 'One UPDATE with a condition: check and change in one step, good for a stock or a balance. SELECT FOR UPDATE: the second one waits, good if you must check more. Version number: 0 changed rows mean a conflict, good if conflicts are rare.'
+    caption: All three prevent that a change is overwritten.
     tables:
-    - title: "lost-update defenses"
-      columns: [mechanism, how it blocks race, when to prefer]
-      highlight: [how it blocks race]
-      rows:
-      - cells: ["atomic UPDATE WHERE", "engine evaluates predicate and mutates row atomically", "counters, stock decrements, balance debits"]
-      - cells: ["SELECT ... FOR UPDATE", "second reader waits until first commits or rolls back", "multi-table checks before computing write"]
-      - cells: ["optimistic version CAS", "UPDATE ... WHERE version = :v returns 0 rows on conflict", "low contention APIs with client ETags/versions"]
-
+      - title: Three solutions
+        columns:
+          - solution
+          - how it works
+          - good for
+        highlight:
+          - how it works
+        rows:
+          - cells:
+              - UPDATE ... WHERE qty >= 1
+              - check and change in one step
+              - stock, balance
+          - cells:
+              - SELECT ... FOR UPDATE
+              - the second one waits
+              - several checks
+          - cells:
+              - WHERE version = 1
+              - '0 changed rows: a conflict'
+              - rare conflicts
 analogy:
   text: |-
-    Two editors both open v1 of a shared draft at 10:00, fix different paragraphs on their laptops, and hit Upload at 10:02. The second upload wipes out the first editor's changes because neither check looked at the file's revision number when saving.
+    Two people download the same document at 10:00. Both correct something and upload it at 10:02. The second upload replaces the first one, and the first correction is gone.
 
-    Compare-and-set adds "save only if server still holds v1"; pessimistic locking takes an exclusive checkout ticket before reading.
-  breaks: Locking a shared document forces people to wait idly while someone reads slowly; fast in-database atomic `UPDATE` or row locks complete in microseconds when kept free of network calls.
-
+    With a version number, the system sees that the second person started with version 1, but now there is version 2. With a lock, the second person could open the document only after the first one is finished.
+  breaks: If a person locks a document, others may wait for hours. In a database, a lock should last only milliseconds. So never call another service while you hold a lock.
 example:
   text: |-
-    In an e-commerce flash sale (`stock = 1`), two concurrent requests `A` and `B` using plain `tx.get(..., for_update=False)` read `1` together, so both pass `stock >= 1` and both return `201`.
+    One item is left, and A and B want to buy it.
 
-    Passing `for_update=True` on the initial read (PostgreSQL `SELECT ... FOR UPDATE`) forces session `B` to pause right at the read until session `A` commits `stock = 0` and exits, so `B` wakes up seeing `0` and cleanly returns `409 Conflict`.
+    - Without protection: both read 1, and both get an order.
+    - With `for_update=True`: A reads 1 and locks the row. B must wait. A writes 0 and is finished. Now B reads 0 and gets a 409 (sold out).
   figure:
     kind: flow
-    alt: "Session A and Session B issue concurrent read-modify-write requests. With FOR UPDATE, Session A acquires the row lock, decrements stock to 0, and commits; Session B unblocks, reads stock=0, and rejects with 409."
-    caption: "Pessimistic row locking serializes Session B's read behind Session A's commit."
+    alt: A reads the row and locks it with stock 1. B waits. A writes 0 and releases the lock. B reads 0 and gets a 409.
+    caption: B has to wait, so it reads the new value.
     motion: dot
     nodes:
-    - {id: r1, label: "A reads FOR UPDATE", sub: "locks row (stock=1)"}
-    - {id: w1, label: "B waits on read", sub: "blocked by lock", accent: true}
-    - {id: c1, label: "A writes stock=0", sub: "commits & unlocks"}
-    - {id: r2, label: "B reads stock=0", sub: "returns 409"}
+      - id: r1
+        label: A reads 1
+        sub: and locks the row
+      - id: w1
+        label: B waits
+        sub: the row is locked
+        accent: true
+      - id: c1
+        label: A writes 0
+        sub: and is finished
+      - id: r2
+        label: B reads 0
+        sub: gets a 409
     edges:
-    - {from: r1, to: w1}
-    - {from: w1, to: c1, label: A holds lock}
-    - {from: c1, to: r2, label: lock released}
-
+      - from: r1
+        to: w1
+      - from: w1
+        to: c1
+      - from: c1
+        to: r2
+        label: lock released
 annotated_example:
   title: Preventing oversells with FOR UPDATE and atomic version CAS
   domain: e-commerce flash sale
   lines:
-  - code: "from fastapi import FastAPI, HTTPException"
-  - code: "from pydantic import BaseModel"
-  - code: "from mvcc import db"
-    note: Provides MVCC transactions with read_committed and for_update.
-  - code: "app = FastAPI()"
-  - code: "class BuyIn(BaseModel):"
-    note: Validates incoming SKU and quantity before opening a transaction.
-  - code: "    sku: str"
-  - code: "    qty: int"
-  - code: "@app.post(\"/buy\", status_code=201)"
-    note: Endpoint serializes overlapping buyers on the same SKU row.
-  - code: "async def buy_item(body: BuyIn):"
-  - code: "    if body.qty <= 0:"
-    note: Reject non-positive orders early before acquiring row locks.
-  - code: "        raise HTTPException(422, detail=\"qty must be > 0\")"
-  - code: "    async with db.begin(\"read_committed\") as tx:"
-    note: Opens a transaction; exits cleanly with commit or rollback.
-  - code: "        row = await tx.get(\"stock\", body.sku, for_update=True)"
-    note: Locks the row during read so concurrent writers wait here.
-  - code: "        if row is None:"
-    note: Returns 404 when the requested SKU key is absent.
-  - code: "            raise HTTPException(404, detail=\"sku not found\")"
-  - code: "        if row[\"qty\"] < body.qty:"
-    note: Sees up-to-date committed qty after any prior writer releases lock.
-  - code: "            raise HTTPException(409, detail=\"sold out\")"
-  - code: "        await tx.put("
-    note: Safe write because no concurrent writer can modify this key mid-tx.
-  - code: "            \"stock\", body.sku, {\"qty\": row[\"qty\"] - body.qty}"
-  - code: "        )"
-  - code: "    return {\"sku\": body.sku, \"left\": row[\"qty\"] - body.qty}"
-    note: Responds 201 only after the serialized update commits.
-
+    - code: from fastapi import FastAPI, HTTPException
+    - code: from pydantic import BaseModel
+    - code: from mvcc import db
+      note: An example database that supports transactions and locks.
+    - code: app = FastAPI()
+    - code: 'class BuyIn(BaseModel):'
+      note: Checks the data before a transaction starts.
+    - code: '    sku: str'
+    - code: '    qty: int'
+    - code: '@app.post("/buy", status_code=201)'
+      note: This route sells an item.
+    - code: 'async def buy_item(body: BuyIn):'
+    - code: '    if body.qty <= 0:'
+      note: Reject a wrong quantity before any row is locked.
+    - code: '        raise HTTPException(422, detail="qty must be > 0")'
+    - code: '    async with db.begin("read_committed") as tx:'
+      note: Starts the transaction.
+    - code: '        row = await tx.get("stock", body.sku, for_update=True)'
+      note: Reads the row and locks it. Other requests for this item wait here.
+    - code: '        if row is None:'
+      note: 404 if the item doesn't exist.
+    - code: '            raise HTTPException(404, detail="sku not found")'
+    - code: '        if row["qty"] < body.qty:'
+      note: If another request bought the item first, this one now sees the new quantity.
+    - code: '            raise HTTPException(409, detail="sold out")'
+    - code: '        await tx.put('
+      note: Safe, because no other request can change the row at the moment.
+    - code: '            "stock", body.sku, {"qty": row["qty"] - body.qty}'
+    - code: '        )'
+    - code: '    return {"sku": body.sku, "left": row["qty"] - body.qty}'
+      note: 201 only after the change is saved.
 visual:
-  intro: "Schedule exploration across 2 concurrent buyers (`qty = 1` each) when initial flash-sale `stock = 1`, comparing unlocked read-modify-write vs `for_update=True`."
+  intro: Two customers want to buy the last item at the same time. Compare the number of orders without a lock and with a lock.
   figure:
     kind: bars
-    alt: "Orders succeeded out of 2 concurrent buyers when initial stock is 1: unlocked read-committed allows 2 oversold orders in interleaved schedules, while for_update=True guarantees at most 1 order across all schedules."
-    caption: "Accepted orders under concurrent interleavings (initial stock = 1)."
+    alt: Bar chart. One item is left. Without a lock there are 2 orders, with a lock there is 1.
+    caption: One item is left. Without a lock, it is sold twice.
     unit: plain
     bars:
-    - {label: "plain read_comm", value: 2}
-    - {label: "for_update=True", value: 1}
+      - label: without a lock
+        value: 2
+      - label: for_update=True
+        value: 1
   predict:
-  - prompt: "Two concurrent requests both run `async with db.begin(\"read_committed\") as tx:`, read `limit = 50000, used = 0` WITHOUT `for_update=True`, pass `used + 30000 <= 50000`, and write `used = 30000`. Which failure occurs in schedule `A A B A B B`?"
-    choices:
-    - "Lost update: both A and B read `used = 0` before either commits, both disburse 30,000 (60,000 total > 50,000 limit), and final `used` stays `30,000`"
-    - "A and B both crash with 404 Not Found"
-    - "SQLite deadlocks permanently"
-    answer: 0
-    reveal: "Because both `tx.get` calls ran before either transaction committed, both computed `0 + 30000 = 30000` from stale snapshots and overwrote each other—a textbook lost update."
-
+    - prompt: A customer may borrow at most 50,000. Two requests for 30,000 arrive together. Both read `used = 0` without a lock, both check `0 + 30000 <= 50000`, and both write `used = 30000`. What is the result?
+      choices:
+        - 'A lost update: 60,000 are paid out, and `used` is only `30,000`'
+        - Both requests get a 404
+        - The database waits forever
+      answer: 0
+      reveal: Both calculated with the old value 0. So 60,000 are paid out, but the database says 30,000. The second change has overwritten the first one.
 real_life:
   use: |-
-    Never read a row in Python, inspect a limit or balance, and write it back in a separate `UPDATE` without protection. Either push the arithmetic and guard into one atomic `UPDATE` (`WHERE balance >= ?`), lock the read with `FOR UPDATE`, or pass optimistic `WHERE version = ?`.
+    Be careful if your code reads a number, calculates with it, and writes it back. Another request may have changed it in the meantime. If possible, let the database do everything with one `UPDATE`.
 
-    On `rowcount == 0` with optimistic locking, return `409 Conflict` immediately. Keep in mind that adding `expected_version` fails **even across non-overlapping requests** if an older client retries stale state.
+    With a version number, 0 changed rows mean that somebody else was faster. Then answer with 409. The client can load the new data and try it again.
   story:
     label: illustrative
     text: |-
-      In an illustrative SaaS seat-management API, two workspace admins opened Settings simultaneously on `version = 1` and each added 2 licensed seats. Without `WHERE version = ?`, the second save overwrote the first admin's change while keeping only a `+2` bump or exceeding the plan quota.
+      A company sold software with a limited number of users. Two administrators opened the settings at the same time and each added 2 users.
 
-      Adding `AND version = ? AND seats_used + ? <= quota` to the `UPDATE` and returning `409` on `rowcount == 0` stopped every concurrent and stale overwrite immediately.
-
-engineer_note: 'If your endpoint reads a number in Python and writes a derived number back, prove it holds under interleaved schedules with atomic UPDATE, FOR UPDATE, or version CAS.'
-
+      The second change overwrote the first one, so only 2 of the 4 new users were counted. The team added a version number to the `UPDATE`. Now the second administrator gets a 409 and must load the page again.
+engineer_note: 'If your code reads a number and writes a new one back, protect it: with one `UPDATE` and a condition, with `FOR UPDATE`, or with a version number.'
 checks:
-- prompt: "Why does `SELECT ... FOR UPDATE` fix the concurrent read-modify-write lost update under Read Committed?"
-  choices:
-  - "It places an exclusive write lock on the read row so the second transaction blocks until the first commits, then reads the fresh post-commit value"
-  - "It drops all concurrent requests with HTTP 500 automatically"
-  - "It disables ACID durability for speed"
-  answer: 0
-  explanation: "Blocking the second reader at `FOR UPDATE` prevents two concurrent transactions from reading the same stale baseline value before either updates it."
-- prompt: "In optimistic concurrency control, what indicates a concurrent edit or stale client lost the race on `UPDATE t SET ..., version = version + 1 WHERE id = ? AND version = ?`?"
-  choices:
-  - "Affected `rowcount == 0`, which the handler maps to `409 Conflict`"
-  - "A `200 OK` response with empty JSON"
-  - "SQLite silently increments `version` by 2"
-  answer: 0
-  explanation: "If another writer already incremented `version`, the `WHERE version = ?` predicate matches 0 rows (`rc == 0`), signaling a safe conflict without locks."
-
+  - prompt: Why does `SELECT ... FOR UPDATE` prevent a lost update?
+    choices:
+      - It locks the row, so the second transaction waits and then reads the new value
+      - It answers all other requests with a 500
+      - It saves the data without ACID, which is faster
+    answer: 0
+    explanation: The first transaction locks the row. The second one must wait at the same line and then reads the new value, not the old one.
+  - prompt: 'You use a version number: `UPDATE t SET ..., version = version + 1 WHERE id = ? AND version = ?`. How do you see that somebody else was faster?'
+    choices:
+      - 0 rows were changed, and you answer with `409 Conflict`
+      - The answer is 200 with an empty JSON
+      - The version goes up by 2
+    answer: 0
+    explanation: The other request increased the version. So no row has the old version anymore, and 0 rows are changed. Answer with 409.
 deck:
-- level: core
-  question: What is a lost update and what are the three standard ways to prevent it?
-  weak: A lost update happens when you forget a `COMMIT` statement.
-  s15: "A lost update happens when two concurrent read-modify-write transactions read the same value and the second write overwrites the first. Prevent it with atomic `UPDATE ... WHERE`, `SELECT ... FOR UPDATE`, or optimistic `WHERE version = ?`."
-  s45: |-
-    In DDIA Ch 8, lost updates occur in read-modify-write cycles: two transactions read a counter, balance, or JSON blob simultaneously, compute modifications independently in application memory, and write back so the second commit clobbers the first. Read Committed does not catch this automatically. You prevent it by collapsing read+check+write into an atomic SQL expression (`SET used = used + :amt WHERE used + :amt <= limit`), taking an exclusive pessimistic row lock (`SELECT ... FOR UPDATE`), or enforcing optimistic compare-and-set (`WHERE version = :expected` and rejecting `rowcount == 0` with `409`).
-  followup:
-    question: Does checking `if used + amt > limit` in Python *before* calling `tx.put` without `for_update=True` fix lost updates?
-    answer: No—another transaction can interleave between your Python `get` and `put`, so both still pass the check on stale data.
-- level: why
-  question: Why does optimistic `version` CAS work better than `FOR UPDATE` when human users hold state across HTTP requests?
-  weak: Because HTTP keeps database locks open across browser tabs.
-  s15: "You cannot hold a PostgreSQL row lock across separate HTTP think-time requests; optimistic `version` lets a later `PATCH` detect via `WHERE version = :v` if someone else edited the row in between."
-  s45: |-
-    Pessimistic `SELECT ... FOR UPDATE` protects rows only inside a single millisecond-long DB transaction; holding a lock while a browser user fills out a form would block every writer and hold pool connections open. Optimistic concurrency sends a monotonic `version` integer in the `GET` response and includes `WHERE version = :v` in the `PATCH` `UPDATE`. If another admin saved in the meantime, `rowcount == 0` returns `409 Conflict` cleanly without ever holding locks across HTTP boundaries.
-  followup:
-    question: When would you pick `SELECT ... FOR UPDATE` over optimistic CAS?
-    answer: Under high write contention on the same hot row inside one short API call, where CAS retry storms waste CPU and `FOR UPDATE` serializes cleanly in queue.
-- level: tradeoff
-  question: Why can acquiring `FOR UPDATE` on multiple rows in inconsistent order cause deadlocks?
-  weak: "`FOR UPDATE` forbids touching more than one table."
-  s15: "If Tx A locks row X then waits for Y while Tx B locks Y then waits for X, neither can proceed; always acquire locks in deterministic key order."
-  s45: |-
-    Any lock-based concurrency scheme risks deadlock cycles whenever multiple rows are updated (such as transferring between two wallets A->B and B->A concurrently). Canonical ordering—locking the smaller primary key first—eliminates lock-wait cycles cleanly. Where lock waits are undesirable under high contention on single rows, atomic single-statement `UPDATE` avoids holding multi-step locks altogether.
-  followup:
-    question: How do `mvcc` (`lab_mvcc.py`) and `labdb.transaction()` differ from PostgreSQL row locking?
-    answer: "`mvcc` runs an explicit deterministic interleaving scheduler with per-key `for_update=True` locks and `SerializationFailure`/`DeadlockDetected`, whereas `labdb` uses table locks in SQLite and PostgreSQL uses fine-grained row locks plus MVCC snapshots."
-
+  - level: core
+    question: What is a lost update and what are the three standard ways to prevent it?
+    weak: A lost update happens when you forget a `COMMIT` statement.
+    s15: A lost update happens when two concurrent read-modify-write transactions read the same value and the second write overwrites the first. Prevent it with atomic `UPDATE ... WHERE`, `SELECT ... FOR UPDATE`, or optimistic `WHERE version = ?`.
+    s45: 'In DDIA Ch 8, lost updates occur in read-modify-write cycles: two transactions read a counter, balance, or JSON blob simultaneously, compute modifications independently in application memory, and write back so the second commit clobbers the first. Read Committed does not catch this automatically. You prevent it by collapsing read+check+write into an atomic SQL expression (`SET used = used + :amt WHERE used + :amt <= limit`), taking an exclusive pessimistic row lock (`SELECT ... FOR UPDATE`), or enforcing optimistic compare-and-set (`WHERE version = :expected` and rejecting `rowcount == 0` with `409`).'
+    followup:
+      question: Does checking `if used + amt > limit` in Python *before* calling `tx.put` without `for_update=True` fix lost updates?
+      answer: No—another transaction can interleave between your Python `get` and `put`, so both still pass the check on stale data.
+  - level: why
+    question: Why does optimistic `version` CAS work better than `FOR UPDATE` when human users hold state across HTTP requests?
+    weak: Because HTTP keeps database locks open across browser tabs.
+    s15: You cannot hold a PostgreSQL row lock across separate HTTP think-time requests; optimistic `version` lets a later `PATCH` detect via `WHERE version = :v` if someone else edited the row in between.
+    s45: Pessimistic `SELECT ... FOR UPDATE` protects rows only inside a single millisecond-long DB transaction; holding a lock while a browser user fills out a form would block every writer and hold pool connections open. Optimistic concurrency sends a monotonic `version` integer in the `GET` response and includes `WHERE version = :v` in the `PATCH` `UPDATE`. If another admin saved in the meantime, `rowcount == 0` returns `409 Conflict` cleanly without ever holding locks across HTTP boundaries.
+    followup:
+      question: When would you pick `SELECT ... FOR UPDATE` over optimistic CAS?
+      answer: Under high write contention on the same hot row inside one short API call, where CAS retry storms waste CPU and `FOR UPDATE` serializes cleanly in queue.
+  - level: tradeoff
+    question: Why can acquiring `FOR UPDATE` on multiple rows in inconsistent order cause deadlocks?
+    weak: '`FOR UPDATE` forbids touching more than one table.'
+    s15: If Tx A locks row X then waits for Y while Tx B locks Y then waits for X, neither can proceed; always acquire locks in deterministic key order.
+    s45: Any lock-based concurrency scheme risks deadlock cycles whenever multiple rows are updated (such as transferring between two wallets A->B and B->A concurrently). Canonical ordering—locking the smaller primary key first—eliminates lock-wait cycles cleanly. Where lock waits are undesirable under high contention on single rows, atomic single-statement `UPDATE` avoids holding multi-step locks altogether.
+    followup:
+      question: How do `mvcc` (`lab_mvcc.py`) and `labdb.transaction()` differ from PostgreSQL row locking?
+      answer: '`mvcc` runs an explicit deterministic interleaving scheduler with per-key `for_update=True` locks and `SerializationFailure`/`DeadlockDetected`, whereas `labdb` uses table locks in SQLite and PostgreSQL uses fine-grained row locks plus MVCC snapshots.'
 docs_card:
   title: Locking & Optimistic Concurrency
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "await tx.get(table, key, for_update=True) / SELECT ... FOR UPDATE"
-    params:
-    - name: for_update
-      meaning: Acquires an exclusive lock on the target row/key so concurrent readers block until commit/rollback.
-    gotcha: "Keep work inside the transaction short—no slow HTTP calls while holding row locks."
-    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  - signature: "UPDATE tbl SET ..., version = version + 1 WHERE id = ? AND version = ?"
-    params:
-    - name: version
-      meaning: Monotonic row version checked atomically; `rowcount == 0` signals stale version (`409`).
-    gotcha: "Never read `version` in Python and execute `UPDATE ... WHERE id = ?` without `AND version = ?`."
-    url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
-
+    - signature: await tx.get(table, key, for_update=True) / SELECT ... FOR UPDATE
+      params:
+        - name: for_update
+          meaning: Locks the row until the transaction is finished. Others must wait.
+      gotcha: Keep the transaction short. Don't call another service while the row is locked.
+      url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    - signature: UPDATE tbl SET ..., version = version + 1 WHERE id = ? AND version = ?
+      params:
+        - name: version
+          meaning: A number that goes up with each change. If 0 rows are changed, the version was old.
+      gotcha: Don't forget `AND version = ?`. Without it, there is no protection.
+      url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
 resources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  kind: docs
-  level: builder
-  minutes: 10
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    kind: docs
+    level: builder
+    minutes: 10
 deeper:
-  summary: How PostgreSQL Repeatable Read compares to Read Committed + FOR UPDATE, plus simulator differences.
+  summary: Other isolation levels, and when one UPDATE is enough.
   minutes: 2
   text: |-
-    **Simulator vs PostgreSQL.** In this module's `mvcc` fixture, `db.begin("read_committed")` + `for_update=True` explores all coroutine interleavings deterministically and proves your handler holds across every schedule. In PostgreSQL, `READ COMMITTED` uses statement-level snapshots while `SELECT ... FOR UPDATE` locks rows on the target index; `REPEATABLE READ` / `SERIALIZABLE` detect write-write or SIREAD conflicts and abort with serialization errors (`40001`), which the client retries.
+    **One UPDATE is often enough.** For a stock or a balance, use `SET qty = qty - 1 WHERE id = ? AND qty >= 1`. You don't need a `SELECT` before it, and you don't have to think about locks.
 
-    **`atomic` vs `FOR UPDATE`.** For simple increments/decrements (`SET qty = qty - :n WHERE id = :id AND qty >= :n`), a single `UPDATE` without prior `SELECT` avoids explicit locking altogether.
+    **Isolation levels.** A database can separate transactions more or less strictly. The default in PostgreSQL is `READ COMMITTED`.
 
+    With `REPEATABLE READ`, PostgreSQL detects a lost update itself and stops the second transaction with the error 40001. Your code must then start it again.
+
+    **The example database.** It tries many possible orders of the steps, so it finds mistakes that you would see only rarely in a real system.
 practice:
   signals:
-  - when: '`tx.get` / `SELECT` reads balance or quota, then writes unlocked'
-    think: lost update race; use for_update=True or atomic UPDATE
-  - when: 'client sends `expected_version`, SQL omits `AND version = ?`'
-    think: stale overwrite; add AND version = ? and 409 on rc == 0
-  - when: 'check and write run in separate transactions'
-    think: check-then-act race; merge inside one locked transaction
-  patterns: [transactions-isolation-concurrency]
-  asked: [lab-lost-update-disbursement, lab-lost-update-pr-saas]
+    - when: '`tx.get` / `SELECT` reads balance or quota, then writes unlocked'
+      think: lost update race; use for_update=True or atomic UPDATE
+    - when: client sends `expected_version`, SQL omits `AND version = ?`
+      think: stale overwrite; add AND version = ? and 409 on rc == 0
+    - when: check and write run in separate transactions
+      think: check-then-act race; merge inside one locked transaction
+  patterns:
+    - transactions-isolation-concurrency
+  asked:
+    - lab-lost-update-disbursement
+    - lab-lost-update-pr-saas
   first: lab-lost-update-disbursement
   labs:
     transfer: lab-lost-update-disbursement
@@ -234,10 +262,10 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      Two warehouse workers each logged 2 boxes received for the same product at the same moment. Both screens had read 5 units, and the count ended at 7 instead of 9.
+      Two workers in a warehouse each entered 2 new boxes for the same product, at the same moment. Both screens showed 5. At the end, the system said 7 and not 9.
 
-      The program below replays that: both reads happen before either write, then each of three update styles writes.
-  goal: "Two workers add 2 units after reading the same row, with a blind write, an atomic update and a version check."
+      The program repeats this with three kinds of `UPDATE`.
+  goal: Two workers read 5 at the same time and each add 2. Compare the three methods.
   code: |-
     import sqlite3
 
@@ -271,33 +299,37 @@ worked_scenario:
     def main():
         return {w.__name__: two_workers(w)
                 for w in (blind, atomic, optimistic)}
-
   walkthrough:
-  - line: 10
-    note: "`blind` writes a number computed from its own read, so the second write replaces the first."
-  - line: 14
-    note: "`atomic` lets the database do the sum in one statement, so the stale read is never used."
-  - line: 19
-    note: "`optimistic` writes only if the row still has the version it read, and raises the version by 1."
-  - line: 21
-    note: "A `rowcount` of 0 means someone wrote first, so the second worker gets `409` and can reload."
-  - line: 26
-    note: "Both reads happen before either write, as when two requests overlap."
-  - line: 31
-    note: "Blind ends at 7 (one update lost) and atomic at 9. Optimistic ends at 7 with a `409` for the second worker, who can reload and retry."
+    - line: 10
+      note: '`blind` calculates with the number that it has read, so the second worker overwrites the first one.'
+    - line: 14
+      note: '`atomic` lets the database calculate. It always uses the current number.'
+    - line: 19
+      note: '`optimistic` writes only if the version is still the same, and increases it by 1.'
+    - line: 21
+      note: '0 changed rows: somebody else was faster, so the answer is `409`.'
+    - line: 26
+      note: Both workers read before one of them writes, as with two requests at the same time.
+    - line: 31
+      note: 'blind: 7, one change is lost. atomic: 9. optimistic: 7, but the second worker gets a `409` and can try again.'
 practice_scenario:
   domain: shared shopping list
   story:
     label: illustrative
-    text: |-
-      A family's shared shopping list lets two phones change the same item. Each phone sends the version it loaded along with its change.
+    text: A family uses a shopping list on several phones. Two phones can change the same product. Each phone also sends the version that it has loaded.
   task: |-
-    Write `replay(qty, version, writes)`. Each write is `[read_version, add]`, and the writes arrive in order.
+    Write `replay(qty, version, writes)`. `qty` is the quantity, and `version` is the current version. `writes` is a list of `[read_version, add]`, in the order in which they arrive.
 
-    A write applies only if its `read_version` equals the current version: add `add` to `qty`, raise the version by 1 and record `200`. Otherwise record `409` and change nothing. Return `[qty, version, codes]`.
+    - If `read_version` is equal to the current version: add `add` to the quantity, increase the version by 1, and note the code `200`.
+    - If not: change nothing, and note the code `409`.
+
+    Return `[qty, version, codes]`.
   function:
     name: replay
-    params: [qty, version, writes]
+    params:
+      - qty
+      - version
+      - writes
   starter: |-
     def replay(qty, version, writes):
         codes = []
@@ -307,21 +339,60 @@ practice_scenario:
             codes.append(200)
         return [qty, version, codes]
   tests:
-  - name: writes one after another both apply
-    args: [3, 1, [[1, 2], [2, 1]]]
-    expected: [6, 3, [200, 200]]
-  - name: a write on a stale version is refused
-    args: [3, 1, [[1, 2], [1, 3]]]
-    expected: [5, 2, [200, 409]]
-  - name: a reload and retry applies
-    args: [3, 1, [[1, 2], [1, 3], [2, 3]]]
-    expected: [8, 3, [200, 409, 200]]
-  - name: no writes
-    args: [3, 1, []]
-    expected: [3, 1, []]
+    - name: writes one after another both apply
+      args:
+        - 3
+        - 1
+        - - - 1
+            - 2
+          - - 2
+            - 1
+      expected:
+        - 6
+        - 3
+        - - 200
+          - 200
+    - name: a write on a stale version is refused
+      args:
+        - 3
+        - 1
+        - - - 1
+            - 2
+          - - 1
+            - 3
+      expected:
+        - 5
+        - 2
+        - - 200
+          - 409
+    - name: a reload and retry applies
+      args:
+        - 3
+        - 1
+        - - - 1
+            - 2
+          - - 1
+            - 3
+          - - 2
+            - 3
+      expected:
+        - 8
+        - 3
+        - - 200
+          - 409
+          - 200
+    - name: no writes
+      args:
+        - 3
+        - 1
+        - []
+      expected:
+        - 3
+        - 1
+        - []
   hints:
-  - "Compare `read_version` with the current `version`, not with the version you started with."
-  - "A `409` changes nothing, so the version stays where it was."
+    - Compare with the current version. It changes after each successful write.
+    - After a `409`, the quantity and the version stay the same.
   solution: |-
     def replay(qty, version, writes):
         codes = []

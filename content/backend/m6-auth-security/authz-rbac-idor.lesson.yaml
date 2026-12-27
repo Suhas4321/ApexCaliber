@@ -1,233 +1,281 @@
 id: backend-m6-authz-rbac-idor
 track: backend
 module: backend-m6
-title: "Authorization, RBAC, and stopping IDOR"
-summary: "Authentication proves who is calling, whereas authorization checks whether that identity owns the resource or holds the required role inside the matching tenant. Never trust client-supplied role or owner_id fields."
+title: Who are you, and what are you allowed to do?
+summary: A login only proves who the user is. Learn how to check for every request if this user may see exactly this data, and why the server must never believe a role that the client sends.
 tier: B
 level: builder
 fast_track: true
 position: 2
 minutes: 7
-prereqs: [backend-m6-sessions-and-tokens]
-legacy_ids: [backend-m4-rbac]
-as_of: "2026-12"
+prereqs:
+  - backend-m6-sessions-and-tokens
+legacy_ids:
+  - backend-m4-rbac
+as_of: 2026-12
 sources:
-- title: 'FastAPI docs, "Security - First Steps" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
-- title: 'FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/dependencies/
-
+  - title: FastAPI docs, "Security - First Steps" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
+  - title: FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/
 lifecycle: dependencies
 lifecycle_note: Route dependencies establish authenticated identity and tenant first; handlers or services then verify ownership and server roles before touching any record.
-
-question: "Alice logs in, edits `/orders/41` in the address bar to `/orders/42`, and reads Bob's receipt with a 200 OK. Her token was real—what check did the endpoint skip?"
-
+question: Alice is logged in and opens `/orders/41`. She changes the number in the address to 42 and sees the order of Bob. Which check is missing?
 idea:
   text: |-
-    **Authentication** verifies *who* the caller is (`401 Unauthorized` when missing or invalid); **authorization** checks *what* that verified caller is permitted to read or mutate (`403 Forbidden` or `404 Not Found`).
+    There are two different questions:
 
-    An **Insecure Direct Object Reference (IDOR)** occurs whenever a route takes a user-supplied ID (`/orders/{oid}`, `/invoices/{iid}`) without confirming that the record belongs to the caller's tenant or owner ID—or worse, trusts a `role` or `owner_id` field sent inside the JSON body.
+    - **Authentication**: who are you? If the login is missing or wrong, the answer is **401**.
+    - **Authorization**: are you allowed to do this? If not, the answer is **403** or **404**.
 
-    Enforce tenant isolation first (returning `404` across tenants avoids leaking whether an external ID exists), then enforce ownership or server-side RBAC roles (`admin` vs `member`) inside the same tenant (`403`).
+    The server checked only the first question. This mistake is called **IDOR** (Insecure Direct Object Reference): the ID in the URL is used without checking if the data belongs to the user.
+
+    Many apps are used by several companies. Each company is a **tenant**. So check in this order:
+
+    - Does the data belong to another tenant? Then answer with 404.
+    - Is the user the owner, or an admin of this tenant? If not, answer with 403.
+
+    The role, for example "admin", must come from your own database. Never use a role from the JSON of the client. Rights that depend on a role are called **RBAC** (role-based access control).
   figure:
     kind: table
-    alt: "HTTP status matrix for authorization: unauthenticated requests return 401; missing resource or cross-tenant access returns 404 to prevent ID enumeration; same-tenant unauthorized role or non-owner access returns 403; owner or tenant admin succeeds with 200."
-    caption: "Distinguish unauthenticated (401), cross-tenant hide (404), and insufficient privilege (403)."
+    alt: 'No valid login: 401. The data doesn''t exist or belongs to another company: 404. The same company, but not the owner and not an admin: 403. Owner or admin of the same company: 200.'
+    caption: Check from top to bottom.
     tables:
-    - title: "authz decision matrix"
-      columns: [condition, status code, security reason]
-      highlight: [status code]
-      rows:
-      - cells: ["no/unknown session identity", "401", "caller not authenticated"]
-      - cells: ["resource missing or other tenant", "404", "prevents cross-tenant ID probing"]
-      - cells: ["same tenant, wrong owner & non-admin", "403", "blocks same-tenant IDOR"]
-      - cells: ["owner or same-tenant admin", "200", "authorized caller"]
-
+      - title: Which status code?
+        columns:
+          - case
+          - code
+          - reason
+        highlight:
+          - code
+        rows:
+          - cells:
+              - no valid login
+              - '401'
+              - the user is unknown
+          - cells:
+              - missing, or another company
+              - '404'
+              - don't tell that it exists
+          - cells:
+              - same company, not allowed
+              - '403'
+              - wrong role or owner
+          - cells:
+              - owner or admin
+              - '200'
+              - allowed
 analogy:
   text: |-
-    A hotel keycard proves who checked in at the front desk (`401` at the lobby door if fake), yet every elevator floor and room lock still checks whether your room number matches the key (`403`/`404`).
+    In a hotel, your card opens the main door. This proves that you are a guest. But it opens only your own room and not room 42.
 
-    Trusting `"role": "admin"` inside a request body is like handing the desk clerk a sticky note saying "I own the penthouse."
-  breaks: Keycards only open physical doors; software APIs also accept query parameters and POST payloads, so every path ID and action must verify server-derived identity and tenant scope.
-
+    If you tell the employee "I am the manager", they don't simply believe you. They look at their own list.
+  breaks: A hotel has a lock on each door. An API has a door for every URL, also for exports, PDFs and admin pages. Each one needs its own check.
 example:
   text: |-
-    In an e-commerce service, `GET /orders/{order_id}` first resolves `user = Depends(get_current_user)` from verified credentials, looks up `order`, returns `404` if missing or `order["tenant"] != user["tenant"]`, and raises `403` if `order["owner"] != user["id"]` and `user["role"] != "admin"`.
+    A shop checks `GET /orders/{order_id}` step by step:
 
-    Filtering the query by `tenant` (and returning `404` on mismatch) ensures a tenant `t1` admin never learns that `ord-99` exists in tenant `t2`.
+    - Who is the user? If this is not known: 401.
+    - Does the order exist, and does it belong to the same company? If not: 404.
+    - Is the user the owner or an admin? If not: 403.
+    - Everything is fine: 200 with the order.
+
+    Even an admin gets a 404 for an order of another company. With a 403, they would learn that this order exists.
   figure:
     kind: flow
-    alt: "Request resolves server user and tenant (401 if unknown), checks record exists in caller's tenant (404 otherwise), then checks owner match or server admin role (403 otherwise) before returning 200."
-    caption: "Check authentication (401), tenant isolation (404), then ownership/RBAC (403)."
+    alt: Check the login, or 401. Check the company, or 404. Check the owner or the admin role, or 403. Then return the order with 200.
+    caption: First the login, then the company, then the owner.
     motion: dot
     nodes:
-    - {id: auth, label: check identity, sub: "missing -> 401"}
-    - {id: ten, label: check tenant match, sub: "other tenant -> 404", accent: true}
-    - {id: own, label: owner or admin, sub: "member other -> 403"}
-    - {id: ok, label: return order JSON, sub: "authorized -> 200"}
+      - id: auth
+        label: Login?
+        sub: 'no: 401'
+      - id: ten
+        label: Same company?
+        sub: 'no: 404'
+        accent: true
+      - id: own
+        label: Owner or admin?
+        sub: 'no: 403'
+      - id: ok
+        label: Return the order
+        sub: '200'
     edges:
-    - {from: auth, to: ten}
-    - {from: ten, to: own, label: same tenant}
-    - {from: own, to: ok, label: owner or admin}
-
+      - from: auth
+        to: ten
+      - from: ten
+        to: own
+        label: 'yes'
+      - from: own
+        to: ok
+        label: 'yes'
 annotated_example:
   title: Tenant-isolated order lookup without trusting client roles
   domain: e-commerce orders
   lines:
-  - code: "from fastapi import Depends, FastAPI, Header, HTTPException"
-  - code: "app = FastAPI()"
-  - code: "USERS = {"
-    note: Server-side identity directory; clients never choose their role.
-  - code: "    \"alice\": {\"tenant\": \"acme\", \"role\": \"member\"},"
-  - code: "    \"bob\": {\"tenant\": \"acme\", \"role\": \"admin\"},"
-  - code: "}"
-  - code: "ORDERS = {\"o-1\": {\"owner\": \"alice\", \"tenant\": \"acme\"}}"
-  - code: "def get_user(x_user: str | None = Header(default=None)):"
-    note: Resolves verified caller record once per request via Depends.
-  - code: "    user = USERS.get(x_user or \"\")"
-  - code: "    if not user:"
-    note: Unrecognized or omitted caller returns 401 Unauthorized.
-  - code: "        raise HTTPException(401, detail=\"unauthorized\")"
-  - code: "    return {\"id\": x_user, **user}"
-  - code: "@app.get(\"/orders/{order_id}\")"
-  - code: "def read_order(order_id: str, user=Depends(get_user)):"
-    note: Combines tenant boundary (404) with object ownership / RBAC (403).
-  - code: "    order = ORDERS.get(order_id)"
-  - code: "    if not order or order[\"tenant\"] != user[\"tenant\"]:"
-    note: Returns 404 for cross-tenant IDs to prevent probing existence.
-  - code: "        raise HTTPException(404, detail=\"order not found\")"
-  - code: "    is_owner = order[\"owner\"] == user[\"id\"]"
-  - code: "    if not is_owner and user[\"role\"] != \"admin\":"
-    note: Enforces server-verified role instead of any body attribute.
-  - code: "        raise HTTPException(403, detail=\"forbidden\")"
-  - code: "    return {\"id\": order_id, **order}"
-    note: Returns order record only after identity, tenant, and role pass.
-
+    - code: from fastapi import Depends, FastAPI, Header, HTTPException
+    - code: app = FastAPI()
+    - code: USERS = {
+      note: The users and their roles are stored on the server. A client can't select its own role.
+    - code: '    "alice": {"tenant": "acme", "role": "member"},'
+    - code: '    "bob": {"tenant": "acme", "role": "admin"},'
+    - code: '}'
+    - code: 'ORDERS = {"o-1": {"owner": "alice", "tenant": "acme"}}'
+    - code: 'def get_user(x_user: str | None = Header(default=None)):'
+      note: Finds the user for each request. In a real app, this comes from the session.
+    - code: '    user = USERS.get(x_user or "")'
+    - code: '    if not user:'
+      note: An unknown user gets a 401.
+    - code: '        raise HTTPException(401, detail="unauthorized")'
+    - code: '    return {"id": x_user, **user}'
+    - code: '@app.get("/orders/{order_id}")'
+    - code: 'def read_order(order_id: str, user=Depends(get_user)):'
+      note: First the company, then the owner.
+    - code: '    order = ORDERS.get(order_id)'
+    - code: '    if not order or order["tenant"] != user["tenant"]:'
+      note: The order is missing or belongs to another company. Both get the same 404.
+    - code: '        raise HTTPException(404, detail="order not found")'
+    - code: '    is_owner = order["owner"] == user["id"]'
+    - code: '    if not is_owner and user["role"] != "admin":'
+      note: Not the owner and not an admin, so 403.
+    - code: '        raise HTTPException(403, detail="forbidden")'
+    - code: '    return {"id": order_id, **order}'
+      note: All checks passed.
 visual:
-  intro: "Expected HTTP responses for three authenticated callers targeting `GET /invoices/inv-1` (`tenant=t1, owner=alice`) and `GET /invoices/inv-3` (`tenant=t2, owner=carol`)."
+  intro: Invoice inv-1 belongs to alice in company t1. Invoice inv-3 belongs to carol in company t2. Three users of company t1 try to open them.
   figure:
     kind: table
-    alt: "Table showing alice (t1 member) gets 200 on inv-1 and 404 on inv-3; bob (t1 member) gets 403 on inv-1 and 404 on inv-3; dina (t1 admin) gets 200 on inv-1 and still 404 on cross-tenant inv-3."
-    caption: "Even a t1 admin gets 404 on t2 records because tenant isolation runs first."
+    alt: 'alice opens her own invoice: 200. bob, a normal user of the same company: 403. dina, an admin of the same company: 200. dina opens the invoice of another company: 404.'
+    caption: dina is an admin, but only in her own company.
     tables:
-    - title: "tenant + owner/RBAC responses"
-      columns: [caller, target record, status]
-      highlight: [status]
-      rows:
-      - cells: ["alice (t1, member)", "inv-1 (t1, alice)", "200"]
-      - cells: ["bob (t1, member)", "inv-1 (t1, alice)", "403"]
-      - cells: ["dina (t1, admin)", "inv-1 (t1, alice)", "200"]
-      - cells: ["dina (t1, admin)", "inv-3 (t2, carol)", "404"]
+      - title: Who sees which invoice?
+        columns:
+          - user
+          - invoice
+          - status code
+        highlight:
+          - status code
+        rows:
+          - cells:
+              - alice (t1)
+              - inv-1 (her own)
+              - '200'
+          - cells:
+              - bob (t1)
+              - inv-1 (of alice)
+              - '403'
+          - cells:
+              - dina (t1, admin)
+              - inv-1 (of alice)
+              - '200'
+          - cells:
+              - dina (t1, admin)
+              - inv-3 (company t2)
+              - '404'
   predict:
-  - prompt: "Bob (role `member`, tenant `t1`) sends `POST /invoices/inv-1/void` with JSON body `{\"role\": \"admin\"}`. The endpoint inspects `body.role` instead of Bob's server-side user record. What happens?"
-    choices:
-    - "Privilege escalation: Bob passes the role check as `admin` by forging a JSON field supplied by the client"
-    - "Pydantic automatically strips fields named `role` from every schema"
-    - "FastAPI returns 401 whenever JSON contains `role`"
-    answer: 0
-    reveal: "Client payloads are untrusted input. Always read `role` and `tenant` from server-side auth state (`Depends(get_current_user)`), never from request JSON or query params."
-
+    - prompt: 'Bob is a normal user. He sends `POST /invoices/inv-1/void` with the JSON `{"role": "admin"}`. The code checks `body.role`. What happens?'
+      choices:
+        - Bob is treated as an admin, because the code believes the JSON
+        - Pydantic always removes the field `role`
+        - FastAPI answers with 401, because the JSON contains `role`
+      answer: 0
+      reveal: The client can write anything into the JSON. The server must read the role from its own data and never from the request.
 real_life:
   use: |-
-    Authorize **both** tenant ownership and action privileges on every single endpoint—especially bulk actions, exports, PDF downloads, and internal admin routes—using server-verified user claims rather than client-provided IDs or role flags.
+    Check the rights for every route, also for exports, PDFs and internal pages. These are often forgotten.
 
-    Use `WHERE id = :id AND tenant_id = :tenant_id` directly in SQL queries whenever fetching tenant-scoped rows so an unguarded endpoint cannot accidentally pull foreign-tenant data.
+    Put the company directly into the SQL: `WHERE id = :id AND tenant_id = :tenant_id`. Then a query can't return data of another company, even if a later check is missing.
   story:
     label: illustrative
     text: |-
-      In an illustrative B2B legal-contract portal PR, a review found `GET /contracts/{cid}` fetched rows by primary key without checking `owner` or `tenant`, and `POST /contracts/{cid}/approve` checked `body.role == "admin"` instead of the caller's session role.
+      A company offered a website for contracts. The route `GET /contracts/{cid}` looked only for the ID, so each customer could read the contracts of others.
 
-      Scoping queries by `user["tenant"]` (returning `404` across tenants) and enforcing server-side `user["role"]` fixed both the IDOR leak and privilege escalation cleanly.
+      To approve a contract, the code checked `body.role == "admin"`. But the client sends the body, so everybody could write "admin" there.
 
-engineer_note: 'Check tenant scope first (404 across tenants), check ownership or server role second (403), and ignore any role or tenant claimed in request bodies.'
-
+      Somebody found both mistakes while checking the code. Now the company and the role come only from the login on the server.
+engineer_note: Check the company first (404) and then the owner or the role (403). Never use a role or a company that the client has sent.
 checks:
-- prompt: "Why return `404 Not Found` rather than `403 Forbidden` when tenant A requests an existing invoice belonging to tenant B?"
-  choices:
-  - "`403` confirms to an attacker that invoice IDs in another tenant exist, whereas `404` hides cross-tenant existence"
-  - "HTTP forbids returning `403` on JSON endpoints"
-  - "`404` skips database indexes cleanly"
-  answer: 0
-  explanation: "Cross-tenant lookups treat foreign records as nonexistent so attackers cannot probe sequential IDs to map another customer's objects."
-- prompt: "Which identity source should an endpoint read to decide whether the caller is an `admin`?"
-  choices:
-  - "The server-side session or verified auth dependency (`Depends(get_current_user)`)"
-  - "A `role` field inside the POST/PATCH JSON request body"
-  - "A custom `X-Role` header set unauthenticated by the browser"
-  answer: 0
-  explanation: "Only server-verified credentials (session store or verified auth context) can establish privileges safely."
-
+  - prompt: A user wants to open an invoice of another company. Why is 404 better than 403?
+    choices:
+      - 403 tells the user that the invoice exists. 404 doesn't
+      - HTTP doesn't allow 403 for JSON
+      - 404 is faster, because no index is used
+    answer: 0
+    explanation: With a 403, the user learns that this invoice exists. An attacker could try many IDs and find out which ones are used.
+  - prompt: Where should your code read if a user is an admin?
+    choices:
+      - From the login on the server, for example `Depends(get_current_user)`
+      - From the field `role` in the JSON
+      - From the header `X-Role` that the browser sends
+    answer: 0
+    explanation: Only data from the server is safe. A client can write anything into the JSON or into a header.
 deck:
-- level: core
-  question: What is IDOR, and what is the difference between 401, 403, and 404 in authorization?
-  weak: IDOR happens when passwords are too short.
-  s15: "IDOR (Insecure Direct Object Reference) exposes another user's object via an unchecked ID. `401` means unauthenticated, `403` means known caller lacks privilege, and `404` hides cross-tenant or missing resources."
-  s45: |-
-    IDOR is broken object-level authorization: the route checks that a user is logged in, then loads `/orders/{id}` or `/invoices/{id}` without verifying the caller owns it or shares its tenant. Returning `401` asks an anonymous caller to authenticate; returning `403` blocks an authenticated caller within the same organization who lacks ownership or admin privileges; returning `404` hides records belonging to other tenants so enumeration tells attackers nothing.
-  followup:
-    question: Does checking authentication in middleware stop IDOR?
-    answer: No—middleware typically verifies who the caller is (`401`), not whether that specific caller owns record `{id}` (`403`/`404`).
-- level: why
-  question: Why should SQL queries themselves filter by `tenant_id` instead of loading by `id` alone and checking in Python?
-  weak: SQLite crashes without two `WHERE` clauses.
-  s15: "Filtering `WHERE id = :id AND tenant_id = :tid` in SQL guarantees cross-tenant rows never enter handler memory even if downstream Python checks are refactored later."
-  s45: |-
-    Fetching by primary key alone loads potentially sensitive cross-tenant columns (names, totals, emails) into application memory and relies on every future handler branch remembering to block them before returning or logging. Pushing `tenant_id = :tid` straight into the repository `WHERE` clause provides defense in depth so foreign-tenant records simply return `None` (`404`).
-  followup:
-    question: When is trusting client-supplied `tenant_id` in a payload acceptable?
-    answer: Only as an explicit selector among tenants the verified caller already holds membership in—still validated against server-side memberships on every request.
-- level: tradeoff
-  question: What is the trade-off between returning `403` vs `404` for unauthorized access within the same tenant?
-  weak: Returning `403` leaks passwords.
-  s15: "`403` inside the same tenant helps legitimate coworkers and frontend UIs explain permission gaps cleanly, while `404` across separate tenants blocks object enumeration completely."
-  s45: |-
-    Inside one organization, a team member clicking a manager-only link benefits from seeing a clear "Ask your workspace admin for access" (`403`) message rather than "Page not found" (`404`). Across separate tenants in a SaaS product, however, even confirming an ID exists is information disclosure—so cross-tenant mismatches should always appear identical to missing records (`404`).
-  followup:
-    question: What should Pydantic request schemas omit to stop privilege escalation via mass assignment?
-    answer: Never include internal authorization fields like `role`, `is_admin`, `tenant_id`, or `owner_id` on public `Create` or `Action` request schemas.
-
+  - level: core
+    question: What is IDOR, and what is the difference between 401, 403, and 404 in authorization?
+    weak: IDOR happens when passwords are too short.
+    s15: IDOR (Insecure Direct Object Reference) exposes another user's object via an unchecked ID. `401` means unauthenticated, `403` means known caller lacks privilege, and `404` hides cross-tenant or missing resources.
+    s45: 'IDOR is broken object-level authorization: the route checks that a user is logged in, then loads `/orders/{id}` or `/invoices/{id}` without verifying the caller owns it or shares its tenant. Returning `401` asks an anonymous caller to authenticate; returning `403` blocks an authenticated caller within the same organization who lacks ownership or admin privileges; returning `404` hides records belonging to other tenants so enumeration tells attackers nothing.'
+    followup:
+      question: Does checking authentication in middleware stop IDOR?
+      answer: No—middleware typically verifies who the caller is (`401`), not whether that specific caller owns record `{id}` (`403`/`404`).
+  - level: why
+    question: Why should SQL queries themselves filter by `tenant_id` instead of loading by `id` alone and checking in Python?
+    weak: SQLite crashes without two `WHERE` clauses.
+    s15: Filtering `WHERE id = :id AND tenant_id = :tid` in SQL guarantees cross-tenant rows never enter handler memory even if downstream Python checks are refactored later.
+    s45: Fetching by primary key alone loads potentially sensitive cross-tenant columns (names, totals, emails) into application memory and relies on every future handler branch remembering to block them before returning or logging. Pushing `tenant_id = :tid` straight into the repository `WHERE` clause provides defense in depth so foreign-tenant records simply return `None` (`404`).
+    followup:
+      question: When is trusting client-supplied `tenant_id` in a payload acceptable?
+      answer: Only as an explicit selector among tenants the verified caller already holds membership in—still validated against server-side memberships on every request.
+  - level: tradeoff
+    question: What is the trade-off between returning `403` vs `404` for unauthorized access within the same tenant?
+    weak: Returning `403` leaks passwords.
+    s15: '`403` inside the same tenant helps legitimate coworkers and frontend UIs explain permission gaps cleanly, while `404` across separate tenants blocks object enumeration completely.'
+    s45: Inside one organization, a team member clicking a manager-only link benefits from seeing a clear "Ask your workspace admin for access" (`403`) message rather than "Page not found" (`404`). Across separate tenants in a SaaS product, however, even confirming an ID exists is information disclosure—so cross-tenant mismatches should always appear identical to missing records (`404`).
+    followup:
+      question: What should Pydantic request schemas omit to stop privilege escalation via mass assignment?
+      answer: Never include internal authorization fields like `role`, `is_admin`, `tenant_id`, or `owner_id` on public `Create` or `Action` request schemas.
 docs_card:
   title: FastAPI Auth Dependencies & Errors
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "user = Depends(get_current_user)"
-    params:
-    - name: get_current_user
-      meaning: Dependency resolving authenticated user record (`id`, `tenant`, `role`) or raising `401`.
-    gotcha: "Never read `role`, `tenant`, or `owner` from the request body; derive them solely from `get_current_user`."
-    url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
-  - signature: "HTTPException(status_code=403|404)"
-    params:
-    - name: status_code
-      meaning: Return `404` when resource is missing or foreign-tenant, `403` when same-tenant role/owner check fails.
-    gotcha: "Check tenant membership before returning existence hints (`403`) to callers."
-    url: https://fastapi.tiangolo.com/tutorial/dependencies/
-
+    - signature: user = Depends(get_current_user)
+      params:
+        - name: get_current_user
+          meaning: Your function that returns the user with the ID, the company and the role, or raises a 401.
+      gotcha: Never read the role, the company or the owner from the request.
+      url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
+    - signature: HTTPException(status_code=403|404)
+      params:
+        - name: status_code
+          meaning: 404 if the data is missing or belongs to another company, 403 if the user is not allowed.
+      gotcha: Check the company first. A 403 already tells the user that the data exists.
+      url: https://fastapi.tiangolo.com/tutorial/dependencies/
 resources:
-- title: 'FastAPI docs, "Security - First Steps" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
-  kind: docs
-  level: beginner
-  minutes: 8
-
+  - title: FastAPI docs, "Security - First Steps" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
+    kind: docs
+    level: beginner
+    minutes: 8
 deeper:
-  summary: Mass assignment traps, sequential vs UUID identifiers, and service-layer authorization.
+  summary: Why random IDs don't replace a check, and where to write your rules.
   minutes: 2
   text: |-
-    **UUIDs are not authorization.** Replacing sequential integer IDs with UUIDv4 prevents guessing IDs yet still fails audit/access control if an exposed link or log leaks the UUID—always keep explicit server-side ownership and tenant checks.
+    **Random IDs are not enough.** With a UUID (a long random ID), nobody can guess the next number. But an ID can appear in a link, a log file or an email. So you still need the check.
 
-    **Policy centralization.** Moving `can_read_order(user, order)` into the service/policy layer makes it easy to unit-test every role combination directly.
-
+    **Rules in one place.** Write a function such as `can_read_order(user, order)` in the service layer. Then all routes use the same rule, and you can test each combination of role and owner.
 practice:
   signals:
-  - when: 'route loads resource by id without checking owner or tenant'
-    think: IDOR leak; enforce tenant (404) then owner/admin (403)
-  - when: 'handler reads role or owner from request JSON body'
-    think: privilege escalation; read role solely from server auth
-  - when: 'cross-tenant mismatch raises 403 instead of 404'
-    think: existence enumeration; return 404 across tenant boundaries
-  patterns: [api-contracts-encoding-evolution]
-  asked: [lab-authz-invoices-rbac, lab-authz-pr-contracts]
+    - when: route loads resource by id without checking owner or tenant
+      think: IDOR leak; enforce tenant (404) then owner/admin (403)
+    - when: handler reads role or owner from request JSON body
+      think: privilege escalation; read role solely from server auth
+    - when: cross-tenant mismatch raises 403 instead of 404
+      think: existence enumeration; return 404 across tenant boundaries
+  patterns:
+    - api-contracts-encoding-evolution
+  asked:
+    - lab-authz-invoices-rbac
+    - lab-authz-pr-contracts
   first: lab-authz-invoices-rbac
   labs:
     transfer: lab-authz-invoices-rbac
@@ -238,10 +286,10 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A team task-board app let any signed-in user open `/boards/{id}`. A customer changed the ID in the address bar and saw another company's board.
+      A team app has boards at `/boards/{id}`. A customer changed the ID in the address and saw the board of another company.
 
-      The program below sends the same five requests to two routes. One only looks the board up, and the other checks tenant, then owner or role.
-  goal: "Five requests for boards, with a lookup-only route, a guarded route and an approval that ignores the role in the body."
+      The program sends five requests to two functions. One only looks for the ID, and the other one checks everything.
+  goal: Compare the status codes of the function without checks with those of the function that checks the company and the owner.
   code: |-
     BOARDS = {
         "b1": {"tenant": "ash", "owner": "ivy"},
@@ -274,31 +322,40 @@ worked_scenario:
             "guarded": [guarded(u, b) for u, b in asks],
             "approve": approve(tom, {"role": "admin"}),
         }
-
   walkthrough:
-  - line: 7
-    note: "`naive` checks only that the board exists. That is the IDOR: any signed-in user who guesses an ID can read the board."
-  - line: 11
-    note: "Tenant first. A board in another tenant and a missing board get the same `404`, so a caller can't tell which IDs exist."
-  - line: 13
-    note: "Inside the tenant, the owner or an admin may read. A real server builds `user` from verified credentials; `main` stands in for that here."
-  - line: 19
-    note: "`approve` never reads the `role` in the request body. Tom sends `admin` there and still gets `403`."
-  - line: 29
-    note: "Naive gives `200` to all four requests for boards that exist. Guarded gives `[200, 403, 200, 404, 404]`: Tom is refused, and Zoe can't see the other tenant."
+    - line: 7
+      note: '`naive` checks only if the board exists. So every logged-in user can read every board. This is the IDOR.'
+    - line: 11
+      note: First the company. A board of another company and a missing board both get a `404`.
+    - line: 13
+      note: The owner and the admins of the same company may read it.
+    - line: 19
+      note: '`approve` uses the role from the server. Tom writes `admin` into the JSON, but still gets a `403`.'
+    - line: 29
+      note: 'Without checks: `200` for all four existing boards. With checks: `[200, 403, 200, 404, 404]`.'
 practice_scenario:
   domain: school homework portal
   story:
     label: illustrative
-    text: |-
-      A homework portal serves several schools from one database. Students hand in documents, and teachers mark them.
+    text: A website for homework is used by several schools. Students upload documents, and teachers read them.
   task: |-
-    Write `status(user, doc, action)`. `user` has `id`, `tenant` and `role`, `doc` has `tenant` and `owner` or is `None`, and `action` is `"read"` or `"delete"`.
+    Write `status(user, doc, action)`. `user` has `id`, `tenant` (the school) and `role`.
 
-    Return `404` if the doc is missing or in another tenant. Owners may do both actions, `teacher` and `admin` may read, and only `admin` may delete. Return `200` when allowed, else `403`.
+    `doc` has `tenant` and `owner`, or it is `None`. `action` is `"read"` or `"delete"`.
+
+    Check in this order:
+
+    - The document is missing or belongs to another school: `404`
+    - The user is the owner: `200` for both actions
+    - `"read"`: `teacher` and `admin` get `200`
+    - `"delete"`: only `admin` gets `200`
+    - Everything else: `403`
   function:
     name: status
-    params: [user, doc, action]
+    params:
+      - user
+      - doc
+      - action
   starter: |-
     def status(user, doc, action):
         if doc is None:
@@ -307,27 +364,62 @@ practice_scenario:
             return 200
         return 403
   tests:
-  - name: an owner deletes their own work
-    args: [{"id": "li", "tenant": "north", "role": "student"}, {"tenant": "north", "owner": "li"}, "delete"]
-    expected: 200
-  - name: a teacher reads
-    args: [{"id": "kay", "tenant": "north", "role": "teacher"}, {"tenant": "north", "owner": "li"}, "read"]
-    expected: 200
-  - name: a teacher can't delete
-    args: [{"id": "kay", "tenant": "north", "role": "teacher"}, {"tenant": "north", "owner": "li"}, "delete"]
-    expected: 403
-  - name: an admin from another school
-    args: [{"id": "dev", "tenant": "south", "role": "admin"}, {"tenant": "north", "owner": "li"}, "read"]
-    expected: 404
-  - name: the same user id in another school
-    args: [{"id": "li", "tenant": "north", "role": "student"}, {"tenant": "south", "owner": "li"}, "read"]
-    expected: 404
-  - name: a missing doc
-    args: [{"id": "li", "tenant": "north", "role": "student"}, null, "read"]
-    expected: 404
+    - name: an owner deletes their own work
+      args:
+        - id: li
+          tenant: north
+          role: student
+        - tenant: north
+          owner: li
+        - delete
+      expected: 200
+    - name: a teacher reads
+      args:
+        - id: kay
+          tenant: north
+          role: teacher
+        - tenant: north
+          owner: li
+        - read
+      expected: 200
+    - name: a teacher can't delete
+      args:
+        - id: kay
+          tenant: north
+          role: teacher
+        - tenant: north
+          owner: li
+        - delete
+      expected: 403
+    - name: an admin from another school
+      args:
+        - id: dev
+          tenant: south
+          role: admin
+        - tenant: north
+          owner: li
+        - read
+      expected: 404
+    - name: the same user id in another school
+      args:
+        - id: li
+          tenant: north
+          role: student
+        - tenant: south
+          owner: li
+        - read
+      expected: 404
+    - name: a missing doc
+      args:
+        - id: li
+          tenant: north
+          role: student
+        - null
+        - read
+      expected: 404
   hints:
-  - "Check the tenant before anything else, and return `404` for it, not `403`."
-  - "A small dict from action to the roles allowed keeps the role rule in one place."
+    - Check the school first. For another school, return `404` and not `403`.
+    - 'Use a dict with the allowed roles for each action: `{"read": {"teacher", "admin"}, "delete": {"admin"}}`.'
   solution: |-
     def status(user, doc, action):
         if doc is None or doc["tenant"] != user["tenant"]:
