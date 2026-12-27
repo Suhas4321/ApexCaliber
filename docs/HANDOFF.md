@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.80 Backend lessons for a fresher of 18+ (started 28 Dec 2026)
+
+Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, cut from `content/genai-beginner` at `3d3cfc65`). **Local only.** Owner asked for the next track; Backend was chosen because its sentences are the longest (about 19 words on average, against 11 in DSA and GenAI).
+
+- **Done:** module 1, all 7 lessons (methods, status codes, CORS, middleware, headers, cookies, resource design). Titles, summaries, texts, code notes, docs card notes, guesses, checks and tasks are rewritten. Code, tests, answers, decks and links are unchanged.
+- **Checked:** schema, `prose_check.py`, traces, the lesson tests of module 1. Not looked at in the browser yet.
+- **Open:** modules 2 to 11 (47 lessons), the module summaries in `track.yaml`, and the 88 backend questions. Interview decks and practice signals are not reviewed.
+- PR #139 (DSA second round and GenAI) is open against `main`. Merge it only after the owner's yes.
+
 ### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/genai-beginner` (folder `.claude/worktrees/genai-beginner`, cut from `8587aa17`). **Live on the study site since 28 Dec 2026, together with the second DSA round** (owner: "Put both live"). **Not pushed to GitHub, not in `main`.** All 63 GenAI lessons, the 14 module summaries and the 11 live GenAI questions are rewritten to the owner's standard: technical words stay with the meaning in brackets, the calculation is shown, nothing childish. Findings, checks and gaps: `docs/genai-lesson-audit.md`.
@@ -1541,3 +1550,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · PR #138 merged into `main` (`03255e95`) after the owner said "Check and merge". Then all 49 DSA lessons and 197 DSA questions edited again to the owner's new standard: technical words with the meaning in brackets, the calculation shown, nothing childish. Same branch, local only, not live (§4.78).
 - 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).
 - 28 Dec 2026 · Claude · Second DSA round and GenAI put live on the study site after the owner said "Put both live": branches joined locally (`997656f5`), dry run on a copy, backup, backend restarted, data compared (only module, lesson and question text changed). Not pushed (§4.79).
+- 28 Dec 2026 · Claude · PR #139 opened for the second DSA round and GenAI. Backend track started: module 1 (7 lessons) rewritten for a fresher of 18+, branch `content/backend-beginner`, local only (§4.80).
