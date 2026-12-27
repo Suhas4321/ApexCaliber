@@ -8,20 +8,10 @@ concept:
     the way down adds a constraint: going left through 5 means "everything here must be < 5",
     going right through 3 means "everything here must be > 3". Validation means carrying those
     constraints down and checking each node against them.
-  brute_force: >-
-    For every node, scan its whole left subtree for the maximum and its whole right subtree for
-    the minimum, and check max(left) < node.val < min(right). It's correct, but each node
-    re-reads its entire subtree, so nodes near the bottom are read once for every ancestor
-    they have. The tempting shortcut, checking only node.left.val < node.val < node.right.val,
-    is fast but wrong.
+  brute_force: "For each node, look for the biggest value on its left and the smallest on its right. The lower nodes are read again and again."
   brute_force_complexity: >-
     O(N · H) time, O(H) space — on a 10⁴-node chain that's about 5 × 10⁷ node reads.
-  key_insight: >-
-    Every node lives inside an open interval (low, high) determined by its ancestors. The root
-    may be anything: (−∞, +∞). Going left from a node with value v keeps the lower bound and
-    tightens the upper bound to v; going right keeps the upper bound and raises the lower bound
-    to v. So pass (low, high) down the recursion and check low < node.val < high at every node.
-    One visit per node, and the ancestors' constraints arrive automatically.
+  key_insight: "Give each node a **range** that it must be in. The root may be anything. If you go left from 5, everything must be below 5. If you go right from 5, everything must be above 5. So the range gets smaller on the way down, and each node checks only its own range."
   real_world: >-
     Database engines verify index integrity this way: PostgreSQL's amcheck extension
     (bt_index_parent_check) walks a B-tree index and checks that the keys on every child page
@@ -31,17 +21,12 @@ concept:
 
 statement:
   clean: |
-    Given the `root` of a binary tree, determine if it is a **valid binary search tree** (BST).
+    Return `true` if the tree is a **valid binary search tree**. The rules are:
 
-    A valid BST is defined as follows:
+    - Everything in the **left subtree** of a node is **strictly less than** the node.
+    - Everything in the right subtree of a node is strictly greater than the node.
 
-    - The **left subtree** of a node contains only nodes with keys **strictly less than** the
-      node's key.
-    - The right subtree of a node contains only nodes with keys strictly greater than the
-      node's key.
-    - Both the left and right subtrees must also be binary search trees.
-
-    Note that the rule applies to the **whole** subtree, not just the immediate children.
+    "Strictly" means: equal is not allowed. And careful: it is about **everything** below a node, not only about its two children.
   oa_story: |
     **AuditAnchor Compliance — OA Round 1**
 
@@ -61,12 +46,13 @@ statement:
   examples:
     - input: "root = [2,1,3]"
       output: "true"
+      explanation: "1 is less than 2, and 3 is greater."
     - input: "root = [5,1,4,null,null,3,6]"
       output: "false"
-      explanation: "The root is 5 but its right child is 4, which is smaller."
+      explanation: "The 4 is on the right of the 5, but it is smaller."
     - input: "root = [5,4,6,null,null,3,7]"
       output: "false"
-      explanation: "Every parent-child pair looks fine, but 3 is in the right subtree of 5, so it must be greater than 5."
+      explanation: "The 3 is a child of 6, and that is fine. But it is also on the right side of the 5, and there it is too small."
   constraints:
     - "The number of nodes in the tree is in the range [1, 10^4]"
     - "-2^31 <= Node.val <= 2^31 - 1"
@@ -313,19 +299,15 @@ drills:
     hint: "Compare with `prev` only after the left subtree is done, then update `prev`."
 
 hints:
-  - >-
-    Checking each node against its two children feels right. Try it on [5,4,6,null,null,3,7]:
-    which node breaks the rules, and which ancestor's rule does it break?
-  - >-
-    Every node must lie in an open range (low, high) set by its ancestors. The root's range is
-    (-∞, ∞). A left child's range is (low, node.val); a right child's is (node.val, high).
-    Pass the range down and fail as soon as a node falls outside it.
-  - |
+  - "Take 5 with the right child 6, and 6 with the left child 3. Compare each child only with its parent. Do you find the mistake?"
+  - "Going right from 5: which values are allowed there? Then going left from 6: which ones are allowed now?"
+  - |-
     valid(node, low, high):
         if node is empty: return true
-        if node.val is not strictly between low and high: return false
-        return valid(node.left, low, node.val) and valid(node.right, node.val, high)
-    answer = valid(root, -infinity, +infinity)
+        if node.val is not between low and high: return false
+        return valid(node.left, low, node.val)
+           and valid(node.right, node.val, high)
+    answer: valid(root, -infinity, infinity)
 
 solution:
   code: |
@@ -341,27 +323,16 @@ solution:
 
             return valid(root, float('-inf'), float('inf'))
   explanation: |
-    **Why the parent-child check is wrong.** In `[5,4,6,null,null,3,7]` every node is correct
-    relative to its own children: 4 < 5 < 6 and 3 < 6 < 7. But 3 sits in the root's right
-    subtree, so it must be greater than 5. The rule is about whole subtrees, and a node's
-    children can't see its grandparents.
+    For 5 with the children 4 and 6, where 6 has 3 and 7:
 
-    **What gets passed down.** The bounds `(low, high)` summarise every constraint from every
-    ancestor: going left through value `v` adds "< v", going right adds "> v", and only the
-    tightest of each kind matters. So one pair of numbers per call is enough. Each call checks
-    its node against the pair and hands tightened pairs to its children. Compare with Good
-    Nodes, which passed one number down; here two numbers travel down and a boolean comes back
-    up. `and` short-circuits, so the first violation stops the search.
+    - 5: anything is allowed.
+    - 4: must be below 5. Fine.
+    - 6: must be above 5. Fine.
+    - 3: must be above 5 and below 6. It is not. Return false.
 
-    **Edge cases.** Use strict `<` on both sides, because duplicates are invalid. Values can be
-    exactly `-2^31` or `2^31 - 1`, so an integer sentinel like `-2**31` would reject a valid
-    tree; `float('-inf')`/`float('inf')` (or `None` meaning unbounded) can never collide with a
-    real value.
+    Going left, the upper border becomes the value of the node. Going right, the lower border does. The other border stays.
 
-    **Alternative.** An in-order traversal of a BST yields strictly increasing values, so you
-    can walk in-order keeping the previous value and fail on any `node.val <= prev`. It's the
-    same O(N) time and O(H) space, and it's worth knowing because it is the basis of
-    "k-th smallest in a BST".
+    `float('-inf')` is smaller than every number, and `float('inf')` is bigger than every number. So the root is always allowed.
   time: O(N) — each node is checked once, in O(1)
   space: O(H) — recursion depth; O(log N) when balanced, O(N) for a chain
   brute_force_code: |
