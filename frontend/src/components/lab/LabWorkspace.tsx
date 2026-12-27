@@ -531,7 +531,7 @@ export default function LabWorkspace({
         <p className="lab-banner is-success" role="status">
           <Sparkles size={15} aria-hidden />
           <span>
-            Unlocked {unlockedLessons.length === 1 ? 'next lesson' : `${unlockedLessons.length} lessons`}! Return to
+            {unlockedLessons.length === 1 ? 'Lesson finished.' : `${unlockedLessons.length} lessons finished.`} Return to
             the track to continue.
           </span>
         </p>

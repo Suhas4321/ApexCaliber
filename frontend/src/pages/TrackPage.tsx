@@ -1,5 +1,5 @@
 import * as Accordion from '@radix-ui/react-accordion'
-import { ArrowRight, Check, ChevronDown, FileText, Lock, Star } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, FileText, Star } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -103,8 +103,6 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   const [open, setOpen] = useState<string[]>(() => [valid(asked) ? asked : valid(next?.topic) ? next.topic : topics[0].key])
   const [seen, setSeen] = useState(asked)
   const [seenFilter, setSeenFilter] = useState('full|')
-  const [skipping, setSkipping] = useState(false)
-  const [skipError, setSkipError] = useState<string | null>(null)
 
   // A sidebar click while you are here changes ?module=: open that topic too (render-time state sync).
   if (asked !== seen) {
@@ -125,18 +123,9 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the asked topic changes, not on every render
   }, [asked])
 
-  const skipToPractice = async () => {
-    setSkipping(true)
-    setSkipError(null)
-    try {
-      await api.fastTrackPath(citadel.id)
-      // B-6: go back to where the learner was headed (?next=), else W01's first question.
-      navigate(safeReturnPath(new URLSearchParams(window.location.search).get('next') ?? '/practice/contains-duplicate'))
-    } catch (e) {
-      setSkipError(e instanceof Error ? e.message : 'Could not skip the foundations')
-      setSkipping(false)
-    }
-  }
+  // Nothing is locked, so this only moves on: it must not mark lessons done that were never done.
+  // B-6: go back to where the learner was headed (?next=), else W01's first question.
+  const skipToPractice = () => navigate(safeReturnPath(params.get('next') ?? '/practice/contains-duplicate'))
 
   // DSA has three ways in (UI-2): Roadmap, Interview sets, Patterns. The tab lives in ?view=.
   const tabbed = citadel.id === 'dsa'
@@ -237,11 +226,10 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
             </span>
           </div>
           {citadel.id === 'dsa' && track.next && !hostedAuthEnabled && (
-            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s mt-3 -ml-2" disabled={skipping} aria-busy={skipping} onClick={skipToPractice}>
-              {skipping ? 'Unlocking practice…' : 'I already know Python, skip to practice'}
+            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s mt-3 -ml-2" onClick={skipToPractice}>
+              I already know Python, skip to practice
             </button>
           )}
-          {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
         </div>
         <div
           className="order-first md:order-none mx-auto w-full max-w-[240px] md:max-w-[380px] aspect-square [&>svg]:block [&>svg]:w-full [&>svg]:h-full"
@@ -355,7 +343,7 @@ function TopicItem({ topic: t, n, citadelId, current, filtered = false }: { topi
   )
 }
 
-type RowState = 'done' | 'current' | 'todo' | 'locked'
+type RowState = 'done' | 'current' | 'todo'
 interface Row {
   key: string
   title: string
@@ -370,8 +358,6 @@ interface Row {
   level?: string
   /** On the Interview essentials path. */
   essential?: boolean
-  /** Locked lessons: what to learn first (said to screen readers and in the tooltip). */
-  lockedBy?: string
 }
 
 const TONE: Record<string, string> = { Easy: 'var(--ds-success)', Medium: 'var(--ds-warning)', Hard: 'var(--ds-danger)' }
@@ -382,14 +368,13 @@ function Rows({ rows, label }: { rows: Row[]; label: string }) {
       {rows.map((r, i) => (
         <li key={r.key} data-state={r.state} aria-current={r.state === 'current' ? 'step' : undefined} style={{ '--i': i } as CSSProperties}>
           <span className="ds-roadmap-row-n" aria-hidden>
-            {r.state === 'done' ? <Check size={15} strokeWidth={2.5} /> : r.state === 'locked' ? <Lock size={13} /> : two(i + 1)}
+            {r.state === 'done' ? <Check size={15} strokeWidth={2.5} /> : two(i + 1)}
           </span>
           <span className="min-w-0">
-            <Link to={r.to} className="ds-roadmap-row-title" title={r.lockedBy ? `Learn first: ${r.lockedBy}` : undefined}>
+            <Link to={r.to} className="ds-roadmap-row-title">
               {r.essential && <Star size={12} aria-hidden className="inline -mt-0.5 mr-1.5" style={{ color: 'var(--ds-accent-text)' }} />}
               {r.title}
               {r.essential && <span className="sr-only">, interview essential</span>}
-              {r.lockedBy && <span className="sr-only">, locked: learn {r.lockedBy} first</span>}
             </Link>
             {r.summary && <span className="ds-roadmap-row-sum">{r.summary}</span>}
           </span>
@@ -406,18 +391,16 @@ function LessonList({ citadelId, module, filtered = false }: { citadelId: string
   const next = module.lessons.find((l) => l.ready && !l.mastered)
   const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
   const rows: Row[] = module.lessons.map((l) => {
-    const first = l.prerequisite_details.find((p) => p.gating !== false && !p.mastered)
-    const state: RowState = l.mastered ? 'done' : l.id === next?.id ? 'current' : l.ready ? 'todo' : 'locked'
+    const state: RowState = l.mastered ? 'done' : l.id === next?.id ? 'current' : 'todo'
     return {
       key: l.id,
       title: displayTitle(l.title),
       to: lessonTo(l.id),
       state,
-      status: state === 'done' ? 'Done' : state === 'current' ? 'Up next' : state === 'locked' ? 'Locked' : '',
+      status: state === 'done' ? 'Done' : state === 'current' ? 'Up next' : '',
       summary: state === 'current' ? l.summary : undefined,
       level: l.level ? LEVEL_LABEL[l.level] : undefined,
       essential: l.fast_track,
-      lockedBy: state === 'locked' && first ? displayTitle(first.title) : undefined,
     }
   })
   return <>

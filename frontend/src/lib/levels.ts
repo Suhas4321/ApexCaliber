@@ -26,6 +26,11 @@ export const keepLesson = (l: LessonStep, f: LessonFilter) =>
 
 export const isFiltered = (f: LessonFilter) => f.path === 'essentials' || !!f.level
 
+/** The lesson to suggest next. Lessons are never locked, so when every one left builds on something not done yet,
+ *  the first one left is suggested instead of nothing. */
+export const suggestNext = (lessons: LessonStep[]): LessonStep | null =>
+  lessons.find((l) => !l.mastered && l.ready) ?? lessons.find((l) => !l.mastered) ?? null
+
 export const allLessons = (path: LearningPath | undefined | null): LessonStep[] => path?.modules.flatMap((m) => m.lessons) ?? []
 
 export interface Tally {
@@ -33,7 +38,7 @@ export interface Tally {
   done: number
   /** Minutes of lessons not done yet (lessons without a time count as 0). */
   minutesLeft: number
-  /** First lesson in order that is open and not done. */
+  /** The lesson to suggest next. */
   next: LessonStep | null
 }
 
@@ -43,7 +48,7 @@ export function tally(lessons: LessonStep[]): Tally {
     total: lessons.length,
     done: lessons.length - left.length,
     minutesLeft: left.reduce((n, l) => n + (l.minutes ?? 0), 0),
-    next: left.find((l) => l.ready) ?? null,
+    next: suggestNext(left),
   }
 }
 
@@ -57,7 +62,7 @@ export function beginnerNudge(path: LearningPath | null, level: Level | undefine
   if (!beginners.length) return null
   const done = beginners.filter((l) => l.mastered).length
   if (done * 2 >= beginners.length) return null
-  return beginners.find((l) => !l.mastered && l.ready) ?? beginners.find((l) => !l.mastered) ?? null
+  return suggestNext(beginners)
 }
 
 /** "about 40 min", or hours to the nearest half from 90 minutes up ("about 2.5 h"). */

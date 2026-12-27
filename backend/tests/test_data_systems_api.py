@@ -118,7 +118,7 @@ def test_two_users_do_not_share_progress(client):
         assert a["dbms-m5-pages-heap"]["state"] == "started"
         as_user(bob)
         b = {x["id"]: x for x in client.get("/api/data-systems/paces/deep").json()["lessons"]}
-        assert b["dbms-m5-pages-heap"]["state"] in ("available", "locked")
+        assert b["dbms-m5-pages-heap"]["state"] == "available"
         assert client.get("/api/data-systems/paces").json()[2]["mastered_count"] == 0
     finally:
         app.dependency_overrides.pop(optional_student, None)

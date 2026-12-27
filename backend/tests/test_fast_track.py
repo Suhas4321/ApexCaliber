@@ -98,7 +98,7 @@ def test_old_lesson_id_gets_the_same_gating_as_the_new_one(client):
         back_to_test_student()
 
 
-def test_fast_track_lesson_opens_without_its_non_fast_track_prerequisite(client):
+def test_ready_is_a_suggestion_and_no_lesson_is_locked(client):
     # os-m1-fork-exec-wait is on the fast track; its only prerequisite, os-m1-process-states, is not.
     as_new_learner()
     try:
@@ -108,12 +108,12 @@ def test_fast_track_lesson_opens_without_its_non_fast_track_prerequisite(client)
         assert lesson["ready"] is True
         assert client.post("/api/lessons/os-m1-fork-exec-wait/checks/0", json={"answer": 0}).status_code == 200
 
-        # A lesson that is not on the fast track still waits for all of its prerequisites.
-        locked = client.get("/api/lessons/os-m1-process-states").json()
-        assert locked["content"].get("fast_track") is not True and locked["ready"] is False
-        assert client.post("/api/lessons/os-m1-process-states/checks/0", json={"answer": 0}).status_code == 409
+        # A lesson that is not on the fast track suggests all of its prerequisites first, but it is never locked.
+        later = client.get("/api/lessons/os-m1-process-states").json()
+        assert later["content"].get("fast_track") is not True and later["ready"] is False
+        assert client.post("/api/lessons/os-m1-process-states/checks/0", json={"answer": 0}).status_code == 200
 
-        # And a fast-track lesson still waits for a fast-track prerequisite (os-m1-signals needs fork-exec-wait).
+        # And a fast-track lesson still suggests a fast-track prerequisite (os-m1-signals needs fork-exec-wait).
         signals = client.get("/api/lessons/os-m1-signals").json()
         assert signals["content"]["fast_track"] is True and signals["ready"] is False
     finally:

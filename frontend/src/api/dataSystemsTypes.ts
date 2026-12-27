@@ -1,7 +1,7 @@
 /** Data-systems views (WO-D02). Mirrors backend/app/schemas.py (Ds* models). */
 
 export type DsPaceId = 'fast7' | 'core30' | 'deep'
-export type DsLessonState = 'locked' | 'available' | 'started' | 'mastered' | 'planned'
+export type DsLessonState = 'available' | 'started' | 'mastered' | 'planned'
 export type DsMastery = 'none' | 'started' | 'practised' | 'spotted' | 'strong'
 
 export interface DsLesson {

@@ -35,7 +35,6 @@ from app.services.curriculum import lab_context_for
 from app.services.progress_service import get_or_create_progress, progress_out, question_summary, refresh_lab_mastery
 from app.services.spaced_repetition import next_review_interval
 from app.routers.learning import practice_lessons, required_lessons
-from app.services.prep_sets import in_any_prep_set
 from app.services.problem_lessons import problem_lessons, python_basics_started
 
 router = APIRouter(prefix="/api/questions", tags=["questions"])
@@ -161,17 +160,6 @@ def _target_spec(content: dict, target: str) -> tuple[dict, list[dict], str, int
     return d["function"], d["tests"], d["solution"], 0
 
 
-def _require_lessons(session: Session, question: Question, slug: str, user_id: str) -> None:
-    required = required_lessons(session, slug, user_id)
-    old_progress = session.get(Progress, (user_id, slug))
-    if question.citadel_id == "dsa":
-        return  # Owner decision (18 Dec 2026): DSA lessons are offered on the question page, never required.
-    if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved) \
-            and not in_any_prep_set(question.citadel_id, slug):
-        # Owner decision (11 Dec 2026): lessons are offered, never required, for interview-set problems.
-        raise HTTPException(409, "Complete the linked concept lessons before this challenge")
-
-
 def _record_run(session: Session, slug: str, user_id: str, target: str, code: str, language: str,
                 passed: bool, passed_count: int, total_count: int, custom: bool):
     """Save the draft and, for a run on the tests (not on custom input), the submission and the
@@ -221,7 +209,6 @@ def record_browser_run(slug: str, body: BrowserRunIn, session: Session = Depends
         # otherwise anyone could post a pass for a question they never ran.
         raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
     question = _question(session, slug, user_id)
-    _require_lessons(session, question, slug, user_id)
     content = _content(question)
     runner_type = question.runner_type or content.get("runner_type", "python_trace")
     if runner_type not in BROWSER_RUNNERS:
@@ -249,7 +236,6 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
     if settings.app_mode == "hosted":
         raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
     question = _question(session, slug, user_id)
-    _require_lessons(session, question, slug, user_id)
     content = _content(question)
     spec, tests, reference, default_trace = _target_spec(content, body.target)
     runner_type = question.runner_type or content.get("runner_type", "python_trace")

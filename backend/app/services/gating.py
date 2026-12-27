@@ -1,7 +1,7 @@
-"""The unlock rule, in one place: which prerequisites lock a lesson.
+"""The suggested order, in one place: which prerequisites come before a lesson.
 
-Used by the lesson endpoints (routers/learning.py) and the data-systems views (services/data_systems.py),
-so a lesson is never "ready" in one and "locked" in the other.
+Owner decision (27 Dec 2026): no lesson is ever locked, in any track. A learner can open and finish lessons
+in any order. "ready" only says that what comes before is done; the app uses it to pick the next lesson.
 """
 
 from __future__ import annotations
@@ -20,16 +20,16 @@ def _fast_track_ids(session: Session) -> set[str]:
 
 
 def _gating_parents(lesson_id: str, parents: list[str], fast: set[str]) -> list[str]:
-    """The prerequisites that lock a lesson. A fast-track lesson only waits for prerequisites that are also
-    on the fast track, in any track (a Backend essential can wait for a DBMS or Networking essential);
-    the others stay as "Builds on" suggestions, so the essentials path never hides behind a lesson that
-    is off the fast track. Every other lesson waits for all of its prerequisites."""
+    """The prerequisites suggested before a lesson. For a fast-track lesson only prerequisites that are also
+    on the fast track count, in any track (a Backend essential can follow a DBMS or Networking essential),
+    so the essentials path never points at a lesson that is off the fast track. Every other lesson
+    counts all of its prerequisites."""
     return [p for p in parents if p in fast] if lesson_id in fast else list(parents)
 
 
 def _gating_chain(lesson_id: str, parents: dict[str, list[str]], fast: set[str]) -> set[str]:
-    """Every lesson that has to be mastered, directly or further up, before `lesson_id` opens: its gating
-    parents, their gating parents, and so on. Prerequisites outside this set only add context."""
+    """Every lesson suggested, directly or further up, before `lesson_id`: its gating parents, their
+    gating parents, and so on. Prerequisites outside this set only add context."""
     out: set[str] = set()
     todo = list(_gating_parents(lesson_id, parents.get(lesson_id, []), fast))
     while todo:

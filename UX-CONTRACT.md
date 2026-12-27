@@ -50,7 +50,7 @@ Old addresses forward with their query and hash kept: `/app` → `/home`, `/cita
 
 ## Learning flow
 
-Home → track → module → lesson or practice. The real next lesson stays the main Home action. Locked lessons name their prerequisite and link to it. Lessons keep Understand → See → Check; a step change focuses the new step. Wrong answers explain and allow retry. "Try again" suggestions only list lessons you have attempted.
+Home → track → module → lesson or practice. The real next lesson stays the main Home action. No lesson is locked: each names the lessons it builds on and links to them. In the lesson sidebar green means finished, nothing else. Lessons keep Understand → See → Check; a step change focuses the new step. Wrong answers explain and allow retry. "Try again" suggestions only list lessons you have attempted.
 
 ## Privacy and honesty
 

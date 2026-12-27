@@ -216,16 +216,9 @@ def own_student():
 
 
 @pytest.mark.parametrize("slug", sorted(WRONG))
-def test_bad_input_over_the_api_never_answers_500(client, own_student, slug, monkeypatch):
+def test_bad_input_over_the_api_never_answers_500(client, own_student, slug):
     url = f"/api/questions/{slug}/run"
     content = _load(slug)
-    gate = client.post(url, json={"code": ""})
-    assert gate.status_code in (200, 409), (gate.status_code, gate.text[:200])  # 409: its lessons come first
-    if gate.status_code == 409:
-        assert gate.json()["detail"]  # said in a message
-        # Let this student past the lesson gate, so the bad input below reaches the runner.
-        from app.routers import questions
-        monkeypatch.setattr(questions, "_require_lessons", lambda *args, **kwargs: None)
     for code in ("", "def nope(:\n"):
         r = client.post(url, json={"code": code})
         assert r.status_code == 200, (code, r.status_code, r.text[:200])

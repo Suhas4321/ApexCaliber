@@ -1,7 +1,7 @@
 import * as Accordion from '@radix-ui/react-accordion'
 import * as Dialog from '@radix-ui/react-dialog'
 import '@fontsource-variable/source-serif-4'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Code2, GitPullRequest, ListTree, Lock, Maximize2, Minimize2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Code2, GitPullRequest, ListTree, Maximize2, Minimize2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -70,6 +70,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
         return
       }
       setLesson(item)
+      // Checks passed on an earlier visit come back answered, with their explanation.
+      item.content.checks.forEach((check, index) => {
+        const saved = check.passed
+        if (!saved) return
+        if (saved.answer !== null) setAnswers((a) => ({ [index]: saved.answer!, ...a }))
+        setResults((r) => ({ [index]: { correct: true, explanation: saved.explanation, passed_checks: item.passed_checks, mastered: item.mastered }, ...r }))
+      })
       if (practiceSlug) {
         api.question(practiceSlug).then((question) => {
           if (live && question.required_lessons.some((required) => required.id === item.id)) {
@@ -103,13 +110,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
 
   // ?step= on arrival (a fresh load counts): glide to that section. Back/Forward keep their restored scroll.
   useEffect(() => {
-    if (!lesson?.ready) return
+    if (!lesson) return
     const step = search.get('step') as Step | null
     if (!step || !(step in STEP_SECTION) || (navType === 'POP' && locationKey !== 'default')) return
     const frame = requestAnimationFrame(() => scrollToSection(STEP_SECTION[step]))
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per loaded lesson, not on every ?step change
-  }, [lesson?.id, lesson?.ready])
+  }, [lesson?.id])
 
   // Scroll-spy: the section nearest the top of the reading area is "current" in On this page.
   useEffect(() => {
@@ -203,7 +210,8 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     : next ? `Next: ${displayTitle(next.title)}` : 'Back to the module'
   const passed = lesson.passed_checks.length
 
-  const dependentLesson = ordered.find((l) => l.prerequisites.includes(lesson.id)) ?? null
+  // Only the lessons right before this one: the server sends the whole chain. A hint, never a lock.
+  const buildsOn = lesson.prerequisite_details.filter((p) => lesson.prerequisites.includes(p.id))
   const checksDone = lesson.mastery?.checks_done ?? (checkList.length > 0 ? passed >= checkList.length : true)
   const labDone = lesson.mastery?.lab_done ?? Boolean(lesson.labs?.transfer.solved)
 
@@ -248,9 +256,11 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
           )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={!canSubmit || busy !== null} onClick={() => submit(index)}>
-              {busy === index ? 'Checking…' : done && r?.correct ? 'Understood' : 'Check answer'}
+              {busy === index ? 'Checking…' : 'Check answer'}
             </button>
-            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed earlier. Answer again to see why.</span>}
+            {done
+              ? <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Saved</span>
+              : r && !r.correct && <span className="text-[14px]" style={{ color: 'var(--ds-text-2)' }}>Not done yet. Pick another answer and check again.</span>}
           </div>
           {r && (
             <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
@@ -281,13 +291,11 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             <CitadelIcon id={track} size={14} />
             <span className="truncate">{trackName}{module && ` · ${displayTitle(module.title)}`}{at >= 0 && ` · Lesson ${at + 1} of ${ordered.length}`}</span>
           </span>
-          {lesson.ready && (
-            <button type="button" className="ds-focus-toggle hidden lg:inline-flex shrink-0" onClick={() => setFocus(!focus)} aria-pressed={focus}
-              title={focus ? 'Exit focus (Esc)' : 'Focus: hide everything but the lesson'}>
-              <span className="ds-focus-toggle-icon">{focus ? <Minimize2 size={12} strokeWidth={2.4} aria-hidden /> : <Maximize2 size={12} strokeWidth={2.4} aria-hidden />}</span>
-              {focus ? 'Exit focus' : 'Focus mode'}
-            </button>
-          )}
+          <button type="button" className="ds-focus-toggle hidden lg:inline-flex shrink-0" onClick={() => setFocus(!focus)} aria-pressed={focus}
+            title={focus ? 'Exit focus (Esc)' : 'Focus: hide everything but the lesson'}>
+            <span className="ds-focus-toggle-icon">{focus ? <Minimize2 size={12} strokeWidth={2.4} aria-hidden /> : <Maximize2 size={12} strokeWidth={2.4} aria-hidden />}</span>
+            {focus ? 'Exit focus' : 'Focus mode'}
+          </button>
         </div>
 
         {practiceTitle && practiceLessons && (
@@ -300,9 +308,9 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
         <header className="mt-6">
           <h1 className="text-[34px] sm:text-[44px] leading-[1.08] [text-wrap:balance]">{displayTitle(lesson.title)}</h1>
           <p className="mt-3 max-w-[62ch] text-[18px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}><InlineCodeText text={lesson.summary} /></p>
-          {lesson.ready && lesson.prerequisite_details.length > 0 && (
+          {buildsOn.length > 0 && (
             <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
-              Builds on: {lesson.prerequisite_details.map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/tracks/${track}/${p.id}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
+              Builds on: {buildsOn.map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/lesson/${p.id}${practiceQuery}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
             </p>
           )}
           {startHere && startHere.id !== lesson.id && (
@@ -314,28 +322,6 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
           )}
         </header>
 
-        {!lesson.ready ? (
-          // Locked: say why and link to what comes first (UI_UX_PLAN § 6.2). Title and summary stay visible above.
-          <section className="mt-10 border-t pt-8" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="first-h">
-            <h2 id="first-h" className="flex items-center gap-2 text-[24px]"><Lock size={18} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first</h2>
-            <p className="mt-2 text-[16px]" style={{ color: 'var(--ds-text-2)' }}>This lesson builds on the ideas below. Follow them in order, then come back.</p>
-            <ol className="ds-index ds-index--dense mt-5">
-              {lesson.prerequisite_details.filter((p) => p.gating !== false).map((p, i) => (
-                <li key={p.id} data-state={p.mastered ? 'done' : 'next'}>
-                  <span className="ds-index-n" aria-hidden>{p.mastered ? <Check size={16} strokeWidth={2.25} /> : String(i + 1).padStart(2, '0')}</span>
-                  <Link to={`/lesson/${p.id}${practiceQuery}`} className="ds-index-title">{displayTitle(p.title)}</Link>
-                  <span className="ds-index-meta">{p.mastered ? 'Done' : 'To learn'}</span>
-                </li>
-              ))}
-            </ol>
-            {lesson.prerequisite_details.some((p) => p.gating === false) && (
-              // Fast-track rule: these add context but don't lock the lesson, so they aren't in the list above.
-              <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
-                Helpful but not required: {lesson.prerequisite_details.filter((p) => p.gating === false).map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/lesson/${p.id}${practiceQuery}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
-              </p>
-            )}
-          </section>
-        ) : <>
           {v3 ? (
             <LessonV3Body
               c={v3}
@@ -433,9 +419,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 <p className="text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>
                   {hostedAuthEnabled
                     ? 'Labs need the local app to execute your FastAPI handlers.'
-                    : dependentLesson
-                      ? `Build the lab to unlock ${displayTitle(dependentLesson.title)}.`
-                      : 'Solve the Build it lab below to finish this lesson.'}
+                    : 'Solve the Build it lab below to finish this lesson.'}
                 </p>
               </div>
             ) : (
@@ -514,7 +498,6 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             </details>
           )}
           {error && <div className="mt-4"><ErrorNote message={error} /></div>}
-        </>}
 
         {(prev || next) && (
           <nav className="mt-10 pt-6 border-t grid gap-3 sm:grid-cols-2" style={{ borderColor: 'var(--ds-line)' }} aria-label="Lesson navigation">
@@ -524,13 +507,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             </Link> : <span />}
             {next && <Link to={`/tracks/${track}/${next.id}`} className="ds-card-link rounded-[var(--ds-radius-m)] border p-4 no-underline sm:text-right" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)' }}>
               <span className="flex items-center gap-1.5 text-[13px] sm:justify-end" style={{ color: 'var(--ds-text-2)' }}>Next <ArrowRight size={14} aria-hidden /></span>
-              <span className="font-[600]">{displayTitle(next.title)}{!next.ready && <span className="sr-only"> (locked)</span>}</span>
+              <span className="font-[600]">{displayTitle(next.title)}</span>
             </Link>}
           </nav>
         )}
       </article>
 
-      {!focus && lesson.ready && (
+      {!focus && (
         <aside className="hidden xl:block sticky top-[76px] self-start" aria-label="On this page">
           <p className="text-[13px] font-[600] mb-3" style={{ color: 'var(--ds-text-3)' }}>On this page</p>
           <Contents sections={sections} active={active} onJump={jump} checks={checkList.length ? `${passed} / ${checkList.length}` : undefined} />
@@ -584,7 +567,8 @@ function Contents({ sections, active, onJump, checks }: { sections: [string, str
   )
 }
 
-/** The track's lessons by module. Locked lessons keep their titles (§ 6.2). */
+/** The track's lessons by module, as dots on a line. Every lesson opens. Green means finished and nothing else:
+ *  a dot turns green when its lesson is done, a line when the lessons at both of its ends are. */
 function LessonList({ path, track, trackName, currentId, mastered, fresh, onNavigate }: {
   path: LearningPath; track: string; trackName: string; currentId: string; mastered: boolean; fresh: boolean; onNavigate?: () => void
 }) {
@@ -592,10 +576,17 @@ function LessonList({ path, track, trackName, currentId, mastered, fresh, onNavi
   const isDone = (id: string, m: boolean) => (id === currentId ? mastered : m)
   const all = path.modules.flatMap((m) => m.lessons)
   const numberOf = new Map(all.map((l, i) => [l.id, i + 1]))
-  // Lessons above the one you are on count as passed: the line fills up to you. Only mastered ones get a check.
-  const hereAt = numberOf.get(currentId) ?? 0
+  // Any lesson can be opened, so bring this one into view in its own scroll box (never the page).
+  const listRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const here = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    const box = listRef.current?.parentElement
+    if (!here || !box) return
+    const [h, b] = [here.getBoundingClientRect(), box.getBoundingClientRect()]
+    if (h.bottom > b.bottom || h.top < b.top) box.scrollTop += h.top - b.top - b.height / 2
+  }, [currentId])
   return (
-    <div>
+    <div ref={listRef}>
       <Link to={`/tracks/${track}`} onClick={onNavigate} className="flex items-center gap-2 font-[650] text-[15px] no-underline" style={{ color: 'var(--ds-text)' }}>
         <CitadelIcon id={track} size={16} /> {trackName}
         <span className="ds-num ml-auto text-[13px] font-[500]" style={{ color: 'var(--ds-text-3)' }}>{all.filter((l) => isDone(l.id, l.mastered)).length}/{all.length}</span>
@@ -606,23 +597,21 @@ function LessonList({ path, track, trackName, currentId, mastered, fresh, onNavi
           <ol className="grid gap-px">
             {m.lessons.map((l, i) => {
               const done = isDone(l.id, l.mastered), here = l.id === currentId
-              const last = i === m.lessons.length - 1
-              const passed = done || (numberOf.get(l.id) ?? 0) < hereAt
+              const after = m.lessons[i + 1]
               return (
                 <li key={l.id} className="relative">
-                  {/* Thin line to the next lesson; it fills once this one is done. */}
-                  {!last && <span aria-hidden className="ds-station-line" data-done={passed || undefined} />}
+                  {after && <span aria-hidden className="ds-station-line" data-done={(done && isDone(after.id, after.mastered)) || undefined} />}
                   <Link to={`/tracks/${track}/${l.id}`} onClick={onNavigate} aria-current={here ? 'page' : undefined}
                     className="ds-station-link relative flex items-start gap-2.5 px-2 py-[6px] rounded-[var(--ds-radius-s)] no-underline text-[13.5px] leading-snug"
                     style={here ? { background: 'var(--ds-sunken)', color: 'var(--ds-text)', fontWeight: 650 } : { color: 'var(--ds-text-2)' }}>
                     <span aria-hidden className={`relative z-[1] mt-[1px] grid place-items-center size-4 shrink-0 rounded-full ${here ? 'ds-station-here' : ''} ${done && here && fresh ? 'ds-reveal' : ''}`} style={{
-                      border: `2px solid ${passed ? 'var(--ds-success)' : here ? 'var(--ds-accent)' : 'var(--ds-line-strong)'}`,
+                      border: `2px solid ${done ? 'var(--ds-success)' : here ? 'var(--ds-text)' : 'var(--ds-line-strong)'}`,
                       background: done ? 'var(--ds-success)' : 'var(--ds-surface)',
                     }}>
-                      {done ? <Check size={10} strokeWidth={3.5} color="var(--ds-surface)" /> : !l.ready && <Lock size={8} strokeWidth={3} style={{ color: 'var(--ds-text-3)' }} />}
+                      {done && <Check size={10} strokeWidth={3.5} color="var(--ds-surface)" />}
                     </span>
                     <span className="ds-num w-4 shrink-0 text-right" style={{ color: 'var(--ds-text-3)', fontWeight: 450 }}>{numberOf.get(l.id)}</span>
-                    <span>{displayTitle(l.title)}{done ? <span className="sr-only"> (done)</span> : !l.ready && <span className="sr-only"> (locked)</span>}</span>
+                    <span>{displayTitle(l.title)}{done && <span className="sr-only"> (done)</span>}</span>
                   </Link>
                 </li>
               )

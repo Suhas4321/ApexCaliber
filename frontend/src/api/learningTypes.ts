@@ -16,12 +16,13 @@ export type LessonStep = {
   mastered: boolean
   /** v3 lessons only; null for older lessons. Shown as Beginner / Core / Advanced (lib/levels.ts). */
   level: Level | null
-  /** On the "Interview essentials" path. A fast-track lesson only waits for fast-track prerequisites. */
+  /** On the "Interview essentials" path. Its suggested order counts only fast-track prerequisites. */
   fast_track: boolean
   minutes: number | null
+  /** What comes before it is done. Only picks the suggested next lesson: no lesson is ever locked. */
   ready: boolean
   prerequisites: string[]
-  /** `gating: false` marks a prerequisite that adds context but doesn't lock the lesson (fast-track rule).
+  /** `gating: false` marks a prerequisite that adds context but isn't in the suggested order (fast-track rule).
    *  Older servers leave it out; treat that as gating. */
   prerequisite_details: Array<{ id: string; title: string; mastered: boolean; gating?: boolean }>
 }
@@ -85,7 +86,7 @@ export type LegacyLessonContent = {
     second_example: string
     misconception: string
     visual: LessonVisual | null
-    checks: Array<{ prompt: string; choices: string[] }>
+    checks: Array<{ prompt: string; choices: string[]; passed?: PassedCheck }>
     sources: string[]
     stories?: StoryCase[]
 }
@@ -138,9 +139,12 @@ export type AnnotatedExampleView = {
   lines: Array<{ code: string; note?: string | null }>
 }
 
+/** Sent only for a check this learner has passed. `answer` is null for a typed check. */
+export interface PassedCheck { answer: number | null; explanation: string }
+
 export type LessonCheckItem =
-  | { prompt: string; choices: string[]; typed?: false }
-  | { prompt: string; typed: true; choices?: undefined }
+  | { prompt: string; choices: string[]; typed?: false; passed?: PassedCheck }
+  | { prompt: string; typed: true; choices?: undefined; passed?: PassedCheck }
 
 export type ScenarioStory = { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }
 

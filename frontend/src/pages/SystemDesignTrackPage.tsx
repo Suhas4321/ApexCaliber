@@ -1,6 +1,6 @@
 /**
  * /tracks/system-design: "The growing shop" (owner's pick, 23 Dec 2026). One picture per part of the course;
- * every finished lesson puts its pieces into it. Lessons, progress and unlock order come from the API like on
+ * every finished lesson puts its pieces into it. Lessons and progress come from the API like on
  * every track. A part that is not written yet says so.
  */
 import { ArrowRight, Check, PencilLine } from 'lucide-react'
@@ -21,12 +21,10 @@ const PAGE = '/tracks/system-design'
 const SEEN_KEY = 'ac_system_design_picture_v1'
 const shell = 'mx-auto max-w-6xl px-[var(--shell-px)]'
 
-type RowState = 'done' | 'next' | 'open' | 'locked' | 'soon'
+type RowState = 'done' | 'next' | 'open' | 'soon'
 interface Row extends CourseLesson {
   live: LessonStep | null
   state: RowState
-  /** A locked lesson: what to finish first. */
-  first?: { id: string; title: string }
 }
 interface Part extends CoursePart {
   n: number
@@ -41,23 +39,19 @@ function buildParts(path: LearningPath | undefined, soon: boolean): Part[] {
   return COURSE.map((c, i): Part => {
     const rows = c.lessons.filter((l) => !soon || l.star).map((l): Row => {
       const step = live.get(`${c.id}-${l.slug}`) ?? null
-      const first = step?.prerequisite_details.find((x) => x.gating !== false && !x.mastered)
       return {
         ...l,
         title: step ? displayTitle(step.title) : l.title,
         live: step,
-        state: !step ? 'soon' : step.mastered ? 'done' : step.ready ? 'open' : 'locked',
-        first: first && { id: first.id, title: displayTitle(first.title) },
+        state: !step ? 'soon' : step.mastered ? 'done' : 'open',
       }
     })
-    const next = rows.find((r) => r.state === 'open') ?? null
+    const next = rows.find((r) => r.state === 'open' && r.live?.ready) ?? rows.find((r) => r.state === 'open') ?? null
     if (next) next.state = 'next'
     return { ...c, n: i + 1, rows, ready: rows.filter((r) => r.live).length, done: rows.filter((r) => r.state === 'done').length, next }
   }).filter((x) => x.rows.length > 0)
 }
 
-/** "Cache: stop asking the same question" -> "Cache". */
-const shortTitle = (title: string) => title.split(': ')[0]
 const lessonTo = (id: string) => `/tracks/${TRACK}/${id}`
 
 function readSeen(): string[] | null {
@@ -152,7 +146,7 @@ function Course({ parts, soon }: { parts: Part[]; soon: boolean }) {
                 ? <Link to={lessonTo(r.live.id)} className="cm-title" onFocus={() => setHot(r.slug)} onBlur={() => setHot(null)}>{r.title}</Link>
                 : <span className="cm-title">{r.title}</span>}
               <p className="cm-sub">
-                {r.state === 'soon' ? 'Not written yet. ' : r.state === 'done' ? 'Done. ' : r.state === 'locked' && r.first ? `Opens after "${shortTitle(r.first.title)}". ` : r.live?.minutes ? `${r.live.minutes} min. ` : ''}
+                {r.state === 'soon' ? 'Not written yet. ' : r.state === 'done' ? 'Done. ' : r.live?.minutes ? `${r.live.minutes} min. ` : ''}
               </p>
             </div>
           </li>
@@ -229,7 +223,6 @@ function Foot({ part, parts, address }: { part: Part; parts: Part[]; address: (m
   let text: string | undefined
   let to: string
   let button: string
-  const locked = part.rows.find((r) => r.state === 'locked')
   const later = parts.find((x) => x.next && x.id !== part.id)
 
   if (part.next?.live) {
@@ -238,11 +231,6 @@ function Foot({ part, parts, address }: { part: Part; parts: Part[]; address: (m
     text = part.next.live.summary
     to = lessonTo(part.next.live.id)
     button = part.done ? 'Continue' : 'Start'
-  } else if (locked?.first) {
-    small = `Finish one lesson first. It opens "${shortTitle(locked.title)}".`
-    title = locked.first.title
-    to = lessonTo(locked.first.id)
-    button = 'Open it'
   } else if (part.ready && later?.next?.live) {
     small = part.ready < part.rows.length ? `${count} You finished every lesson that is ready here.` : count
     title = `Next: ${later.name}`

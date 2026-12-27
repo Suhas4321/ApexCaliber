@@ -63,11 +63,6 @@ export const api = {
   markLessonsKnown: (lessonIds: string[]) =>
     request<{ known: string[] }>('/api/lesson-known', { method: 'POST', body: json({ lesson_ids: lessonIds }) }),
   dsaTopicLessons: () => request<{ topics: Record<string, import('./types').LessonTag[]> }>('/api/topic-lessons/dsa'),
-  fastTrackPath: (citadelId: string) =>
-    request<{ citadel_id: string; mastered_count: number; unlocked: boolean }>(
-      `/api/learning-paths/${citadelId}/fast-track`,
-      { method: 'POST' },
-    ),
   glossary: () => request<import('../lib/glossary').GlossaryWord[]>('/api/glossary'),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
   checkLesson: (lessonId: string, checkIndex: number, answer: number | string) =>

@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { LearningPath, LessonStep } from '../api/learningTypes'
 import type { World } from '../api/types'
 import { CITADELS, type Citadel } from './citadels'
+import { suggestNext } from './levels'
 
 /**
  * One progress model for every page (UI_UX_PLAN § 7): per track, lessons done / lessons and practice
@@ -55,7 +56,7 @@ function summarize(citadel: Citadel, { worlds, paths }: Snapshot): TrackProgress
     practiceSolved: topics.reduce((n, w) => n + w.solved, 0),
     practiceTotal: topics.reduce((n, w) => n + w.questions.length, 0),
     due: topics.reduce((n, w) => n + w.due, 0),
-    next: lessons.find((l) => l.ready && !l.mastered) ?? null,
+    next: suggestNext(lessons),
   }
 }
 
