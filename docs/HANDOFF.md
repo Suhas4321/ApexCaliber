@@ -75,6 +75,25 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
+
+Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). **Live on the study site since 28 Dec 2026** (owner: "Put it live"): all 49 lessons and all 197 DSA questions are in plain words (`docs/dsa-lesson-audit.md`, `docs/dsa-question-audit.md`). PR #138 into `main`: merge when the GitHub checks are green.
+
+- **How it went live:** tried on a copy of the real database first. Then backup, `DSA-merge` fast-forwarded from `bfcdc8a` to `0adca4a`, backend restarted. Compared with the backup: only the lesson, prerequisite and question tables changed; all owner data is the same.
+- Backup: `backend/patternforge.before-dsa-beginner.db` (git-ignored). To go back: stop the backend, check out `bfcdc8a` in `DSA-merge`, start again (the text comes from the files). Put the backup back only if data is wrong; study done after the switch would be lost.
+- **Still open:** quizzes, drills, stories, interview scripts and code comments of the questions were not reviewed for a fresher. `validate_dsa.py` rule D17 still asks for cost notes on code lines, against the new rubric; owner to decide.
+
+- **Audit:** all 47 DSA lessons read against the owner's 8 beginner rules. Result in [`docs/dsa-lesson-audit.md`](./dsa-lesson-audit.md): track-level problems, a table per lesson, suggested order.
+- **Second pass, same day:** the owner said the primes and GCD page made no sense to a fresher. The pilots had passed the 8 rules but were never read as a first-time reader. Done now, and the "fresher test" is in the audit file for every next lesson.
+- **Number programs is now 3 lessons:** `dsa-m1-number-programs` (id kept, now only digits), new `dsa-m1-primes` and `dsa-m1-gcd`. One idea, one example and one short loop each. The track has 49 lessons; `plan.yaml`, `problem_lessons.yaml`, the landing page count and 2 test counts were updated. String programs moved from position 3 to 5.
+- **`dsa-m2-big-o`:** says what a step is, starts with three speeds only, and halving comes later in "See it".
+- **Third pass, same day:** the owner asked for the fresher view on every DSA lesson. All 49 were read that way (Steps 1 to 8); the stuck line of each is in audit § 3b. Rewritten in this pass: the 6 "Start here" lessons and String programs. The other 37 followed on 28 Dec, with the small fix in pattern printing: every example was run and prints what the text says, lesson tests pass (552).
+- **New finding for writers:** the Step 5 picture stays hidden until the reader answers the first guess. So the text above it must not say "look at the table".
+- "Numbers" has a new title (`plan.yaml` too): "Numbers: share with //, and see what is left with %".
+- **Saved progress:** `passed_checks` stores places, not questions. Old passes on the 9 rewritten lessons that kept their id now show on new questions, so a lesson can look finished before its new text is read. The two new lessons start open.
+- **Clash, owner decides:** rule D17 in `scripts/validate_dsa.py` wants `# O(...)` on half the code lines; the new rules ban it. All 11 rewritten lessons fail D17 and nothing else. The script was not changed. CI does not run it.
+- Checked on a throwaway database at 1024 px and 375 px: figures, guesses, checks. Backend tests (1,461 pass, 1 skipped), frontend types, lint, 301 tests and build pass. The linked videos were not watched, only their titles and lengths checked. Third pass: the 11 content test files, validators and all example code pass; 7 pages load at 375 px without page overflow (long code lines scroll inside their box); the full backend and frontend suites were not run again, because only lesson text changed.
+
 ### 4.77 Every lesson open, and saved quiz answers come back (27 Dec 2026)
 
 Branch `feat/open-lessons` (folder `.claude/worktrees/open-lessons`, cut from `main` at `ef8a13d`). The owner said "put it live" on 27 Dec 2026.
@@ -1492,3 +1511,9 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
 - 27 Dec 2026 · Claude · Lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again; branch `feat/open-lessons`, waiting for the owner (§4.77).
+- 27 Dec 2026 · Claude · DSA beginner audit written (`docs/dsa-lesson-audit.md`, 47 lessons) and 2 pilot lessons rewritten (number programs, Big-O); branch `content/dsa-beginner-pilots`, local only, waiting for the owner's yes on the style (§4.78).
+- 27 Dec 2026 · Claude · Pilots read again as a fresher (owner feedback): number programs split into digits, primes and GCD, Big-O made simpler; DSA track 47 → 49 lessons; same branch, local only (§4.78).
+- 27 Dec 2026 · Claude · All 49 DSA lessons read as a fresher, stuck lines in `docs/dsa-lesson-audit.md` § 3b; 6 "Start here" lessons and String programs rewritten; 37 still to do; same branch, local only (§4.78).
+- 28 Dec 2026 · Claude · All other DSA lessons rewritten for a beginner (37 lessons + pattern printing fix), so all 49 are done; lesson tests pass (552); same branch, local only (§4.78).
+- 28 Dec 2026 · Claude · All 197 DSA questions read as a fresher and rewritten in plain words (task, example reasons, simple way, idea, hints, explanation); hint 3 now shows one step per line (it was squashed); code, tests, quizzes, drills not touched; question checker 197 of 197 ok, 115 question and API tests pass, full suites not run again; `docs/dsa-question-audit.md`; same branch, local only (§4.78).
+- 28 Dec 2026 · Claude · DSA lessons and questions put live on the study site after the owner said "Put it live": dry run on a copy, backup, code fast-forwarded, backend restarted, data compared (only lesson and question tables changed). PR #138 open, merge when green (§4.78).

@@ -8,22 +8,11 @@ concept:
     every slot, run the available task with the **most copies left**, because that task is the
     bottleneck. A max-heap keeps "the task with the most copies left" one pop away, and a
     queue keeps the tasks that are cooling down out of the way until they are allowed back.
-  brute_force: >-
-    Simulate the CPU one slot at a time and, at every slot, scan all task types to find the
-    available one with the most copies left (trying every possible ordering instead would be
-    factorial). The scan re-reads every task type in every slot, and idle slots are stepped
-    through one by one even when you already know nothing can run until a known future time.
+  brute_force: "Go slot by slot. In each one look through all letters and choose the one that is allowed and has the most copies left."
   brute_force_complexity: >-
     O(T · K) time, O(K) space, where T is the schedule length and K ≤ 26 the number of task
     types — with 10⁴ copies of one task and n = 100, T ≈ 10⁶ slots, each rescanning all types.
-  key_insight: >-
-    The most frequent task decides the shape of the schedule: each of its copies forces n slots
-    before the next one, so if you leave it for later, it piles up at the end with nothing to
-    fill the gaps. So always run the available task with the most copies left (max-heap), and
-    park every task you just ran in a FIFO cooldown queue tagged with the time it becomes free
-    again. Tasks leave the queue in the same order they entered, because every task has the
-    same cooldown n. Counting the result gives a closed formula too:
-    max(len(tasks), (maxCount − 1) · (n + 1) + numMax).
+  key_insight: "The letter with the **most copies left** is the problem. If you leave it for later, you wait a lot at the end. So always do that one first. Use a heap for \"which one has the most left\", and a queue for the letters that are on their break."
   real_world: >-
     Job schedulers that rate-limit per tenant or per downstream API (Sidekiq and Celery rate
     limits, Kubernetes CronJob backoff) solve exactly this: pick the highest-priority job that
@@ -32,12 +21,11 @@ concept:
 
 statement:
   clean: |
-    You are given an array of CPU `tasks`, each labelled with an uppercase letter from `A` to
-    `Z`, and a number `n` called the **cooling time**. Each CPU interval can either complete
-    one task or stay idle. Tasks can be completed in any order, but
-    **identical tasks must be separated by at least n intervals**, because of the cooling time.
+    A computer has to do some `tasks`. Each task is a letter, and the same letter can come several times. In one time slot the computer does one task, or it waits.
 
-    Return the **minimum number of intervals** the CPU needs to complete all the tasks.
+    After a task it needs a break before it can do the **same letter** again: at least `n` other slots must be in between. This is the **cooling time**. In the original words: **identical tasks must be separated by at least n intervals**.
+
+    You may choose the order. Return the **minimum number of intervals** (time slots) until everything is done.
   oa_story: |
     **CronKaro — OA Round 1**
 
@@ -56,13 +44,13 @@ statement:
   examples:
     - input: 'tasks = ["A","A","A","B","B","B"], n = 2'
       output: "8"
-      explanation: "A -> B -> idle -> A -> B -> idle -> A -> B. After running A you must wait 2 intervals before the next A."
+      explanation: "A B wait A B wait A B. Between two A there are 2 slots."
     - input: 'tasks = ["A","C","A","B","D","B"], n = 1'
       output: "6"
-      explanation: "A -> B -> C -> D -> A -> B. There are enough different tasks to fill every gap, so no interval is idle."
+      explanation: "A B C D A B. There is always something else to do, so no waiting."
     - input: 'tasks = ["A","A","A","B","B","B"], n = 3'
       output: "10"
-      explanation: "A -> B -> idle -> idle -> A -> B -> idle -> idle -> A -> B."
+      explanation: "A B wait wait A B wait wait A B."
   constraints:
     - "1 <= tasks.length <= 10^4"
     - "tasks[i] is an uppercase English letter."
@@ -235,26 +223,21 @@ drills:
     hint: "Draw the frames for `A×3, B×3, n = 2`: `A B _ | A B _ | A B`. Where did the 2 in the last row come from?"
 
 hints:
-  - >-
-    Which task is the real bottleneck: the one with many copies or the one with few? If you
-    postpone it, what happens to the end of the schedule?
-  - >-
-    In every interval, run the available task with the most copies left (a max-heap of counts).
-    After running it, if copies remain, park it in a queue with the time it becomes available;
-    move it back into the heap when that time comes. If the heap is empty, the CPU idles.
-  - |
-    heap = max-heap of task counts
-    cooldown = empty queue of (remaining count, time it is free)
+  - "You have 5 A and 1 B. What happens if you do the B first, and what if you start with A?"
+  - "In each slot: do the letter with the most copies left. Then it has a break. When may it come back? And what do you do if nothing is allowed?"
+  - |-
+    ```text
+    heap = counts of all letters, biggest on top
+    queue = empty   (count, slot until which it is blocked)
     time = 0
-    while heap or cooldown not empty:
-        time += 1
-        if heap not empty:
-            pop the biggest count, run it once
-            if copies remain: append (count - 1, time + n) to cooldown
-        else:
-            jump time to cooldown front's free time (the CPU idles until then)
-        if cooldown front is free at time: move it back into heap
-    return time
+    while the heap or the queue is not empty:
+        time = time + 1
+        if the heap is not empty:
+            take the biggest count, do it once
+            if copies are left: put (count - 1, time + n) in the queue
+        else: jump to the time when the first one is free
+        if the first in the queue is free now: back into the heap
+    ```
 
 solution:
   code: |
@@ -276,31 +259,20 @@ solution:
                     heapq.heappush(heap, cooldown.popleft()[0])
             return time
   explanation: |
-    **Why greedy on the biggest count works.** Every copy of a task forces `n` intervals
-    before its next copy. The task with the most copies left is the one that will run out of
-    room first, so running it now keeps its copies spread out and leaves the smaller tasks to
-    fill gaps later. Running a small task first can only push the big task's copies towards
-    the end, where nothing is left to fill its gaps.
+    For 3 A, 3 B and n = 2:
 
-    **The two structures.** `heap` holds the counts of tasks that are allowed to run right now
-    (negated, because `heapq` is a min-heap). `cooldown` holds tasks that just ran, tagged with
-    `time + n`, the last interval in which they are still blocked. At the end of interval
-    `time + n` they go back into the heap, so they can run in interval `time + n + 1`. Every
-    task has the same cooldown, so tasks finish cooling in the order they started: a plain
-    FIFO deque is enough, no second heap needed.
+    - Slot 1: A. 2 left, blocked until slot 3.
+    - Slot 2: B. 2 left, blocked until slot 4.
+    - Slot 3: nothing is allowed, wait. At its end the A is free.
+    - Slot 4: A. Slot 5: B. Slot 6: wait. Slot 7: A. Slot 8: B.
 
-    **Idle intervals.** If the heap is empty, the CPU idles. Instead of stepping through idles
-    one at a time, the code jumps `time` straight to the interval in which the front of the
-    queue becomes free; all the skipped intervals are counted because `time` is the answer.
-    The loop stops as soon as both structures are empty, so no idle is ever counted after the
-    last task (that is why `["A"]` with `n = 5` is 1, not 6).
+    That is 8.
 
-    **The O(N) formula.** Lay out the most frequent task (count `maxCount`) as `maxCount − 1`
-    frames of `n + 1` slots, then a last row with every task that ties for `maxCount`
-    (`numMax` of them): `(maxCount − 1) · (n + 1) + numMax`. The other tasks fill the gaps; if
-    there are more tasks than gaps, the frames stretch and nothing idles, so the answer is
-    `max(len(tasks), (maxCount − 1) · (n + 1) + numMax)`. It is worth knowing both: the
-    simulation is the pattern that transfers to other problems, the formula is the fast answer.
+    All breaks have the same length. So who goes on a break first comes back first, and a normal queue is enough.
+
+    The counts are saved with a minus, because Python's heap has the smallest on top. That is why the code does `+ 1` when a copy is done: -3 becomes -2.
+
+    **There is also a formula.** Say the most frequent letter comes m times, and k letters come that often. Then the answer is the bigger one of: number of tasks, and `(m - 1) * (n + 1) + k`. Here it is 2 × 3 + 2 = 8.
   time: O(N) — counting is O(N); the heap holds at most 26 entries, so each of the N pops and pushes is O(log 26)
   space: O(1) — at most 26 counts in the heap and the cooldown queue combined (O(K) for K task types)
   brute_force_code: |
