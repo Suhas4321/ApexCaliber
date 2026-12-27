@@ -77,13 +77,13 @@
 
 ### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
 
-Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). Local only: not pushed, not merged, not live. **Now: 11 of 49 lessons rewritten (all of "Start here", all of "Coding-round basics" except pattern printing, and Big-O). Next: the owner reads one, then M2 Constraints and M3.**
+Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). Local only: not pushed, not merged, not live. **Now (28 Dec): all 49 lessons are rewritten or fixed. Next: the DSA questions get the same fresher read, then the owner says "put it live" or not.**
 
 - **Audit:** all 47 DSA lessons read against the owner's 8 beginner rules. Result in [`docs/dsa-lesson-audit.md`](./dsa-lesson-audit.md): track-level problems, a table per lesson, suggested order.
 - **Second pass, same day:** the owner said the primes and GCD page made no sense to a fresher. The pilots had passed the 8 rules but were never read as a first-time reader. Done now, and the "fresher test" is in the audit file for every next lesson.
 - **Number programs is now 3 lessons:** `dsa-m1-number-programs` (id kept, now only digits), new `dsa-m1-primes` and `dsa-m1-gcd`. One idea, one example and one short loop each. The track has 49 lessons; `plan.yaml`, `problem_lessons.yaml`, the landing page count and 2 test counts were updated. String programs moved from position 3 to 5.
 - **`dsa-m2-big-o`:** says what a step is, starts with three speeds only, and halving comes later in "See it".
-- **Third pass, same day:** the owner asked for the fresher view on every DSA lesson. All 49 were read that way (Steps 1 to 8); the stuck line of each is in audit § 3b. Rewritten in this pass: the 6 "Start here" lessons and String programs. 37 lessons are still to do, plus a small fix in pattern printing.
+- **Third pass, same day:** the owner asked for the fresher view on every DSA lesson. All 49 were read that way (Steps 1 to 8); the stuck line of each is in audit § 3b. Rewritten in this pass: the 6 "Start here" lessons and String programs. The other 37 followed on 28 Dec, with the small fix in pattern printing: every example was run and prints what the text says, lesson tests pass (552).
 - **New finding for writers:** the Step 5 picture stays hidden until the reader answers the first guess. So the text above it must not say "look at the table".
 - "Numbers" has a new title (`plan.yaml` too): "Numbers: share with //, and see what is left with %".
 - **Saved progress:** `passed_checks` stores places, not questions. Old passes on the 9 rewritten lessons that kept their id now show on new questions, so a lesson can look finished before its new text is read. The two new lessons start open.
@@ -1510,3 +1510,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 27 Dec 2026 · Claude · DSA beginner audit written (`docs/dsa-lesson-audit.md`, 47 lessons) and 2 pilot lessons rewritten (number programs, Big-O); branch `content/dsa-beginner-pilots`, local only, waiting for the owner's yes on the style (§4.78).
 - 27 Dec 2026 · Claude · Pilots read again as a fresher (owner feedback): number programs split into digits, primes and GCD, Big-O made simpler; DSA track 47 → 49 lessons; same branch, local only (§4.78).
 - 27 Dec 2026 · Claude · All 49 DSA lessons read as a fresher, stuck lines in `docs/dsa-lesson-audit.md` § 3b; 6 "Start here" lessons and String programs rewritten; 37 still to do; same branch, local only (§4.78).
+- 28 Dec 2026 · Claude · All other DSA lessons rewritten for a beginner (37 lessons + pattern printing fix), so all 49 are done; lesson tests pass (552); same branch, local only (§4.78).

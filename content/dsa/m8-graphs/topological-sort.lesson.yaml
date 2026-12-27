@@ -2,7 +2,7 @@ id: dsa-m8-topological-sort
 track: dsa
 module: dsa-m8
 title: Topological sort
-summary: Order directed tasks using indegree counts and a queue in O(V + E) time, while catching impossible dependency cycles automatically.
+summary: Put tasks in an order so that nothing comes too early. Start with the tasks that wait for nobody.
 tier: B
 level: builder
 position: 3
@@ -15,170 +15,185 @@ sources:
     url: https://docs.python.org/3/library/graphlib.html
   - title: Python docs, "collections.deque"
     url: https://docs.python.org/3/library/collections.html#collections.deque
-
-question: "Your degree has 40 courses, and many of them need other courses first. In what order can you take them all, and how would you notice an impossible loop of prerequisites?"
-
+question: Before the ML course you need statistics and physics, and both need math. In which order can you take all four? How would you notice that a plan is impossible?
 idea:
   text: |-
-    **How to spot it:** tasks have "A must come before B" rules, like course prerequisites.
+    Which course can you take first? One that needs **nothing**: math.
+
+    When math is done, look at statistics and physics. Each of them waited for one course, and that one is done now. So both are free.
+
+    ML waited for two courses. After statistics it still waits for one. After physics it waits for none, so now it is free.
+
+    So we only need a **number** for each course: for how many courses does it still wait? When a course is done, the number goes down by 1 for each course it unlocks. At 0, that course is free.
+
+    An order like this is called a **topological order**.
 
     **The rules:**
 
-    - Count each node's incoming edges
-    - Start with every node that has none
-    - Take a node, then lower its neighbours' counts
-    - If you take fewer than all nodes, there is a cycle
+    - Count for each task how many others it waits for
+    - Take a task with 0
+    - Lower the number of each task it unlocks
+    - Nobody has 0, but tasks are left: there is a circle
 
-    In a directed graph of V nodes and E edges, count each node's **indegree**. That number tracks how many edges point into it.
-
-    Start by putting every node with indegree `0` into a queue. Repeatedly pop a node, append it to the order, and lower each neighbour's indegree by one.
-
-    Any neighbour that drops to `0` joins the queue (Kahn's algorithm). If the final order holds fewer than V nodes, a cycle blocked the rest. The total work is **O(V + E)**.
+    **How to spot it:** "A must be done before B".
   figure:
     kind: code
     lang: text
-    caption: Indegree counts and valid order on four directed edges
-    alt: "Directed edges 0->1, 0->2, 1->3, 2->3 give initial indegrees [0, 1, 1, 2] and topological order 0, 1, 2, 3."
-    code: |-
-      edges: 0->1  0->2  1->3  2->3
-
-      indegrees: [0, 1, 1, 2]
-      order:     0, 1, 2, 3
-
+    caption: An arrow means "comes before". The number says how many it waits for.
+    alt: Math waits for 0 and has arrows to stats and physics, each waiting for 1. Both have arrows to ML, which waits for 2.
+    code: |2-
+                  ---> stats (1) ----
+                /                     \
+      math (0)                          --> ML (2)
+                \                     /
+                  ---> physics (1) --
 analogy:
-  text: |-
-    Think of getting dressed in the morning: socks go on before shoes, and a shirt goes on before a tie. At each step you put on any item that has nothing left blocking it.
-  breaks: Getting dressed usually follows one familiar routine. A dependency graph can have several valid orders, and the queue just picks one valid sequence whenever multiple nodes reach indegree zero together.
-
+  text: 'You get dressed: socks before shoes, trousers before shoes. Socks and trousers wait for nothing, so either can come first. Shoes must wait for both.'
+  breaks: For clothes you know the order without thinking. With 40 courses you need the numbers.
 example:
   text: |-
-    `kahn` builds the outgoing adjacency list and counts incoming edges into `indeg`. Nodes starting at indegree `0` have no prerequisites and seed the `deque`.
+    `ready` holds the courses that wait for nobody.
 
-    Each popped node enters `order` and lowers its neighbours' counts by one. Once a neighbour hits zero, it becomes ready and joins the queue. On the four-node diamond it prints `[0, 1, 2, 3]`, while the three-node cycle returns `[]`.
+    - Take math. stats goes from 1 to 0, so it is ready. physics too.
+    - Take stats. ML goes from 2 to 1. It must still wait.
+    - Take physics. ML goes from 1 to 0. Ready.
+    - Take ML. It unlocks nothing. `ready` is empty.
+
+    All 4 courses are in the order, so there is no circle.
   figure:
     kind: code
     lang: python
-    caption: Kahn's algorithm returning a valid order or empty list on cycles
-    alt: "Python implementation of kahn(n, edges) printing [0, 1, 2, 3] on a DAG and [] on a 3-node cycle."
+    caption: Each course is taken once and each arrow is used once. O(V + E).
+    alt: Python code with a dict of what each course unlocks and a dict of how many it waits for. It takes ready courses, lowers the numbers and prints math, stats, physics, ML.
     code: |-
-      from collections import defaultdict, deque
-      def kahn(n, edges):                           # O(1)
-          adj = defaultdict(list); indeg = [0] * n  # O(V)
-          for u, v in edges:                        # O(E)
-              adj[u].append(v); indeg[v] += 1       # O(1)
-          q = deque(i for i in range(n) if indeg[i] == 0)  # O(V)
-          order = []                                # O(1)
-          while q:                                  # O(V)
-              u = q.popleft(); order.append(u)      # O(1)
-              for v in adj[u]:                      # O(E)
-                  indeg[v] -= 1                     # O(1)
-                  if indeg[v] == 0: q.append(v)     # O(1)
-          return order if len(order) == n else []   # O(1)
-      print(kahn(4, [(0,1),(0,2),(1,3),(2,3)]))     # O(V + E)
-      print(kahn(3, [(0,1),(1,2),(2,0)]))           # O(V + E)
+      from collections import deque
 
+      unlocks = {"math": ["stats", "physics"],
+                 "stats": ["ML"], "physics": ["ML"],
+                 "ML": []}
+      waits = {"math": 0, "stats": 1, "physics": 1, "ML": 2}
+      ready = deque(["math"])     # all with 0
+      order = []
+      while ready:
+          course = ready.popleft()
+          order.append(course)
+          for nxt in unlocks[course]:
+              waits[nxt] = waits[nxt] - 1
+              if waits[nxt] == 0:
+                  ready.append(nxt)
+      print(order)   # math, stats, physics, ML
 visual:
   intro: |-
-    Testing every ordering of 10 courses checks millions of sequences. Tracking indegrees visits each course and link once, finishing in linear time.
+    What if there is a **circle**? Say A needs B, B needs C, and C needs A.
+
+    Then each one waits for another. Nobody ever gets to 0, and you can't even start.
   figure:
-    kind: bars
-    unit: plain
-    caption: Work to order 10 courses with 12 prerequisite links
-    alt: "Bar chart comparing 3628800 permutations to try every ordering against 22 operations for Kahn's algorithm (V + E)."
-    bars:
-      - label: try every ordering
-        value: 3628800
-      - label: "Kahn's (V + E)"
-        value: 22
+    kind: table
+    caption: How the numbers go down in the course plan
+    alt: 'Table of waiting numbers. Start: stats 1, physics 1, ML 2. After math: 0, 0, 2. After stats: ML 1. After physics: ML 0.'
+    tables:
+      - title: How many does each course wait for?
+        columns:
+          - after taking
+          - stats
+          - physics
+          - ML
+        rows:
+          - cells:
+              - nothing yet
+              - '1'
+              - '1'
+              - '2'
+          - cells:
+              - math
+              - '0'
+              - '0'
+              - '2'
+          - cells:
+              - stats
+              - done
+              - '0'
+              - '1'
+          - cells:
+              - physics
+              - done
+              - done
+              - '0'
   predict:
-    - prompt: How many total orderings exist for 10 courses?
+    - prompt: Math and stats are done. For how many courses does ML still wait?
       choices:
-        - "100"
-        - "3,628,800"
-        - "1,024"
-      answer: 1
-      reveal: There are 10 × 9 × 8 × ... × 1 = 3,628,800 permutations (10 factorial) of 10 courses.
-    - prompt: "Edges are `0→1`, `1→2` and `2→0`. How many nodes does Kahn's algorithm put in the order?"
-      choices:
-        - "0"
-        - "1"
-        - "3"
+        - '1'
+        - '0'
+        - '2'
       answer: 0
-      reveal: "Every node has indegree 1, so the queue starts empty: the graph has a cycle."
-
+      reveal: ML needs stats and physics. Only physics is left.
+    - prompt: A needs B, B needs C, C needs A. How many tasks can you take?
+      choices:
+        - '1'
+        - '3'
+        - '0'
+      answer: 2
+      reveal: Every task waits for one other. Nobody has 0, so nobody can start.
 real_life:
-  use: |-
-    Use topological sort whenever directed prerequisites tell you what must finish before something else starts. It also detects whether any circular dependency makes ordering impossible.
-
-    Do not use it when the graph is undirected, or when cycles are valid and must stay in the graph. Those graphs have no topological order.
+  use: Installing programs, building software and planning courses all need such an order. If links go both ways, like friends, there is no "before", and this does not fit.
   story:
     label: illustrative
-    text: |-
-      A hackathon build script installed project libraries in alphabetical order and crashed whenever a package needed another library first.
-
-      Sorting packages by their dependency edges ran cleanly on the first pass. Whenever two modules formed a circular import, Kahn's algorithm stopped early and flagged the cycle before deployment.
-
-engineer_note: "Always verify edge direction in problem text: `[1, 0]` in Course Schedule means take `0` before `1`, so draw `0 -> 1`."
-
+    text: A setup script installed packages by name, from A to Z. It failed, because a package with B needed one with X. Sorting by "who needs whom" fixed it, and it also found two packages that needed each other.
+engineer_note: At the end, compare the length of the order with the number of tasks. If it is shorter, there is a circle.
 checks:
-  - prompt: In Course Schedule, `[a, b]` means you must take course `b` before course `a`. What happens if you add the edge `a -> b` instead of `b -> a`?
+  - prompt: '`[a, b]` means: take b before a. Which way does the arrow go?'
     choices:
-      - The algorithm runs in O(V squared) time
-      - It misses cycles inside the graph
-      - It outputs the valid courses in reversed dependency order
-    answer: 2
-    explanation: Reversing every edge still checks for cycles, yet `kahn` places downstream courses before their prerequisites.
-  - prompt: You must install software packages so each package installs after all packages it depends on. Which method fits best?
-    choices:
-      - Sort the packages alphabetically by name
-      - Topological sort on the directed dependency graph
-      - BFS shortest path from one root package
+      - From a to b
+      - From b to a
+      - In both directions
     answer: 1
-    explanation: Package dependencies form a directed graph where every prerequisite edge must finish before its target installs, which is topological sorting.
-
+    explanation: The arrow goes from the one that comes first to the one it unlocks. If you turn it around, your order comes out backwards.
+  - prompt: There are 10 tasks. Your order has only 7 when `ready` is empty. What does it mean?
+    choices:
+      - The other 3 tasks need nothing
+      - The code must run again
+      - The rest can't be done, because there is a circle
+    answer: 2
+    explanation: Tasks that need nothing would be taken first. The ones left over are in a circle or wait for a task in one.
 deck:
   - level: core
-    question: How does Kahn's algorithm find an order and detect a cycle?
-    weak: It runs BFS from node 0 and checks if any nodes were missed.
-    s15: Kahn's algorithm repeatedly pops indegree-0 nodes from a queue and decrements neighbours' indegrees. If fewer than V nodes leave the queue, a cycle blocked the rest.
-    s45: |-
-      First compute each node's indegree across V nodes and E directed edges, and push every node with indegree 0 into a queue. Pop a node, append it to the order, and decrement the indegree of each outgoing neighbour, enqueueing any neighbour whose indegree hits 0. The loop takes O(V + E) time. Because nodes inside a directed cycle never lose all incoming edges, an output shorter than V proves a cycle exists.
+    question: How do you find a valid order for courses with prerequisites?
+    weak: I sort them by the number of prerequisites.
+    s15: I count the prerequisites of each course and start with the ones that have none. When I take one, I lower the count of the courses it unlocks. At 0 they are ready.
+    s45: I build a directed graph with an edge from the prerequisite to the course. For each course I count the incoming edges, which is called the indegree. All courses with 0 go into a queue. I take one, add it to the order, and subtract 1 from each course it unlocks. If one gets to 0, it joins the queue. At the end I compare the lengths. If the order has fewer courses than there are, the rest is stuck in a cycle. It takes O(V + E).
     followup:
-      question: How does Python's built-in `graphlib` support topological sorting?
-      answer: "`graphlib.TopologicalSorter` builds the graph incrementally with `.add(node, *predecessors)` and raises `CycleError` on circular dependencies."
-
+      question: Is there always only one valid order?
+      answer: No. If two courses are ready at the same time, either can come first. In the example, stats and physics can change places.
 resources:
-  - title: Python docs, "graphlib.TopologicalSorter"
-    url: https://docs.python.org/3/library/graphlib.html
-    kind: docs
-    level: builder
-    minutes: 5
-  - title: Python docs, "collections.deque"
-    url: https://docs.python.org/3/library/collections.html#collections.deque
-    kind: docs
-    level: builder
-    minutes: 5
-
+  - title: NeetCode, "Course Schedule"
+    url: https://www.youtube.com/watch?v=EgI5nU9etnU
+    kind: video
+    level: beginner
+    minutes: 16
 deeper:
-  summary: DFS postorder, graphlib.TopologicalSorter and cycle extraction.
+  summary: Building the counts from pairs, and an alphabet from sorted words.
   minutes: 3
   text: |-
-    **DFS postorder.** You can also run DFS with three states (unvisited, visiting, done), appending each node after its children finish and reversing the list at the end. Seeing a "visiting" node flags a cycle.
+    **Count from pairs.** You usually get pairs `[a, b]`: b before a. Give each task a 0 and an empty list first. Then for each pair:
 
-    **Standard library.** Python's `graphlib.TopologicalSorter` exposes `static_order()` for clean production code without reimplementing queues.
+    - `unlocks[b].append(a)`
+    - `waits[a] = waits[a] + 1`
 
-    **Finding one cycle.** When `len(order) < n`, walking backward pointers or keeping DFS parent links lets you print the exact cycle blocking the build.
+    **An unknown alphabet.** You get words in the sorted order of a strange language. Compare each word with the next one. The first letters that differ tell you: this letter comes before that one.
 
+    That is an arrow. Then sort the letters like the courses.
+
+    **The names.** Books call this method Kahn's algorithm. Python has it ready in the module `graphlib`.
 practice:
   signals:
-    - when: '"course prerequisites", "tasks that depend on others"'
-      think: topological sort
-    - when: '"is there a valid order?"'
-      think: detect a cycle
-    - when: '"return one valid ordering"'
-      think: repeatedly take nodes with no blockers
-    - when: '"order of letters from a sorted word list"'
-      think: build edges, then topological sort
+    - when: A must be done before B
+      think: an arrow from A to B, count who waits
+    - when: Is the plan possible at all?
+      think: shorter order means a circle
+    - when: Give one valid order
+      think: the order in which tasks get ready
+    - when: Letters in an unknown order
+      think: compare neighbouring words, get arrows
   patterns:
     - topological-sort
   asked:

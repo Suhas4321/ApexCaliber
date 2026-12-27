@@ -260,46 +260,46 @@ Read again, in order, as someone who knows only the lessons before it. This is a
 | Comprehensions | `[expr for x in items if condition]` | The normal loop is not next to it. `%` used one lesson early | fixed |
 | Numbers | "toward minus infinity" | Six topics. `n * (n + 1) // 2` with no reason | fixed |
 | References | "aliases", "snapshots", "backtracking" | Words from later lessons. Three cases in one code block | fixed |
-| Pattern printing | "In this pyramid, how many stars?" | Best old lesson. But the pyramid is hidden until the guess is made, and `2 * i - 1` needs a small table | small fix to do |
+| Pattern printing | "In this pyramid, how many stars?" | Best old lesson. But the pyramid is hidden until the guess is made, and `2 * i - 1` needs a small table | **fixed** |
 | Digits, Primes, GCD, Big-O | | Rewritten earlier on this branch | fixed |
 | String programs | `s[::-1]`, `Counter` | Shortcuts first, no loop. Three unrelated words | fixed |
-| Constraints | "N <= 20 allows O(2^N) backtracking" | `2^N` and backtracking are far ahead. The code only times a loop | to do |
-| Arrays | "references, which are arrows" | A list of nine commands, no job is solved with them | to do |
-| Strings | `s, t, parts = "ab cd", "!", ["a", "b"]` | Eight commands on one packed line of names. Repeats String programs | to do |
-| Hash map and set | "turns a key into a number" | How does "ravi" become 5? Never shown. Rules before the idea | to do |
-| Linked list | `prev`, `cur`, `nxt` in the rules | Named before the reader knows what a node is, and not used in the code | to do |
-| Stack | "nearest one before me" | Otherwise clear. The bracket checker is drawn but never coded | to do |
-| Queue | "deque walks its blocks" | Engine detail. Eight commands, no real queue job in the code | to do |
-| Sorting | "Timsort finishes in O(N log N)" | How sorting works is never shown, but practice starts with bubble sort | to do |
-| Two pointers | "every step rules out an impossible choice" | Why may I move `r`? Only answered in the interview line | to do |
-| Sliding window | `nums[r] - nums[r - k]` | Why `r - k`? No turn-by-turn. The shrinking window is promised, not coded | to do |
-| Prefix sums | `seen = {0: 1}`, `cur - k` | Two ideas in one block. The second one is not explained at all | to do |
-| List pointers | `prev, cur = cur, nxt` | Reversal has no drawing. Two ideas in 15 packed lines | to do |
-| Monotonic stack | `temps[stack[-1]] < t` | A place inside a place. The word "monotonic" is never explained | to do |
-| Binary search | "flips from no to yes once" | Search on the answer comes before the reader has done one plain search | to do |
-| Intervals | `out[-1][1]` | Not explained: the end of the last range. `intervals[0][:]` too | to do |
-| Design | `min(val, self.st[-1][1]) if self.st else val` | Three things in one line. The idea talks about LRU, the code is MinStack | to do |
-| Recursion | "active frames holding local variables" | "frame" not explained. Waiting calls are drawn, but not the way back | to do |
-| Think recursively | "recursive leap of faith" | Tells the reader to trust it. The example is a different problem from the picture | to do |
-| Backtracking | `bt(i + 1)` twice | Nobody says why it is called twice. No trace of `path` | to do |
-| Constraint search | `c in col or r-c in d1 or r+c in d2` | Why `r - c` is the same on a diagonal is never shown | to do |
-| Binary trees | `inorder(node.left) + [node.val] + inorder(node.right)` | Three orders at once, no walk through one of them | to do |
-| Tree DFS | `nonlocal best`, `1+max(l,r)` | Diameter is a second, harder problem packed into the first | to do |
-| Tree BFS | `q.extend(c for c in (n.left,n.right) if c)` | Packed line. The queue is drawn well, the code does not look like it | to do |
-| BST | `node.left = insert(node.left, v)` | Why assign the result back? Not said | to do |
-| Heaps | "children 2i+1 and 2i+2" | How a push moves up is never shown. Min-heap for the *largest* needs a slow example | to do |
-| Tries | `node.setdefault(ch, {})` | Dicts inside dicts are never printed, so the reader can't picture them | to do |
-| Graphs | "O(V + E) memory" | V and E come before a small picture with names | to do |
-| BFS and DFS | `if 0<=nx<R and 0<=ny<C and g[nx][ny]` | Six levels deep. BFS is in the title, but only DFS is coded | to do |
-| Topological sort | "indegree", "seed the deque" | Good example, but the counts are never shown going down | to do |
-| Union-find | `parent[x] = parent[parent[x]]` | Hard line with no picture. `union` is never written as a function | to do |
-| Shortest paths | `if d > dist[u]: continue` | "Stale" entry: how can an old entry be in the heap? Not shown | to do |
-| Greedy | "Check safety by swapping choices" | A proof idea with no example | to do |
-| DP on a line | `max(cur, prev + x)` | House Robber's choice is never put in words | to do |
-| DP on grids | `dp[i-1][j-1]+1` | The letter table is never filled by hand | to do |
-| Knapsack | "dp[c] stores the best value that fits" | Starts with the table. Why the loop goes down is only in a quiz | to do |
-| Bits | `bin(13)` gives `0b1101` | How 13 becomes 1101 is never taught | to do |
-| Maths and matrices | "Use % M at every step" | Never explained or used. Two topics on one page | to do |
+| Constraints | "N <= 20 allows O(2^N) backtracking" | `2^N` and backtracking are far ahead. The code only times a loop | **fixed** |
+| Arrays | "references, which are arrows" | A list of nine commands, no job is solved with them | **fixed** |
+| Strings | `s, t, parts = "ab cd", "!", ["a", "b"]` | Eight commands on one packed line of names. Repeats String programs | **fixed** |
+| Hash map and set | "turns a key into a number" | How does "ravi" become 5? Never shown. Rules before the idea | **fixed** |
+| Linked list | `prev`, `cur`, `nxt` in the rules | Named before the reader knows what a node is, and not used in the code | **fixed** |
+| Stack | "nearest one before me" | Otherwise clear. The bracket checker is drawn but never coded | **fixed** |
+| Queue | "deque walks its blocks" | Engine detail. Eight commands, no real queue job in the code | **fixed** |
+| Sorting | "Timsort finishes in O(N log N)" | How sorting works is never shown, but practice starts with bubble sort | **fixed** |
+| Two pointers | "every step rules out an impossible choice" | Why may I move `r`? Only answered in the interview line | **fixed** |
+| Sliding window | `nums[r] - nums[r - k]` | Why `r - k`? No turn-by-turn. The shrinking window is promised, not coded | **fixed** |
+| Prefix sums | `seen = {0: 1}`, `cur - k` | Two ideas in one block. The second one is not explained at all | **fixed** |
+| List pointers | `prev, cur = cur, nxt` | Reversal has no drawing. Two ideas in 15 packed lines | **fixed** |
+| Monotonic stack | `temps[stack[-1]] < t` | A place inside a place. The word "monotonic" is never explained | **fixed** |
+| Binary search | "flips from no to yes once" | Search on the answer comes before the reader has done one plain search | **fixed** |
+| Intervals | `out[-1][1]` | Not explained: the end of the last range. `intervals[0][:]` too | **fixed** |
+| Design | `min(val, self.st[-1][1]) if self.st else val` | Three things in one line. The idea talks about LRU, the code is MinStack | **fixed** |
+| Recursion | "active frames holding local variables" | "frame" not explained. Waiting calls are drawn, but not the way back | **fixed** |
+| Think recursively | "recursive leap of faith" | Tells the reader to trust it. The example is a different problem from the picture | **fixed** |
+| Backtracking | `bt(i + 1)` twice | Nobody says why it is called twice. No trace of `path` | **fixed** |
+| Constraint search | `c in col or r-c in d1 or r+c in d2` | Why `r - c` is the same on a diagonal is never shown | **fixed** |
+| Binary trees | `inorder(node.left) + [node.val] + inorder(node.right)` | Three orders at once, no walk through one of them | **fixed** |
+| Tree DFS | `nonlocal best`, `1+max(l,r)` | Diameter is a second, harder problem packed into the first | **fixed** |
+| Tree BFS | `q.extend(c for c in (n.left,n.right) if c)` | Packed line. The queue is drawn well, the code does not look like it | **fixed** |
+| BST | `node.left = insert(node.left, v)` | Why assign the result back? Not said | **fixed** |
+| Heaps | "children 2i+1 and 2i+2" | How a push moves up is never shown. Min-heap for the *largest* needs a slow example | **fixed** |
+| Tries | `node.setdefault(ch, {})` | Dicts inside dicts are never printed, so the reader can't picture them | **fixed** |
+| Graphs | "O(V + E) memory" | V and E come before a small picture with names | **fixed** |
+| BFS and DFS | `if 0<=nx<R and 0<=ny<C and g[nx][ny]` | Six levels deep. BFS is in the title, but only DFS is coded | **fixed** |
+| Topological sort | "indegree", "seed the deque" | Good example, but the counts are never shown going down | **fixed** |
+| Union-find | `parent[x] = parent[parent[x]]` | Hard line with no picture. `union` is never written as a function | **fixed** |
+| Shortest paths | `if d > dist[u]: continue` | "Stale" entry: how can an old entry be in the heap? Not shown | **fixed** |
+| Greedy | "Check safety by swapping choices" | A proof idea with no example | **fixed** |
+| DP on a line | `max(cur, prev + x)` | House Robber's choice is never put in words | **fixed** |
+| DP on grids | `dp[i-1][j-1]+1` | The letter table is never filled by hand | **fixed** |
+| Knapsack | "dp[c] stores the best value that fits" | Starts with the table. Why the loop goes down is only in a quiz | **fixed** |
+| Bits | `bin(13)` gives `0b1101` | How 13 becomes 1101 is never taught | **fixed** |
+| Maths and matrices | "Use % M at every step" | Never explained or used. Two topics on one page | **fixed** |
 
 **The same five habits cause most of it:**
 
@@ -311,7 +311,9 @@ Read again, in order, as someone who knows only the lessons before it. This is a
 
 ---
 
-## 4. Suggested order for the rest (after the owner approves the pilots)
+## 4. Order of the work
+
+**Status 28 Dec 2026: all 49 lessons are rewritten or fixed on this branch.** The list below was the plan.
 
 1. **M1 and M0**: done on this branch, except a small fix in pattern printing.
 2. **M2 Constraints**, because its table is wrong.
