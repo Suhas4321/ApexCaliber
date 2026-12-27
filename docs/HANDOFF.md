@@ -77,7 +77,11 @@
 
 ### 4.78 DSA lessons for a complete beginner: audit and pilots (27 Dec 2026)
 
-Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). Local only: not pushed, not merged, not live. **Now (28 Dec): all 49 lessons are rewritten or fixed. All 197 DSA questions got the same fresher read and were rewritten too (`docs/dsa-question-audit.md`). Next: the owner says "put it live" or not.**
+Branch `content/dsa-beginner-pilots` (folder `.claude/worktrees/dsa-beginner`, cut from `main` at `bfcdc8a`). **Live on the study site since 28 Dec 2026** (owner: "Put it live"): all 49 lessons and all 197 DSA questions are in plain words (`docs/dsa-lesson-audit.md`, `docs/dsa-question-audit.md`). PR #138 into `main`: merge when the GitHub checks are green.
+
+- **How it went live:** tried on a copy of the real database first. Then backup, `DSA-merge` fast-forwarded from `bfcdc8a` to `0adca4a`, backend restarted. Compared with the backup: only the lesson, prerequisite and question tables changed; all owner data is the same.
+- Backup: `backend/patternforge.before-dsa-beginner.db` (git-ignored). To go back: stop the backend, check out `bfcdc8a` in `DSA-merge`, start again (the text comes from the files). Put the backup back only if data is wrong; study done after the switch would be lost.
+- **Still open:** quizzes, drills, stories, interview scripts and code comments of the questions were not reviewed for a fresher. `validate_dsa.py` rule D17 still asks for cost notes on code lines, against the new rubric; owner to decide.
 
 - **Audit:** all 47 DSA lessons read against the owner's 8 beginner rules. Result in [`docs/dsa-lesson-audit.md`](./dsa-lesson-audit.md): track-level problems, a table per lesson, suggested order.
 - **Second pass, same day:** the owner said the primes and GCD page made no sense to a fresher. The pilots had passed the 8 rules but were never read as a first-time reader. Done now, and the "fresher test" is in the audit file for every next lesson.
@@ -1512,3 +1516,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 27 Dec 2026 · Claude · All 49 DSA lessons read as a fresher, stuck lines in `docs/dsa-lesson-audit.md` § 3b; 6 "Start here" lessons and String programs rewritten; 37 still to do; same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · All other DSA lessons rewritten for a beginner (37 lessons + pattern printing fix), so all 49 are done; lesson tests pass (552); same branch, local only (§4.78).
 - 28 Dec 2026 · Claude · All 197 DSA questions read as a fresher and rewritten in plain words (task, example reasons, simple way, idea, hints, explanation); hint 3 now shows one step per line (it was squashed); code, tests, quizzes, drills not touched; question checker 197 of 197 ok, 115 question and API tests pass, full suites not run again; `docs/dsa-question-audit.md`; same branch, local only (§4.78).
+- 28 Dec 2026 · Claude · DSA lessons and questions put live on the study site after the owner said "Put it live": dry run on a copy, backup, code fast-forwarded, backend restarted, data compared (only lesson and question tables changed). PR #138 open, merge when green (§4.78).
