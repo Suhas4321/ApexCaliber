@@ -5,45 +5,26 @@ brick_layer: 4
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does creating a new API client or database pool connection on every function call exhaust file descriptors and slow down latency?"
-    Initializing HTTP connection pools, TLS sessions, and auth headers is expensive (often 100ms+ per handshake).
-    The Factory pattern paired with Singleton instance caching guarantees that client instances are lazily created once and reused.
-  brute_force: >-
-    Calling `client = OpenAIClient(api_key=...)` inside every individual request handler.
-    Under concurrent load, creating thousands of redundant client sessions exhausts sockets and triggers connection pool exhaustion.
+  problem_it_solves: "Opening a connection to an AI service takes time. If each request creates a new client, the program becomes slow. A factory creates each client once and then returns the same one every time."
+  brute_force: "Create a new client for every request. With a real service, each one opens its own connection, and thousands of open connections slow the program down or stop it."
   brute_force_complexity: O(1) runtime per request, but high memory churn and socket leakage.
-  key_insight: >-
-    A Factory class encapsulates object creation behind a static or class method `get_client(provider_name)`.
-    By maintaining an internal cache (`_instances = {}`), subsequent requests for the same provider retrieve the pre-warmed
-    singleton instance in O(1) time without rebuilding TCP connection pools.
+  key_insight: "Store each client in a dictionary after creating it. The next request with the same provider finds it there. So at most one client per provider is created."
   real_world: >-
     Database connection pooling (SQLAlchemy engine singleton), Redis client reuse, and Drizz's multi-threaded LLM provider manager.
 
 statement:
   clean: |
-    Implement a client instantiation engine using the factory pattern:
-    `dispatch_prompts(prompts: list[dict]) -> list[str]`.
-    
-    Each item in `prompts` is a dictionary:
-    `{"provider": "openai" | "anthropic", "prompt": str}`.
-    
-    Architecture requirements:
-    1. Define client classes:
-       - `MockOpenAIClient`: implements method `generate(self, prompt: str) -> str`, returning `f"OpenAI: {prompt}"`.
-       - `MockAnthropicClient`: implements method `generate(self, prompt: str) -> str`, returning `f"Claude: {prompt}"`.
-    2. Define `LLMClientFactory`:
-       - Maintains a class-level cache `_instances = {}`.
-       - Implements `@classmethod def get_client(cls, provider: str)`:
-         - If `provider` already exists in `_instances`, return the cached instance.
-         - If `provider == "openai"`, create `MockOpenAIClient()`, store it in `_instances["openai"]`, and return it.
-         - If `provider == "anthropic"`, create `MockAnthropicClient()`, store it in `_instances["anthropic"]`, and return it.
-         - If `provider` is unknown, raise a `ValueError(f"Unsupported provider: {provider}")`.
-    3. In `dispatch_prompts`:
-       - Clear `LLMClientFactory._instances` at the start of each run to ensure isolated test runs.
-       - For each item in `prompts`, obtain the client from `LLMClientFactory.get_client(...)`.
-       - Call `client.generate(item["prompt"])`.
-       - Return the list of generated string responses.
+    Write `dispatch_prompts(prompts: list[dict]) -> list[str]`. It sends prompts to two AI services. Use the **factory pattern** (one function decides which object to create and returns it).
+
+    Each entry is a dictionary: `{"provider": "openai" | "anthropic", "prompt": str}`. No real service is called.
+
+    - Write the class `MockOpenAIClient`. Its method `generate(self, prompt: str) -> str` returns `f"OpenAI: {prompt}"`.
+    - Write the class `MockAnthropicClient`. Its method `generate(self, prompt: str) -> str` returns `f"Claude: {prompt}"`.
+    - Write the class `LLMClientFactory` with a dictionary `_instances = {}` that belongs to the class. It stores the clients that already exist.
+    - Its method `get_client(cls, provider: str)` is a `@classmethod` (a method that gets the class and not an object). If the client already exists, it returns this one. If not, it creates the client, stores it and returns it.
+    - For an unknown provider, `get_client` raises `ValueError(f"Unsupported provider: {provider}")`.
+
+    In `dispatch_prompts`, empty `LLMClientFactory._instances` first, so that every test starts fresh. Then get the client for each prompt, call `generate`, and return the list of answers.
   oa_story: |
     **Drizz Multi-LLM Benchmark Runner — Connection Pool Re-use**
     
@@ -56,10 +37,10 @@ statement:
   examples:
     - input: "prompts = [{'provider': 'openai', 'prompt': 'Summarize'}, {'provider': 'anthropic', 'prompt': 'Refactor'}]"
       output: "['OpenAI: Summarize', 'Claude: Refactor']"
-      explanation: "Factory creates and reuses OpenAI and Anthropic client instances."
+      explanation: "Two providers, so the factory creates two clients, one for each."
     - input: "prompts = [{'provider': 'openai', 'prompt': 'P1'}, {'provider': 'openai', 'prompt': 'P2'}]"
       output: "['OpenAI: P1', 'OpenAI: P2']"
-      explanation: "The exact same cached MockOpenAIClient instance handles both requests."
+      explanation: "The first prompt creates the OpenAI client. The second prompt gets the same client from the dictionary."
   constraints:
     - "prompts contains between 0 and 200 items"
     - "provider is either 'openai' or 'anthropic'"
@@ -211,9 +192,9 @@ drills:
     hint: "Use `is` to check identity."
 
 hints:
-  - "Define `MockOpenAIClient` and `MockAnthropicClient` with a `generate(prompt)` method."
-  - "In `LLMClientFactory`, check if `provider in cls._instances` before creating a new instance."
-  - "In `dispatch_prompts`, call `LLMClientFactory._instances.clear()` before running the batch."
+  - "What should happen when the same provider is needed a second time?"
+  - "In `get_client`, first check `if provider in cls._instances`. Only if it is not there do you create a client."
+  - "After creating the client, write `cls._instances[provider] = client` and return it. In `dispatch_prompts`, call `LLMClientFactory._instances.clear()` before the loop."
 
 solution:
   code: |
@@ -252,10 +233,11 @@ solution:
                 results.append(client.generate(prompt))
             return results
   explanation: |
-    `LLMClientFactory` combines the Factory Method pattern with a Singleton registry.
-    The client creation logic is isolated inside `get_client`.
-    Because `_instances` caches the created objects, repeating calls for `"openai"` retrieve
-    the existing `MockOpenAIClient` from memory without reallocating resources.
+    `get_client` first looks into the dictionary `_instances`. If the provider is there, it returns the stored client.
+
+    If not, it creates the right client with `if` and `elif`, stores it and returns it. For any other name, it raises a `ValueError`.
+
+    So all decisions about creating clients are in one method, and there are at most two client objects.
   time: O(N) where N is number of prompts
   space: O(1) auxiliary client memory (at most 2 singleton clients allocated)
 

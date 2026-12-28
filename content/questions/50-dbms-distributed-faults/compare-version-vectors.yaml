@@ -4,26 +4,25 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: Two replicas hold different versions of one value. The store has to decide whether
-    one version is newer or whether the two writes happened independently and need a merge.
-  brute_force: Compare the sums of the counters. It declares a winner even for concurrent writes, which
-    loses data.
+  problem_it_solves: "Two devices have different versions of the same note. Is one of them newer, or were both changed without knowing about each other? In the second case, the changes must be combined."
+  brute_force: "Add up all counters and take the version with the larger sum. This always finds a winner, also if both have new changes. Then some changes are lost."
   brute_force_complexity: O(K), and wrong for concurrent versions.
-  key_insight: A version vector `a` is before `b` only if every counter in `a` is at most the matching
-    counter in `b`. If each has a counter the other lacks, they are concurrent. A missing key counts as
-    0.
+  key_insight: |-
+    A **version vector** contains a counter for each device: how many of its changes are in this version. Compare the counters one by one:
+
+    - `a` is older than `b` if no counter in `a` is larger, and at least one is smaller.
+    - If each side has a larger counter somewhere, both were changed at the same time (**concurrent**).
   real_world: Leaderless and multi-leader stores such as Dynamo-style systems detect conflicts this way.
 statement:
   clean: |
-    Compare two version vectors: `compare_vectors(a: dict, b: dict) -> str`.
-
-    Each vector maps a replica name to a non-negative counter. A name that is missing counts as 0.
+    Compare two version vectors. Write `compare_vectors(a, b)`. Each one is a dictionary with the name of a device and its counter, such as `{"a": 2, "b": 1}`. If a name is missing, its counter is 0.
 
     Return:
-    - `"equal"` if every counter is the same;
-    - `"before"` if `a` is at most `b` in every position and they are not equal;
-    - `"after"` if `b` is at most `a` in every position and they are not equal;
-    - `"concurrent"` otherwise.
+
+    - `"equal"` if all counters are the same.
+    - `"before"` if no counter in `a` is larger than in `b`, and they aren't equal. So `a` is older.
+    - `"after"` if no counter in `b` is larger than in `a`, and they aren't equal. So `a` is newer.
+    - `"concurrent"` in all other cases: each side has a larger counter somewhere.
   oa_story: |
     **Sync ticket: which edit is newer?**
 
@@ -35,10 +34,10 @@ statement:
   examples:
   - input: 'a = {''a'': 2, ''b'': 1}, b = {''a'': 2, ''b'': 3}'
     output: '''before'''
-    explanation: a is not larger anywhere, and smaller in b.
+    explanation: "a: 2 and 2 are equal. b: 1 is smaller than 3. So the first version is older."
   - input: 'a = {''a'': 2, ''b'': 1}, b = {''a'': 1, ''b'': 3}'
     output: '''concurrent'''
-    explanation: Each has a counter the other lacks.
+    explanation: "For a, 2 is larger than 1. For b, 1 is smaller than 3. So each side has a change that the other one doesn't have."
   constraints:
   - 0 <= number of replicas <= 100
   - counters are integers >= 0
@@ -106,9 +105,9 @@ tests:
   expected: concurrent
 visualize_test: 0
 hints:
-- Take the union of the keys, and treat a missing key as 0.
-- 'Check two things separately: is every counter of a at most b, and is every counter of b at most a.'
-- If both are true the vectors are equal. If neither is true they are concurrent.
+  - "You need the names from both dictionaries: `set(a) | set(b)`. For a missing name, use 0."
+  - "Check two things: is every counter in `a` smaller or equal? Is every counter in `b` smaller or equal?"
+  - "If both are true, the vectors are equal. If only the first one is true, it is `before`, and if only the second one is true, `after`. If neither is true, it is `concurrent`."
 solution:
   code: |
     class Solution:
@@ -123,8 +122,15 @@ solution:
             if b_le_a:
                 return "after"
             return "concurrent"
-  explanation: Use the union of the keys. If `a` is at most `b` everywhere and `b` is at most `a` everywhere,
-    they are equal. Only the first means before, only the second means after, and neither means concurrent.
+  explanation: |
+    The program calculates two answers with `all(...)`: `a_le_b` (no counter in `a` is larger) and `b_le_a` (no counter in `b` is larger).
+
+    For {a: 2, b: 1} and {a: 1, b: 3}:
+
+    - `a_le_b`: 2 <= 1 is false.
+    - `b_le_a`: 3 <= 1 is false.
+
+    Neither is true, so the result is `"concurrent"`. The sums would be 3 and 4, and the first change would simply be lost.
   time: O(K) for K replica names
   space: O(K)
 pitch_script: |

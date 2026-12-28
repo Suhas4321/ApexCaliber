@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Decouple long-running analytics report generation from HTTP request handling using 202 Accepted enqueueing, Location status URLs, and background draining."
-  brute_force: "Rendering reports synchronously inside POST /reports and returning 200 OK without a pollable status resource."
+  problem_it_solves: "Accept a slow job, answer immediately, and tell the client where it can ask for the result."
+  brute_force: "Create the report directly in POST /reports and answer with 200 when it is finished. The client waits all this time, and there is no address where it could ask for the status."
   brute_force_complexity: "Ties up web workers per slow report, trips proxy timeouts, and gives clients no way to track pending -> done progress."
-  key_insight: "Record initial `pending` state in `JOBS`, append to `PENDING_QUEUE`, return `202` with `Location: /reports/{job_id}`, and expose `GET /reports/{job_id}` updating to `done` once `/_test/drain` runs."
+  key_insight: "Do four things in POST: save the job in JOBS with the status pending, add its ID to PENDING_QUEUE, set the header Location, and answer with 202. The GET route only reads the job from JOBS."
   real_world: "SaaS analytics dashboards and financial report generators running async export pipelines."
 statement:
-  clean: |-
-    An analytics reporting service (illustrative) provides `PENDING_QUEUE`, `JOBS`, and a worker drain helper `/_test/drain`. Fill in the `core` slot to implement `POST /reports` and `GET /reports/{job_id}` so report requests queue as `pending` with `202 Accepted` and a `Location` header, and transition cleanly to `done` once drained.
+  clean: |
+    An analytics reporting service (an invented example) creates reports from a lot of data. This takes too long for a normal request. The code already has `PENDING_QUEUE` (the jobs that are waiting), `JOBS` (all jobs with their status) and `/_test/drain`, which does the waiting jobs. In the `core` slot, write `POST /reports`, which accepts a job with status `202` and sends the header `Location` with the address of the job, and `GET /reports/{job_id}`, which returns its status.
   oa_story: |-
     Illustrative incident: customers generating quarterly revenue exports kept hitting 504 gateway timeouts because the API built reports synchronously before answering.
   trigger_keywords:
@@ -20,14 +20,14 @@ statement:
   examples:
   - input: 'POST /reports {"kind": "revenue"} -> GET /reports/rep-1 -> POST /_test/drain -> GET /reports/rep-1'
     output: 'POST returns 202 + Location: /reports/rep-1 (status: pending); post-drain GET returns 200 (status: done)'
-    explanation: Decouples HTTP response latency from report rendering work.
+    explanation: "The client gets 202 and the address `/reports/rep-1`. After `/_test/drain`, the same address returns the status `done`."
   - input: 'GET /reports/missing'
     output: '404 Not Found'
-    explanation: Unknown job IDs reject cleanly instead of returning empty objects.
+    explanation: "There is no job with this ID, so the answer is 404 and not an empty result with 200."
   constraints:
-  - "POST /reports validates non-blank kind (422 if blank), creates job status 'pending', enqueues into PENDING_QUEUE, sets Location: /reports/{job_id}, and returns 202"
-  - "GET /reports/{job_id} returns 200 with job details (pending before drain, done with result after /_test/drain)"
-  - "GET /reports/{job_id} returns 404 when job_id does not exist"
+  - "POST /reports checks that kind is not empty (422 if it is). It saves the job with the status 'pending', adds it to PENDING_QUEUE, sets Location to /reports/{job_id}, and answers with 202"
+  - "GET /reports/{job_id} answers with 200 and the job: 'pending' before /_test/drain, and 'done' with a result after it"
+  - "If the job doesn't exist, GET /reports/{job_id} answers with 404"
 constraint_quiz:
   prompt: Why must `POST /reports` record `"pending"` in `JOBS` and push onto `PENDING_QUEUE` instead of rendering inline and returning `200`?
   options:
@@ -77,9 +77,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace every step in order: enqueue (`202` + `Location` header + `'pending'`), status check before drain (`'pending'`), trigger drain, and status check after drain (`'done'`)."
-- "Create the job record in pending state before queuing background work, return an accepted status with the resource location header, and serve job lookups by ID; check the Docs tab."
-- "Use `jid = f\"rep-{len(JOBS) + 1}\"`, save `JOBS[jid] = {\"job_id\": jid, \"kind\": body.kind, \"status\": \"pending\"}`, `PENDING_QUEUE.append(jid)`, set `response.headers[\"Location\"] = f\"/reports/{jid}\"`, and add `@app.get(\"/reports/{job_id}\")` raising `404` when absent."
+  - "Follow one job step by step: it is accepted (202, Location, 'pending'), the client asks for the status ('pending'), the work is done, and the client asks again ('done')."
+  - "Save the job before you put it into the queue. Otherwise, a worker could take a job that doesn't exist in JOBS yet. See the Docs tab."
+  - "Create the ID with f\"rep-{len(JOBS) + 1}\". Save a dict with job_id, kind and the status 'pending' in JOBS, and add the ID to PENDING_QUEUE. Set response.headers[\"Location\"] to /reports/{jid}. In GET /reports/{job_id}, raise 404 if the job doesn't exist."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException, Response
@@ -126,7 +126,8 @@ solution:
             raise HTTPException(404, detail="report job not found")
         return dict(job)
     # TODO-END core
-  explanation: "Storing `'pending'`, appending `jid` to `PENDING_QUEUE`, returning `202` + `Location`, and serving `GET /reports/{job_id}` cleanly separates HTTP enqueue from background execution."
+  explanation: |
+    `POST /reports` does only fast things: it saves the job, puts its ID into the queue, and answers with `202`. The slow work happens later, outside of the request. The client finds the address in the header `Location` and asks there until the status is `done`.
   time: O(1)
   space: O(1)
 pitch_script: "I decoupled report generation by recording `'pending'` jobs in `JOBS`, enqueueing onto `PENDING_QUEUE`, returning HTTP `202` with `Location: /reports/{job_id}`, and serving `GET /reports/{job_id}` so status advances cleanly from `'pending'` to `'done'` on drain."

@@ -1,181 +1,202 @@
 id: dbms-m10-quorums-leaderless
 track: dbms
 module: dbms-m10
-title: "Leaderless quorums: W + R > N, read repair, and real limits"
-summary: Leaderless stores write directly to W of N nodes and read from R nodes. Overlapping quorums (W + R > N) plus read repair catch most stale copies, yet do not guarantee linearizability.
+title: 'Quorums: how many replicas must answer'
+summary: In a database without a primary, you write to several replicas and read from several. If W + R > N, at least one of them has the latest value.
 tier: B
 level: builder
 fast_track: false
 position: 4
 minutes: 7
-prereqs: [dbms-m10-multi-leader-conflicts-crdt]
-as_of: "2026-12"
+prereqs:
+  - dbms-m10-multi-leader-conflicts-crdt
+as_of: 2026-12
 sources:
-- title: 'Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
-- title: 'Apache Cassandra docs, "Read repair" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/read_repair.html
-- title: 'Apache Cassandra docs, "Hints" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/hints.html
-- title: 'Wikipedia, "Quorum (distributed computing)" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Quorum_(distributed_computing)
-- title: 'Wikipedia, "Dynamo (storage system)" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Dynamo_(storage_system)
-- title: 'Wikipedia, "Eventual consistency" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Eventual_consistency
-
-question: "If clients write straight to any replicas without a leader, one node might go offline and miss updates. How many replicas must answer writes and reads so callers overlap with a fresh copy?"
-
+  - title: Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+  - title: Apache Cassandra docs, "Read repair" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/read_repair.html
+  - title: Apache Cassandra docs, "Hints" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/hints.html
+  - title: Wikipedia, "Quorum (distributed computing)" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Quorum_(distributed_computing)
+  - title: Wikipedia, "Dynamo (storage system)" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Dynamo_(storage_system)
+  - title: Wikipedia, "Eventual consistency" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Eventual_consistency
+question: In some databases, there is no primary, and a client writes to all replicas. One replica was switched off and missed an update. How many of them must you ask, so that you surely get the new value?
 idea:
   text: |-
-    Leaderless databases (Dynamo and Cassandra styles) have no single primary. Clients send each write to all `N` replicas and wait for `W` acknowledgments. On reads, the coordinator queries `R` replicas and takes the newest version.
+    In a **leaderless** database, there is no primary. Cassandra is an example. Each value is stored on **N** replicas:
 
-    When **`W + R > N`**, the write set and read set must intersect on at least one node. That overlapping node holds the latest version written.
+    - A write is successful if **W** replicas have confirmed it.
+    - A read asks **R** replicas and uses the newest version.
 
-    Stale replicas are healed in two ways. **Read repair** writes the winning value back to lagging responders during a read, while background **anti-entropy** fixes cold keys that nobody reads.
+    If **W + R > N**, the two groups overlap in at least one replica. So at least one of the asked replicas has the latest successful write. Such a number of replicas is called a **quorum**.
+
+    How does a replica with an old value get the new one? With **read repair**: if a read finds an old version, the new one is written there. In addition, a program in the background compares the replicas (**anti-entropy**).
   figure:
     kind: table
-    alt: "Quorum combinations for N=3 replicas: (W=2, R=2) has W+R=4 > 3 so reads overlap the latest write; (W=3, R=1) has 4 > 3 with fast reads; (W=1, R=1) has 2 <= 3 and permits stale reads."
-    caption: "Quorum overlap with N = 3 replicas under three (W, R) choices."
+    alt: 'Quorum combinations for N=3 replicas: (W=2, R=2) has W+R=4 > 3 so reads overlap the latest write; (W=3, R=1) has 4 > 3 with fast reads; (W=1, R=1) has 2 <= 3 and permits stale reads.'
+    caption: Three ways to choose W and R with 3 replicas.
     tables:
-    - title: "quorum tuning with N = 3"
-      columns: ["(W, R)", "W + R > 3?", "read freshness and speed"]
-      highlight: ["W + R > 3?"]
-      rows:
-      - cells: ["(2, 2) QUORUM", "4 > 3 (yes)", "balanced writes and reads; tolerates 1 down node"]
-      - cells: ["(3, 1) ALL / ONE", "4 > 3 (yes)", "fast reads; writes block if any 1 node fails"]
-      - cells: ["(1, 1) ONE / ONE", "2 <= 3 (no)", "fastest; can read a stale replica"]
-
+      - title: N = 3 replicas
+        columns:
+          - W and R
+          - W + R > 3?
+          - advantage and disadvantage
+        highlight:
+          - W + R > 3?
+        rows:
+          - cells:
+              - W = 2, R = 2
+              - 4 > 3, yes
+              - works if one replica fails
+          - cells:
+              - W = 3, R = 1
+              - 4 > 3, yes
+              - fast reads, but no writes if one replica fails
+          - cells:
+              - W = 1, R = 1
+              - 2 > 3, no
+              - fastest, but maybe an old value
 analogy:
   text: |-
-    Imagine a team of three librarians updating a book catalog without one head desk. Whenever someone updates at least two binders (`W = 2`), checking any two binders later (`R = 2`) must hit at least one updated copy.
+    Three librarians each have their own copy of a list. A change is written into at least two of them. If you want to know something, you ask any two librarians.
 
-    When the reader spots one older binder still showing draft notes, they copy the newer version back into that binder (`read repair`).
-  breaks: Library binders stay inside one room. Distributed nodes suffer network partitions, sloppy quorums on temporary fallback servers, and concurrent clock races that break naive `W + R > N` freshness guarantees.
-
+    At least one of them has the new list. If the other one still has the old one, it is corrected at once.
+  breaks: The librarians are in one room. In a network, the connection can fail, and two people can write at the same time. Then this rule alone isn't enough.
 example:
   text: |-
-    Suppose `N = 3`, `W = 2`, `R = 2`, and Node `n1` holds `(v2)`, `n2` holds `(v1)`, and `n3` holds `(v2)`. A read queries `["n1", "n2"]`.
+    N = 3, W = 2 and R = 2. So W + R = 4, and 4 > 3.
 
-    Because `v2 > v1`, the coordinator returns `v2`. It also queues a read repair writing `v2` back to `n2` so both responders match afterward.
+    Version 2 was written to `n1` and `n3`. `n2` was switched off and still has version 1. A read asks `n1` and `n2`:
+
+    - `n1` answers with version 2, and `n2` with version 1.
+    - 2 > 1, so the result is version 2.
+    - Read repair writes version 2 to `n2`. Now all three have it.
   figure:
     kind: bars
-    alt: "Minimum overlapping nodes guaranteed by W + R - N across N = 3: (1, 1) has 0 overlap, (2, 2) has 1 guaranteed overlap, and (3, 3) has 3."
-    caption: "Minimum guaranteed overlapping replicas (max(0, W + R - N)) when N = 3."
+    alt: 'Minimum overlapping nodes guaranteed by W + R - N across N = 3: (1, 1) has 0 overlap, (2, 2) has 1 guaranteed overlap, and (3, 3) has 3.'
+    caption: How many replicas are surely in both groups? W + R - N, and at least 0.
     unit: plain
     bars:
-    - {label: "W=1, R=1 (none)", value: 0}
-    - {label: "W=2, R=2 (+1)", value: 1}
-    - {label: "W=3, R=3 (+3)", value: 3}
-
+      - label: W=1, R=1
+        value: 0
+      - label: W=2, R=2
+        value: 1
+      - label: W=3, R=3
+        value: 3
 visual:
-  intro: Read outcomes across `N = 3` nodes under sloppy quorum, incomplete writes, and strict `(2, 2)` overlap.
+  intro: Even with W + R > N, there are special cases in which you can get an old value.
   figure:
     kind: table
-    alt: "Edge limits of quorum consistency: sloppy quorums redirect writes to fallback nodes breaking home overlap; failed writes leave partial replicas unrolled-back; concurrent LWW drops ties."
-    caption: "Why W + R > N alone does not equal linearizable consistency."
+    alt: 'Edge limits of quorum consistency: sloppy quorums redirect writes to fallback nodes breaking home overlap; failed writes leave partial replicas unrolled-back; concurrent LWW drops ties.'
+    caption: In these cases, W + R > N isn't enough.
     tables:
-    - title: "where W + R > N still surprises"
-      columns: [edge case, what happens, why overlap fails]
-      highlight: [why overlap fails]
-      rows:
-      - cells: ["sloppy quorum / hints", "W writes land on outside stand-in nodes", "R queries original N home nodes missing the write"]
-      - cells: ["write fails with < W acks", "new value stayed on 1 node cleanly", "partial write is NOT rolled back; future reads may see it"]
-      - cells: ["blocking vs async repair", "Reader 2 queries before repair finishes", "consecutive reads without blocking repair can regress"]
+      - title: special cases
+        columns:
+          - case
+          - what happens
+          - why the rule doesn't help
+        highlight:
+          - why the rule doesn't help
+        rows:
+          - cells:
+              - Sloppy quorum
+              - other servers take the write for a while
+              - a read asks the normal replicas, and they don't have it
+          - cells:
+              - A write fails
+              - one replica has already stored the value
+              - it isn't reverted, so some reads can see it
+          - cells:
+              - Two reads one after the other
+              - read repair isn't finished yet
+              - the second read can still get the old value
   predict:
-  - prompt: "A cluster has `N = 3`, `W = 2`, `R = 2`. During a network partition, a write cannot reach two home nodes, so sloppy quorum saves it to two stand-in fallback nodes instead. A second client reads two of the original home nodes (`R = 2`). What does the reader see?"
-    choices:
-    - "The newer value guaranteed by `W + R > N`"
-    - "A stale old value, because fallback nodes sit outside the home `N` replicas"
-    - "A distributed deadlock error"
-    answer: 1
-    reveal: "Sloppy quorums accept writes onto temporary outside nodes for availability, breaking the home-set overlap math until hinted handoff copies data back."
-
+    - prompt: N = 3, W = 2, R = 2. Two of the three replicas can't be reached. So two other servers take the write for a while (sloppy quorum). Another client can reach the two normal replicas and reads there. What does it get?
+      choices:
+        - Surely the new value, because W + R > N
+        - The old value, because the new one is on other servers
+        - A deadlock
+      answer: 1
+      reveal: The new value is on servers that don't belong to the three normal replicas. The read doesn't ask them, so it gets the old value. Later, the value is copied to the correct replicas.
 real_life:
   use: |-
-    Pick `(W, R)` intentionally per query: `W = 2, R = 2` on `N = 3` tolerates one dead node cleanly while preserving quorum overlap. Reserve `(W = 1, R = 1)` for metrics or caches where brief staleness is harmless.
+    With `N = 3`, the choice `W = 2, R = 2` is common. It also works if one replica fails. Use `W = 1, R = 1` only if an old value is no problem, for example for statistics.
 
-    Never assume `W + R > N` makes a leaderless database linearizable. Pair quorums with version vectors or app-level conflicts when two writers update the same key concurrently.
+    In Cassandra, you can choose this for each query, for example `ONE`, `QUORUM` (more than half) or `ALL`.
   story:
     label: illustrative
     text: |-
-      In an illustrative session profile cluster (`N = 3`), a team lowered reads to `R = 1` with `W = 1` for lower p99 latency. Right after password changes, mobile users kept hitting the single un-updated replica and getting kicked back to login.
+      A team used `W = 1, R = 1` for its user data, because it was fast. After changing their password, some people could not log in, because the query went to a replica with the old one.
 
-      Raising both writes and reads to `QUORUM` (`W = 2, R = 2`) with blocking read repair fixed stale logins while keeping single-node outage tolerance.
-
-engineer_note: "Real-world note: Cassandra offers per-query tunable levels (`ONE`, `QUORUM`, `LOCAL_QUORUM`, `EACH_QUORUM`, `ALL`), uses digest hashes on `R - 1` nodes before fetching full payloads on mismatch, and does not provide linearizability through plain `W + R > N` (especially with LWW clocks, sloppy quorums, and partial failed writes)."
-
+      With `W = 2, R = 2`, this problem was gone, and the system still worked if one replica failed.
+engineer_note: Without a primary, a write needs W confirmations, and a read asks R replicas. If W + R > N, both groups overlap, but in some special cases, you can still get an old value.
 checks:
-- prompt: "In a `3`-replica cluster (`N = 3`), why does `W = 1, R = 2` still allow stale reads?"
-  choices:
-  - "Because `1 + 2 = 3` is NOT strictly greater than `3`: a write hitting Node 1 misses Node 2 and Node 3, which `R = 2` can read"
-  - "Because `R = 2` triggers automatic rollback on Node 1"
-  - "Because leaderless systems ignore `R` when `W = 1`"
-  answer: 0
-  explanation: "Strict quorum overlap requires `W + R > N`. At equality (`1 + 2 == 3`), the 1-node write set and 2-node read set can remain disjoint."
-- prompt: "Does `W = 2, R = 2, N = 3` guarantee linearizability across concurrent writes and failed partial writes?"
-  choices:
-  - "Yes, overlap guarantees total global ordering across all keys"
-  - "No: sloppy quorums, failed writes that already persisted on 1 node, and un-repaired timing windows still permit anomalies"
-  - "Yes, because Cassandra runs PostgreSQL `pg_promote()`"
-  answer: 1
-  explanation: "As DDIA Chapter 6 details, sloppy quorums, non-atomic partial failed writes, and LWW clock skew keep `W + R > N` weaker than linearizability."
-
+  - prompt: There are 3 replicas. Why can you still read an old value with `W = 1, R = 2`?
+    choices:
+      - 1 + 2 = 3 isn't larger than 3, so the write can be on replica 1, and the read asks 2 and 3
+      - With `R = 2`, the write on replica 1 is reverted
+      - With `W = 1`, the database ignores R
+    answer: 0
+    explanation: 1 + 2 = 3, and this isn't more than 3. If the write went only to replica 1, a read of the replicas 2 and 3 doesn't see it.
+  - prompt: With N = 3, W = 2 and R = 2, does everything always behave as if there were only one copy of the data (linearizability)?
+    choices:
+      - Yes, there is always one order for all changes
+      - No, for example after a write that failed halfway, or if other servers have taken the write
+      - Yes, because Cassandra uses `pg_promote()`
+    answer: 1
+    explanation: 'The groups overlap, but there are special cases: other servers take the write, a write fails halfway, or two reads run at nearly the same time.'
 deck:
-- level: core
-  question: How does `W + R > N` work in leaderless databases, and what do read repair and anti-entropy do?
-  weak: Writes always hit every replica synchronously before reads start.
-  s15: "Writing to `W` nodes and reading from `R` nodes forces overlap when `W + R > N`. Read repair fixes stale nodes queried during reads; anti-entropy syncs cold background diffs."
-  s45: |-
-    Without a single primary, clients broadcast writes to `N` replicas and wait for `W` replies, while readers query `R` replicas and keep the highest version. Requiring `W + R > N` ensures the write quorum and read quorum share at least one node containing the newest update. Read repair immediately updates any lagging nodes seen in that read, and background anti-entropy closes gaps on keys nobody reads.
-  followup:
-    question: How does quorum calculation work for `N = 5` replicas?
-    answer: Quorum (`N // 2 + 1`) is `3`, so `W = 3` and `R = 3` gives `3 + 3 = 6 > 5`, tolerating up to two unavailable replicas.
-- level: why
-  question: Why does a failed write that achieved fewer than `W` acknowledgments still leave stale-vs-new disagreement on replicas?
-  weak: Because coordinators automatically run `ROLLBACK` across every replica on failure.
-  s15: "Leaderless writes do not roll back nodes that already persisted an update before another replica timed out, so later readers can observe the partially applied write."
-  s45: |-
-    Suppose `W = 3` on `N = 3`, Node 1 writes `v2` successfully, and Nodes 2 and 3 drop packets so the coordinator returns a write error to the client. Node 1 does not roll back `v2`. Subsequent `R = 2` reads might hit Nodes 2 and 3 (returning `v1`) or Nodes 1 and 2 (seeing `v2`), leaking an un-acknowledged value unpredictably.
-  followup:
-    question: What happens during **hinted handoff**?
-    answer: When a target replica is down, another reachable node stores a temporary hint and forwards the missed write once the target returns.
-- level: tradeoff
-  question: When should you tune `(W, R)` to `(1, 1)` vs `(QUORUM, QUORUM)` vs `(ALL, ONE)`?
-  weak: Always use `W = N` and `R = 1` on every workload.
-  s15: "`(1, 1)` maximizes availability and speed when staleness is fine; `(QUORUM, QUORUM)` balances freshness and fault tolerance; `(ALL, ONE)` gives fast reads while failing writes if any node goes down."
-  s45: |-
-    Choosing `W = N, R = 1` lets reads finish in one hop from any replica, at the steep operational price that losing even a single node blocks every write. Conversely, `W = 1, R = N` prioritizes write availability while hurting read latency and availability on outages. Majority `QUORUM` on both (`floor(N/2) + 1`) tolerates minority node crashes on both paths with strong probabilistic overlap.
-  followup:
-    question: Why do real Cassandra deployments often prefer `LOCAL_QUORUM` across multiple datacenters?
-    answer: "`LOCAL_QUORUM` waits only for a majority of replicas in the coordinator's own datacenter. That is often enough, because clients homed to one datacenter still read their own writes."
-
+  - level: core
+    question: How does `W + R > N` work in leaderless databases, and what do read repair and anti-entropy do?
+    weak: Writes always hit every replica synchronously before reads start.
+    s15: Writing to `W` nodes and reading from `R` nodes forces overlap when `W + R > N`. Read repair fixes stale nodes queried during reads; anti-entropy syncs cold background diffs.
+    s45: Without a single primary, clients broadcast writes to `N` replicas and wait for `W` replies, while readers query `R` replicas and keep the highest version. Requiring `W + R > N` ensures the write quorum and read quorum share at least one node containing the newest update. Read repair immediately updates any lagging nodes seen in that read, and background anti-entropy closes gaps on keys nobody reads.
+    followup:
+      question: How does quorum calculation work for `N = 5` replicas?
+      answer: Quorum (`N // 2 + 1`) is `3`, so `W = 3` and `R = 3` gives `3 + 3 = 6 > 5`, tolerating up to two unavailable replicas.
+  - level: why
+    question: Why does a failed write that achieved fewer than `W` acknowledgments still leave stale-vs-new disagreement on replicas?
+    weak: Because coordinators automatically run `ROLLBACK` across every replica on failure.
+    s15: Leaderless writes do not roll back nodes that already persisted an update before another replica timed out, so later readers can observe the partially applied write.
+    s45: Suppose `W = 3` on `N = 3`, Node 1 writes `v2` successfully, and Nodes 2 and 3 drop packets so the coordinator returns a write error to the client. Node 1 does not roll back `v2`. Subsequent `R = 2` reads might hit Nodes 2 and 3 (returning `v1`) or Nodes 1 and 2 (seeing `v2`), leaking an un-acknowledged value unpredictably.
+    followup:
+      question: What happens during **hinted handoff**?
+      answer: When a target replica is down, another reachable node stores a temporary hint and forwards the missed write once the target returns.
+  - level: tradeoff
+    question: When should you tune `(W, R)` to `(1, 1)` vs `(QUORUM, QUORUM)` vs `(ALL, ONE)`?
+    weak: Always use `W = N` and `R = 1` on every workload.
+    s15: '`(1, 1)` maximizes availability and speed when staleness is fine; `(QUORUM, QUORUM)` balances freshness and fault tolerance; `(ALL, ONE)` gives fast reads while failing writes if any node goes down.'
+    s45: Choosing `W = N, R = 1` lets reads finish in one hop from any replica, at the steep operational price that losing even a single node blocks every write. Conversely, `W = 1, R = N` prioritizes write availability while hurting read latency and availability on outages. Majority `QUORUM` on both (`floor(N/2) + 1`) tolerates minority node crashes on both paths with strong probabilistic overlap.
+    followup:
+      question: Why do real Cassandra deployments often prefer `LOCAL_QUORUM` across multiple datacenters?
+      answer: '`LOCAL_QUORUM` waits only for a majority of replicas in the coordinator''s own datacenter. That is often enough, because clients homed to one datacenter still read their own writes.'
 resources:
-- title: 'Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
-  kind: docs
-  level: builder
-  minutes: 15
-
+  - title: Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+    kind: docs
+    level: builder
+    minutes: 15
 deeper:
-  summary: Book reading on Dynamo-style quorums and linearizability caveats.
+  summary: A book for more details, and how Cassandra saves network traffic.
   minutes: 2
   text: |-
-    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of leaderless replication, sloppy quorums, and why `W + R > N` does not yield linearizability.
+    You can read more about this in the book *Designing Data-Intensive Applications* (2nd edition, chapter 6).
 
-    Real engines such as Cassandra default to digest requests for `R - 1` replicas so full payloads transfer only once unless hashes disagree.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    For a read, Cassandra asks only one replica for all data. The others send only a short check value (**digest**). If it is different, the complete data is loaded and compared.
 format: v3.1
 worked_scenario:
   domain: leaderless replicas
   story:
     label: illustrative
     text: |-
-      This is the lesson's cluster: `N = 3` replicas and `W = 2`. A write of version 2 reached n1 and n3 before n2 came back, so n2 still holds version 1.
+      N = 3 replicas and W = 2. Version 2 was written to `n1` and `n3`, and `n2` still has version 1.
 
-      The program reads every pair of replicas, then reads one replica alone, then does the lesson's read of n1 and n2 with read repair. It's a small model, not Cassandra's code.
-  goal: "Check that every two-replica read sees version 2, that a one-replica read can miss it, and that read repair fixes n2."
+      The program reads every possible pair of replicas, then only one, and then `n1` and `n2` with read repair. This is a small model and not the code of Cassandra.
+  goal: Check that every read of two replicas finds version 2, that a read of one can miss it, and that read repair corrects n2.
   code: |-
     from itertools import combinations
 
@@ -199,35 +220,38 @@ worked_scenario:
         first = read(replicas, ["n1", "n2"])
         return [r2, overlap, alone, first, replicas]
   walkthrough:
-  - line: 5
-    note: "The coordinator returns the highest version among the replicas it asked."
-  - line: 8
-    note: "Read repair writes the winning version back to every responder that was behind."
-  - line: 17
-    note: "With R = 2, W + R = 4 > 3, so every pair includes n1 or n3 and all three reads see version 2."
-  - line: 18
-    note: "The lesson's overlap formula: R = 2 guarantees 1 shared replica, R = 1 guarantees none."
-  - line: 19
-    note: "With R = 1 the read can land on n2 alone and return version 1, which is stale. It runs on a copy, so nothing changes."
-  - line: 20
-    note: "The lesson's read: n1 says 2, n2 says 1, so the answer is 2 and n2 is repaired. All three replicas now hold 2."
+    - line: 5
+      note: The result is the highest version of all replicas that were asked.
+    - line: 8
+      note: 'Read repair: every replica with an older version gets the new one.'
+    - line: 17
+      note: W + R = 4 > 3. Every pair contains n1 or n3, so all three reads find version 2.
+    - line: 18
+      note: 'W + R - N: with R = 2, at least 1 replica is in both groups. With R = 1, it can be 0.'
+    - line: 19
+      note: With R = 1, the read asks only n2 and gets the old version 1. This runs on a copy, so nothing changes.
+    - line: 20
+      note: n1 answers 2 and n2 answers 1. The result is 2, and n2 is corrected. Now all three have version 2.
 practice_scenario:
   domain: a contacts app
   story:
     label: illustrative
     text: |-
-      A contacts app keeps each phone number on several replicas with no leader. Each reply to a read is `[node, version, number]`, and replies arrive in any order.
+      An app stores phone numbers on several replicas without a primary. Each answer is `[node, version, number]`. The answers arrive in any order.
 
-      The first version picked the reply whose number came last in text order, so an old number could win over a newer one.
+      The first version used the largest phone number. So sometimes an old number was the result.
   task: |-
-    Write `read_quorum(replies, r)`. Use only the first `r` replies, and return `[number, stale]`.
+    Write `read_quorum(replies, r)`. Use only the first `r` answers and return `[number, stale]`.
 
-    `number` comes from the reply with the highest version. `stale` lists the nodes among those `r` replies with an older version, in reply order.
+    - `number` is the phone number with the highest version.
+    - `stale` contains the names of all replicas among these `r` answers with an older version, in the same order.
 
-    If fewer than `r` replies arrived, return `"not enough replies"`.
+    If there are fewer than `r` answers, return `"not enough replies"`.
   function:
     name: read_quorum
-    params: [replies, r]
+    params:
+      - replies
+      - r
   starter: |-
     def read_quorum(replies, r):
         if len(replies) < r:
@@ -238,24 +262,64 @@ practice_scenario:
                  if version < best[1]]
         return [best[2], stale]
   tests:
-  - name: "the newer version wins"
-    args: [[["a", 2, "555-0102"], ["b", 1, "555-0101"]], 2]
-    expected: ["555-0102", ["b"]]
-  - name: "an older number that sorts later still loses"
-    args: [[["a", 1, "555-0199"], ["b", 2, "555-0105"]], 2]
-    expected: ["555-0105", ["a"]]
-  - name: "only the first r replies count"
-    args: [[["a", 1, "555-0101"], ["b", 3, "555-0103"]], 1]
-    expected: ["555-0101", []]
-  - name: "replies that agree leave nothing stale"
-    args: [[["a", 2, "555-0102"], ["b", 2, "555-0102"]], 2]
-    expected: ["555-0102", []]
-  - name: "too few replies"
-    args: [[["a", 2, "555-0102"]], 2]
-    expected: "not enough replies"
+    - name: the newer version wins
+      args:
+        - - - a
+            - 2
+            - 555-0102
+          - - b
+            - 1
+            - 555-0101
+        - 2
+      expected:
+        - 555-0102
+        - - b
+    - name: an older number that sorts later still loses
+      args:
+        - - - a
+            - 1
+            - 555-0199
+          - - b
+            - 2
+            - 555-0105
+        - 2
+      expected:
+        - 555-0105
+        - - a
+    - name: only the first r replies count
+      args:
+        - - - a
+            - 1
+            - 555-0101
+          - - b
+            - 3
+            - 555-0103
+        - 1
+      expected:
+        - 555-0101
+        - []
+    - name: replies that agree leave nothing stale
+      args:
+        - - - a
+            - 2
+            - 555-0102
+          - - b
+            - 2
+            - 555-0102
+        - 2
+      expected:
+        - 555-0102
+        - []
+    - name: too few replies
+      args:
+        - - - a
+            - 2
+            - 555-0102
+        - 2
+      expected: not enough replies
   hints:
-  - "The version number says which write is newer. The phone number's text says nothing about time."
-  - "Pick the reply with the highest version, then list the nodes whose version is lower than it."
+    - The version tells you which number is newer, and not the phone number itself.
+    - First find the answer with the highest version. Then collect all replicas with a smaller version.
   solution: |-
     def read_quorum(replies, r):
         if len(replies) < r:

@@ -1,179 +1,214 @@
 id: dbms-m10-multi-leader-conflicts-crdt
 track: dbms
 module: dbms-m10
-title: "Multi-leader conflicts and merge rules"
-summary: Multi-leader replication accepts writes in multiple locations at once, creating concurrent conflicts. Choose an explicit merge rule (LWW, set union, per-node counters, or human prompt) instead of silent overwrites.
+title: 'Several primaries: what to do about conflicts'
+summary: If two servers accept writes, the same value can be changed on both. Then you need a rule for the result, so that no change is lost by accident.
 tier: B
 level: builder
 fast_track: false
 position: 3
 minutes: 7
-prereqs: [dbms-m10-replication-lag-guarantees]
-as_of: "2026-12"
+prereqs:
+  - dbms-m10-replication-lag-guarantees
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Logical Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logical-replication.html
-- title: 'PostgreSQL docs, "Conflicts" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logical-replication-conflicts.html
-- title: 'Wikipedia, "Conflict-free replicated data type" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type
-- title: 'Wikipedia, "Multi-master replication" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Multi-master_replication
-- title: 'Wikipedia, "Eventual consistency" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Eventual_consistency
-
-question: "Two users offline on separate continents add different tags and increment counters on the same note before syncing. When both leaders swap logs later, which update survives without dropping the other?"
-
+  - title: PostgreSQL docs, "Logical Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logical-replication.html
+  - title: PostgreSQL docs, "Conflicts" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logical-replication-conflicts.html
+  - title: Wikipedia, "Conflict-free replicated data type" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type
+  - title: Wikipedia, "Multi-master replication" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Multi-master_replication
+  - title: Wikipedia, "Eventual consistency" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Eventual_consistency
+question: Two people edit the same note without a connection, and each one adds a different tag and changes a counter. Later, both devices are connected again. How can you keep the changes of both?
 idea:
   text: |-
-    Multi-leader setups accept writes across regions or offline devices. Two leaders can change the same item before updates arrive. That creates a **write conflict**.
+    Sometimes more than one server accepts writes, for example in different countries or in an app that also works offline. This is called **multi-leader replication**.
 
-    Instead of crashing or dropping edits randomly, choose an explicit merge rule. **Last-write-wins (LWW)** picks the higher timestamp and silently deletes the loser.
+    If two people change the same value before the servers have exchanged their data, there is a **conflict**. You need a rule for the result:
 
-    **CRDT** structures avoid losing edits cleanly. **Set union** keeps both tag additions, **per-node counters** merge via element-wise `max`, and manual sibling retention asks a human to resolve.
+    - **Last write wins (LWW):** the change with the later time is kept. The other one is lost, without a message.
+    - **Union of sets:** for lists such as tags, keep all entries of both sides.
+    - **One counter per server:** each server only increases its own number. When they are put together, take the larger number for each server.
+    - **Ask a person:** keep both versions, and let the user decide.
+
+    Data types with a rule like the second or third one are called **CRDT**. The result is always the same, in any order, and also if a message arrives twice.
   figure:
     kind: table
-    alt: "One concurrent write conflict across four merge strategies: LWW drops the older edit; set union merges both sets; per-node G-counter sums element-wise max counts; sibling resolution keeps both versions for human selection."
-    caption: "Four intentional merge rules for the same concurrent conflict."
+    alt: 'One concurrent write conflict across four merge strategies: LWW drops the older edit; set union merges both sets; per-node G-counter sums element-wise max counts; sibling resolution keeps both versions for human selection.'
+    caption: Four rules for the same kind of conflict.
     tables:
-    - title: "four conflict merge rules"
-      columns: [merge rule, concurrent inputs (A vs B), merged result]
-      highlight: [merged result]
-      rows:
-      - cells: ["last-write-wins", "title='v1'@10 vs 'v2'@12", "'v2' kept ('v1' lost)"]
-      - cells: ["set union (OR/G-Set)", "{milk} vs {eggs}", "{eggs, milk}"]
-      - cells: ["per-node counter", "{a:3, b:1} vs {a:2, b:4}", "{a:3, b:4} -> total 7"]
-      - cells: ["human siblings", "'blue' vs 'green'", "keep both and prompt user"]
-
+      - title: rules for a conflict
+        columns:
+          - rule
+          - server A and server B
+          - result
+        highlight:
+          - result
+        rows:
+          - cells:
+              - last write wins
+              - '''v1'' at 10, ''v2'' at 12'
+              - '''v2'', and ''v1'' is lost'
+          - cells:
+              - union of sets
+              - '{milk} and {eggs}'
+              - '{eggs, milk}'
+          - cells:
+              - one counter per server
+              - '{a: 3, b: 1} and {a: 2, b: 4}'
+              - '{a: 3, b: 4}, so 7 in total'
+          - cells:
+              - ask a person
+              - '''blue'' and ''green'''
+              - keep both, the user decides
 analogy:
   text: |-
-    Imagine two branch libraries letting editors mark up separate copies of one book offline. When both logbooks return, one page shows conflicting notes from Tuesday morning.
+    Two people write notes into their own copies of the same book. Later, you want one book with everything.
 
-    Tearing out the earlier page is last-write-wins. Stapling both new tags onto the back sheet matches set union, while keeping separate branch tick columns matches a CRDT counter.
-  breaks: Human editors debate messy phrasing slowly. Mathematical CRDT merges stay commutative and associative, so replicas reach the exact same final state regardless of message arrival order.
+    If you throw away the older copy, those notes are lost. This is last write wins.
 
+    If you copy all notes into one book, nothing is lost. This is the union.
+  breaks: People can discuss which note is better. A computer needs a rule that always gives the same result, no matter in which order the changes arrive.
 example:
   text: |-
-    Suppose Region A has counts `{"us": 3, "eu": 1}` and Region B has `{"us": 2, "eu": 4}`. Both replicas exchange snapshots across an unreliable link.
+    Two servers count the views of a page. Each one stores a number for `us` and a number for `eu`:
 
-    Taking the sum per key (`5 + 5 = 10`) double-counts duplicate updates. Taking element-wise `max` (`{"us": 3, "eu": 4}`) converges to total `7` no matter how often messages replay.
+    - Server A: `{us: 3, eu: 1}`
+    - Server B: `{us: 2, eu: 4}`
+
+    B's `us: 2` is only an older state of A's `us: 3`. So:
+
+    - **Adding is wrong:** 3 + 2 + 1 + 4 = 10. Some views are counted twice.
+    - **The larger number is correct:** us = max(3, 2) = 3, and eu = max(1, 4) = 4. In total 3 + 4 = 7.
+
+    If the message arrives a second time, the larger numbers are still 3 and 4.
   figure:
     kind: bars
-    alt: "Merged counter total across two snapshots {us: 3, eu: 1} and {us: 2, eu: 4}: naive addition inflates to 10 across replays, while element-wise max CRDT converges stably to 7."
-    caption: "Naive sum double-counts replayed states, whereas per-node max stays idempotent at 7."
+    alt: 'Merged counter total across two snapshots {us: 3, eu: 1} and {us: 2, eu: 4}: naive addition inflates to 10 across replays, while element-wise max CRDT converges stably to 7.'
+    caption: The correct result is 7. Adding counts some views twice.
     unit: plain
     bars:
-    - {label: "CRDT max merge", value: 7}
-    - {label: "Naive sum replay", value: 10}
-
+      - label: Larger number
+        value: 7
+      - label: Adding
+        value: 10
 visual:
-  intro: Merging out-of-order multi-leader snapshots `{A, B, C}` must yield identical outputs under any arrival order or replay.
+  intro: The changes of three servers arrive in different orders, and one of them arrives twice. The result is always the same.
   figure:
     kind: table
-    alt: "Order independence across sync orders: A then B then C yields the same union {b, c, x}, counter total 9, and LWW winner 'c' as C then A then B."
-    caption: "Commutative, associative, and idempotent merges converge regardless of delivery order."
+    alt: 'Order independence across sync orders: A then B then C yields the same union {b, c, x}, counter total 9, and LWW winner ''c'' as C then A then B.'
+    caption: Union of the tags and the larger number per server.
     tables:
-    - title: "convergence across arrival order"
-      columns: [sync order, merged tags, counter total]
-      highlight: [merged tags]
-      rows:
-      - cells: ["A -> B -> C", "[b, c, x]", "9"]
-      - cells: ["C -> B -> A", "[b, c, x]", "9"]
-      - cells: ["A -> A -> C -> B", "[b, c, x]", "9"]
+      - title: different orders
+        columns:
+          - order
+          - tags
+          - counter
+        highlight:
+          - tags
+        rows:
+          - cells:
+              - A, B, C
+              - '[b, c, x]'
+              - '9'
+          - cells:
+              - C, B, A
+              - '[b, c, x]'
+              - '9'
+          - cells:
+              - A, A, C, B
+              - '[b, c, x]'
+              - '9'
   predict:
-  - prompt: "Two offline tablets update shared tag sets and per-device counters. Tablet 1 syncs before Tablet 2 on Laptop X, while Laptop Y receives Tablet 2 first. Why do both laptops reach the exact same state?"
-    choices:
-    - "Because set union and element-wise `max` are commutative, associative, and idempotent"
-    - "Because TCP guarantees global ordering across unrelated laptops"
-    - "Because last-write-wins drops Tablet 1's counter automatically"
-    answer: 0
-    reveal: "When merge operations obey commutativity, associativity, and idempotency, delivery order and duplicate deliveries cannot change the converged state."
-
+    - prompt: Two tablets were offline and changed tags and counters. Laptop X gets the changes of tablet 1 first, and laptop Y those of tablet 2. Why do both have the same result at the end?
+      choices:
+        - The union and the larger number give the same result in every order and also with repeated messages
+        - TCP makes sure that all computers get all messages in the same order
+        - Last write wins removes the counter of tablet 1
+      answer: 0
+      reveal: For the union and for the larger number, the order isn't important, and a second time changes nothing. The technical words are commutative, associative and idempotent.
 real_life:
   use: |-
-    Keep single-leader writes whenever one region can handle writes. Add multi-leader replication only when offline edits or multi-datacenter write latency demand it.
+    If possible, let only one server accept writes. Then there are no such conflicts. Use several only if an app must also work offline, or if the way to one server is too long.
 
-    When you must support multi-leader writes, pick conflict-free types per field rather than applying blanket last-write-wins everywhere. Document which fields can lose updates under clock skew.
+    Then choose a rule for each kind of value. Last write wins is fine for a setting, but not for a number that several people increase.
   story:
     label: illustrative
     text: |-
-      In an illustrative warehouse inventory app, two tablets added stock adjustments offline into one plain integer `qty` field with LWW sync. Syncing later overwrote earlier pallet counts silently whenever a clock sat seconds behind.
+      Two tablets in a warehouse counted items without a connection. Both stored the result in one number, and the last write won. So the count of one tablet was lost.
 
-      Splitting `qty` into per-tablet monotonic counters merged by `max` preserved every warehouse scan across retries and partitions cleanly.
-
-engineer_note: "Real-world note: PostgreSQL logical replication does not merge conflicting changes: an incoming update overwrites the local row, and a constraint conflict stops replication until someone fixes the data or skips the transaction, whereas production CRDTs handling *deletes* (like OR-Sets with tombstones or observed-remove tags) add metadata beyond plain grow-only set unions."
-
+      Now each tablet has its own counter. When they are connected again, the app takes the larger number for each tablet, and nothing is lost.
+engineer_note: If several servers accept writes, choose a rule for conflicts. Last write wins loses changes, but a union of sets or one counter per server keeps them.
 checks:
-- prompt: "Why can last-write-wins (LWW) silently drop valid user data even when wall clocks are synced within milliseconds?"
-  choices:
-  - "Concurrent edits within that millisecond window still collide, and LWW permanently discards the smaller timestamp's write without warning"
-  - "LWW refuses to replicate rows carrying timestamps"
-  - "LWW blocks both writes on every primary forever"
-  answer: 0
-  explanation: "By definition, LWW chooses only one winner between concurrent modifications, silently overwriting the losing mutation."
-- prompt: "Two nodes track page likes in a shared dict `{\"n1\": count1, \"n2\": count2}`. Why does merging snapshots by adding counts instead of taking `max` fail in production?"
-  choices:
-  - "Network retries re-delivering the same snapshot keep adding the same increments repeatedly (`double counting`)"
-  - "Because Python dictionaries cannot add integers across JSON"
-  - "Because `max` only merges timestamps, never integers"
-  answer: 0
-  explanation: "Addition is not idempotent (`a + a != a`), whereas `max(a, a) == a` handles duplicate sync messages safely."
-
+  - prompt: The clocks of all servers are nearly exact. Why can last write wins still lose data?
+    choices:
+      - Of two changes at nearly the same time, only one is kept, and the other one is lost without a message
+      - Last write wins doesn't copy rows with a time
+      - Last write wins blocks both changes forever
+    answer: 0
+    explanation: If two people change the same value at nearly the same time, only one change is kept. The other one was also correct, but it is lost without a message.
+  - prompt: 'Two servers count likes: `{"n1": count1, "n2": count2}`. Why shouldn''t you add the numbers when you put them together?'
+    choices:
+      - If the same message arrives again, the same likes are counted twice
+      - Python can't add whole numbers from a dictionary
+      - The larger number only works for times
+    answer: 0
+    explanation: 'In a network, a message can arrive twice. Adding would count the same likes again. With the larger number, repeating changes nothing: max(5, 5) = 5.'
 deck:
-- level: core
-  question: What causes write conflicts in multi-leader databases, and what are the four main ways to merge them?
-  weak: Write conflicts happen when SQL locks time out across tables.
-  s15: "Two leaders accepting concurrent edits to the same record create a conflict. Pick LWW, CRDT set union, per-node max counters, or human sibling resolution explicitly."
-  s45: |-
-    In multi-leader topologies, two datacenters or offline clients accept writes locally before replication delivers changes across nodes. When both modify the same item concurrently, replicas diverge. Teams resolve conflicts using last-write-wins (dropping losers by timestamp), CRDT structures like set unions and per-node counters that converge mathematically, or by preserving competing versions for users to merge manually.
-  followup:
-    question: How do you break ties deterministically in LWW when two writers share the exact same timestamp?
-    answer: Compare the pair `(timestamp, writer_id)` lexicographically so every replica always picks the exact same deterministic winner.
-- level: why
-  question: What three mathematical properties let a CRDT merge reach identical state regardless of message order or duplicates?
-  weak: Sequential locking, primary election, and TCP retries.
-  s15: "Commutativity (`a+b == b+a`), associativity (`(a+b)+c == a+(b+c)`), and idempotency (`a+a == a`) guarantee order-independent convergence."
-  s45: |-
-    Because asynchronous replication and offline syncing deliver updates out of order and often repeat messages after network drops, a safe merge function cannot depend on arrival sequence. Commutativity and associativity make grouping and reordering harmless, while idempotency ensures reapplying an already-seen snapshot leaves the merged state completely unchanged.
-  followup:
-    question: Can a grow-only counter support decrements directly using only `max`?
-    answer: Not cleanly with a single positive dict; a PN-Counter tracks two per-node maps (`increments` and `decrements`), merging each by `max` and taking `sum(inc) - sum(dec)`.
-- level: tradeoff
-  question: What is the main trade-off between last-write-wins and CRDT / human-resolved conflicts?
-  weak: LWW is faster because it skips replication across followers entirely.
-  s15: "LWW keeps schemas small and simple at the price of silent data loss, while CRDTs and siblings preserve concurrent edits at higher storage and metadata cost."
-  s45: |-
-    Last-write-wins needs only one extra timestamp column and works across any scalar data type, making storage compact when eventual overwrites are tolerable (such as ephemeral status flags). CRDTs eliminate silent data loss across concurrent edits, yet constrain data structures to monotonic operations or extra tombstones for deletes and per-writer vectors for counters.
-  followup:
-    question: When is manual sibling resolution better than an automated CRDT?
-    answer: On free-form documents, profile settings, or shared code edits where no automatic mathematical merge guarantees user intent.
-
+  - level: core
+    question: What causes write conflicts in multi-leader databases, and what are the four main ways to merge them?
+    weak: Write conflicts happen when SQL locks time out across tables.
+    s15: Two leaders accepting concurrent edits to the same record create a conflict. Pick LWW, CRDT set union, per-node max counters, or human sibling resolution explicitly.
+    s45: In multi-leader topologies, two datacenters or offline clients accept writes locally before replication delivers changes across nodes. When both modify the same item concurrently, replicas diverge. Teams resolve conflicts using last-write-wins (dropping losers by timestamp), CRDT structures like set unions and per-node counters that converge mathematically, or by preserving competing versions for users to merge manually.
+    followup:
+      question: How do you break ties deterministically in LWW when two writers share the exact same timestamp?
+      answer: Compare the pair `(timestamp, writer_id)` lexicographically so every replica always picks the exact same deterministic winner.
+  - level: why
+    question: What three mathematical properties let a CRDT merge reach identical state regardless of message order or duplicates?
+    weak: Sequential locking, primary election, and TCP retries.
+    s15: Commutativity (`a+b == b+a`), associativity (`(a+b)+c == a+(b+c)`), and idempotency (`a+a == a`) guarantee order-independent convergence.
+    s45: Because asynchronous replication and offline syncing deliver updates out of order and often repeat messages after network drops, a safe merge function cannot depend on arrival sequence. Commutativity and associativity make grouping and reordering harmless, while idempotency ensures reapplying an already-seen snapshot leaves the merged state completely unchanged.
+    followup:
+      question: Can a grow-only counter support decrements directly using only `max`?
+      answer: Not cleanly with a single positive dict; a PN-Counter tracks two per-node maps (`increments` and `decrements`), merging each by `max` and taking `sum(inc) - sum(dec)`.
+  - level: tradeoff
+    question: What is the main trade-off between last-write-wins and CRDT / human-resolved conflicts?
+    weak: LWW is faster because it skips replication across followers entirely.
+    s15: LWW keeps schemas small and simple at the price of silent data loss, while CRDTs and siblings preserve concurrent edits at higher storage and metadata cost.
+    s45: Last-write-wins needs only one extra timestamp column and works across any scalar data type, making storage compact when eventual overwrites are tolerable (such as ephemeral status flags). CRDTs eliminate silent data loss across concurrent edits, yet constrain data structures to monotonic operations or extra tombstones for deletes and per-writer vectors for counters.
+    followup:
+      question: When is manual sibling resolution better than an automated CRDT?
+      answer: On free-form documents, profile settings, or shared code edits where no automatic mathematical merge guarantees user intent.
 resources:
-- title: 'PostgreSQL docs, "Logical Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logical-replication.html
-  kind: docs
-  level: builder
-  minutes: 15
-
+  - title: PostgreSQL docs, "Logical Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logical-replication.html
+    kind: docs
+    level: builder
+    minutes: 15
 deeper:
-  summary: Book reading on multi-leader topologies and automatic conflict resolution.
+  summary: A book for more details, and why deleting is difficult.
   minutes: 2
   text: |-
-    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of multi-leader setups, local-first sync engines, and operational transformation vs CRDTs.
+    You can read more about this in the book *Designing Data-Intensive Applications* (2nd edition, chapter 6).
 
-    Even when CRDT state merges converge, remember deleted items require tombstones or causal dot contexts (`OR-Set`) if items can be removed and re-added concurrently.
+    Deleting is more difficult than adding. If one side deletes a tag and the other side still has it, the union would bring it back.
 
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    So a CRDT must also remember what was deleted. Such a mark is called a **tombstone**.
+
+    PostgreSQL can also copy changes with **logical replication**. It doesn't combine conflicts: the incoming change overwrites the row. If it breaks a constraint, the replication stops until somebody solves the problem.
 format: v3.1
 worked_scenario:
   domain: offline notes
   story:
     label: illustrative
     text: |-
-      This is the lesson's shared note, edited on two continents while the link between the leaders is down. Region A renames it and adds a tag, Region B renames it again and adds another tag, and each region counts its own views.
+      A note is changed in two regions while they aren't connected. Both change the title and add a tag, and each region counts its own views.
 
-      When the link comes back, the leaders swap state. The program tries the lesson's three merge rules on that state, including a replay of the same message.
-  goal: "See which edit last-write-wins drops, keep both tags with a set union, and check that a max merge of the view counts survives a replay."
+      Then the regions are connected again. The program uses a different rule for the title, the tags and the views. One message arrives twice.
+  goal: See which title is lost with last write wins, keep both tags, and count the views correctly although a message arrives twice.
   code: |-
     def lww(a, b):
         return a if a["ts"] > b["ts"] else b
@@ -201,55 +236,104 @@ worked_scenario:
                   (merged, replayed, added, added_again)]
         return [title, tags, totals]
   walkthrough:
-  - line: 2
-    note: "Last-write-wins keeps the edit with the higher timestamp and drops the other one without telling anyone."
-  - line: 6
-    note: "Each key counts one node's own views, so the larger copy already includes the smaller. Taking the max is safe to repeat."
-  - line: 15
-    note: "B's rename at 1002 wins, so Region A's title 'Trip plan' is lost."
-  - line: 16
-    note: "A set union keeps both new tags, and 'travel' appears once."
-  - line: 20
-    note: "Region B's message arrives a second time. The max merge stays at us 3 and eu 4, a total of 7."
-  - line: 22
-    note: "Adding counts gives 10 the first time and 16 after the replay, so every repeat inflates the total."
+    - line: 2
+      note: 'Last write wins: the change with the later time is kept, and the other one is lost.'
+    - line: 6
+      note: Each key belongs to one region, which counts only its own views. So the larger number is the newer one.
+    - line: 15
+      note: B changed the title at 1002, and A at 1000. So 'Goa trip' is kept, and 'Trip plan' is lost.
+    - line: 16
+      note: The union keeps both new tags, and 'travel' is there only once.
+    - line: 20
+      note: The message from B arrives again. The larger numbers are still us 3 and eu 4, so 7.
+    - line: 22
+      note: Adding gives 10, and after the second message 16. So the result gets larger each time.
 practice_scenario:
   domain: a smart thermostat
   story:
     label: illustrative
     text: |-
-      A family sets the living-room thermostat from two phones, and each phone keeps its own copy of the setting. Each copy is `[temperature, timestamp, phone]`, and the phones swap copies when they reconnect.
+      Two phones can change the temperature of a living room. Each phone has its own copy: `[temperature, timestamp, phone]`. When they are connected, they exchange their copies.
 
-      The first merge rule picked the first copy on a tie, so the two phones could end up showing different temperatures.
+      If both times were equal, the first version kept the first copy. So the two phones could show different temperatures.
   task: |-
-    Write `merge_setting(a, b)`. Return the copy with the higher timestamp. When the timestamps are equal, return the copy whose phone name sorts later, so both phones pick the same winner whichever order they merge in.
+    Write `merge_setting(a, b)`. Return the copy with the later time (`timestamp`).
+
+    If the times are equal, return the copy with the phone name that comes later in the alphabet. So both phones choose the same copy, in any order.
   function:
     name: merge_setting
-    params: [a, b]
+    params:
+      - a
+      - b
   starter: |-
     def merge_setting(a, b):
         if a[1] >= b[1]:
             return a
         return b
   tests:
-  - name: "the later timestamp wins"
-    args: [[21, 100, "ravi"], [24, 105, "mira"]]
-    expected: [24, 105, "mira"]
-  - name: "the later timestamp wins from either side"
-    args: [[24, 105, "mira"], [21, 100, "ravi"]]
-    expected: [24, 105, "mira"]
-  - name: "a tie goes to the later phone name"
-    args: [[21, 100, "mira"], [24, 100, "ravi"]]
-    expected: [24, 100, "ravi"]
-  - name: "a tie picks the same winner either way"
-    args: [[24, 100, "ravi"], [21, 100, "mira"]]
-    expected: [24, 100, "ravi"]
-  - name: "the same copy twice"
-    args: [[22, 90, "mira"], [22, 90, "mira"]]
-    expected: [22, 90, "mira"]
+    - name: the later timestamp wins
+      args:
+        - - 21
+          - 100
+          - ravi
+        - - 24
+          - 105
+          - mira
+      expected:
+        - 24
+        - 105
+        - mira
+    - name: the later timestamp wins from either side
+      args:
+        - - 24
+          - 105
+          - mira
+        - - 21
+          - 100
+          - ravi
+      expected:
+        - 24
+        - 105
+        - mira
+    - name: a tie goes to the later phone name
+      args:
+        - - 21
+          - 100
+          - mira
+        - - 24
+          - 100
+          - ravi
+      expected:
+        - 24
+        - 100
+        - ravi
+    - name: a tie picks the same winner either way
+      args:
+        - - 24
+          - 100
+          - ravi
+        - - 21
+          - 100
+          - mira
+      expected:
+        - 24
+        - 100
+        - ravi
+    - name: the same copy twice
+      args:
+        - - 22
+          - 90
+          - mira
+        - - 22
+          - 90
+          - mira
+      expected:
+        - 22
+        - 90
+        - mira
   hints:
-  - "A merge rule must give the same answer for `merge_setting(a, b)` and `merge_setting(b, a)`, or the phones never agree."
-  - "Compare `(timestamp, phone)` pairs, so the phone name decides only when the timestamps are equal."
+    - '`merge_setting(a, b)` and `merge_setting(b, a)` must return the same result.'
+    - Compare the pairs `(timestamp, phone)`. Python looks at the name only if the times are equal.
   solution: |-
     def merge_setting(a, b):
         if (a[1], a[2]) > (b[1], b[2]):

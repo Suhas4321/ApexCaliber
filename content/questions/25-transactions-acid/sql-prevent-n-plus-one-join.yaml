@@ -4,23 +4,37 @@ citadel_id: sql_dbms
 brick_layer: 4
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: Why do ORM-driven applications crawl under production traffic? The N+1 query antipattern occurs when
-    code executes 1 query to fetch N parent records (e.g. Users), and then executes N subsequent queries inside a loop to
-    fetch each user's orders. Replacing this loop with a single `LEFT JOIN` and `GROUP BY` collapses N+1 network roundtrips
-    into 1 set-based relational query.
-  brute_force: Looping over 1,000 users in Python/Node.js and executing 1,000 separate `SELECT * FROM Orders WHERE user_id
-    = ?` queries, overwhelming the database.
+  problem_it_solves: "An app loads 1,000 users with one query. Then it runs a loop and sends one more query for the orders of each user. In total, these are 1 + 1,000 = 1,001 queries. This is called the **N+1 problem**, and it makes the page slow."
+  brute_force: "Run a loop over all users and send `SELECT * FROM Orders WHERE user_id = ?` for each one. Every query needs a trip to the database and back."
   brute_force_complexity: O(N) network roundtrips and high connection pool contention.
-  key_insight: A `LEFT JOIN Orders ON Users.id = Orders.user_id` with `GROUP BY Users.id` aggregates total orders, spending,
-    and latest order dates for all users in a single query.
+  key_insight: "One query with a `LEFT JOIN` and `GROUP BY` returns the numbers for all users at once. The `LEFT JOIN` is important, because users without orders should be in the result too."
   real_world: Django `select_related`/`prefetch_related`, Hibernate `@BatchSize`, and GraphQL DataLoader batching.
 statement:
-  clean: "Write a single SQL query to prevent N+1 query loops by aggregating user order statistics in one relational pass.\n\
-    \nTable schemas:\n```sql\nCREATE TABLE Users (\n    id INTEGER PRIMARY KEY,\n    name TEXT\n);\n\nCREATE TABLE Orders\
-    \ (\n    id INTEGER PRIMARY KEY,\n    user_id INTEGER,\n    amount INTEGER,\n    order_date TEXT\n);\n```\n\nCompute for\
-    \ each user:\n- `user_id`: user's id\n- `name`: user's name\n- `total_orders`: count of orders placed (`COUNT(o.id)` —\
-    \ must be `0` for users with no orders)\n- `total_spent`: sum of order amounts (`COALESCE(SUM(o.amount), 0)`)\n- `latest_order_date`:\
-    \ latest order date, or `'NO_ORDERS'` if none (`COALESCE(MAX(o.order_date), 'NO_ORDERS')`)\n\nOrder by `user_id` ascending."
+  clean: |
+    Write one query to prevent N+1 query loops: it returns the numbers of all users at once.
+
+    ```sql
+    CREATE TABLE Users (
+        id INTEGER PRIMARY KEY,
+        name TEXT
+    );
+
+    CREATE TABLE Orders (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER,
+        amount INTEGER,
+        order_date TEXT
+    );
+    ```
+
+    Return one row for each user:
+
+    - `user_id` and `name`
+    - `total_orders`: the number of orders. It is 0 for a user without orders.
+    - `total_spent`: the sum of the amounts, or 0 without orders.
+    - `latest_order_date`: the date of the latest order, or `'NO_ORDERS'` without orders.
+
+    Sort by `user_id`.
   oa_story: '**SwiftCart Merchant Dashboard — API Timeout Post-Mortem**
 
 
@@ -39,7 +53,7 @@ statement:
   - input: 'Users: [(1, ''Aarav''), (2, ''Priya''), (3, ''Vikram'')]; Orders: [(10, 1, 500, ''2026-01-01''), (11, 1, 700,
       ''2026-01-15''), (12, 2, 300, ''2026-02-01'')]'
     output: '[(1, ''Aarav'', 2, 1200, ''2026-01-15''), (2, ''Priya'', 1, 300, ''2026-02-01''), (3, ''Vikram'', 0, 0, ''NO_ORDERS'')]'
-    explanation: Aarav has 2 orders totaling 1200. Priya has 1 order of 300. Vikram has 0 orders.
+    explanation: "Aarav has 2 orders: 500 + 700 = 1200. Priya has 1 order with 300. Vikram has none, so he gets 0, 0 and NO_ORDERS."
   constraints:
   - 1 <= len(Users) <= 1000
   - 0 <= len(Orders) <= 5000
@@ -187,30 +201,22 @@ drills:
     '
   hint: Use COALESCE on SUM and MAX.
 hints:
-- Use `LEFT JOIN Orders o ON u.id = o.user_id` so users without orders are not dropped.
-- Group by `u.id, u.name` and use `COUNT(o.id)` (not `COUNT(*)`, which would count 1 for NULL rows).
-- '| # Pseudocode Blueprint
-
-  | SELECT u.id AS user_id, u.name,
-
-  |        COUNT(o.id) AS total_orders,
-
-  |        COALESCE(SUM(o.amount), 0) AS total_spent,
-
-  |        COALESCE(MAX(o.order_date), ''NO_ORDERS'') AS latest_order_date
-
-  | FROM Users u LEFT JOIN Orders o ON u.id = o.user_id
-
-  | GROUP BY u.id, u.name
-
-  | ORDER BY u.id;'
+  - "Which join also keeps users without orders?"
+  - "Group by user. Count with `COUNT(o.id)` and not with `COUNT(*)`, because a user without orders also has one row after the join."
+  - "Replace `NULL` with `COALESCE(SUM(o.amount), 0)` and `COALESCE(MAX(o.order_date), 'NO_ORDERS')`."
 solution:
   code: "SELECT\n    u.id AS user_id,\n    u.name,\n    COUNT(o.id) AS total_orders,\n    COALESCE(SUM(o.amount), 0) AS total_spent,\n\
     \    COALESCE(MAX(o.order_date), 'NO_ORDERS') AS latest_order_date\nFROM Users u\nLEFT JOIN Orders o ON u.id = o.user_id\n\
     GROUP BY u.id, u.name\nORDER BY u.id;\n"
-  explanation: A single LEFT JOIN links all orders to their parent users. Grouping by user id aggregates order counts, total
-    spending, and latest order dates in a single query pass. Using COALESCE provides default values for users who have placed
-    zero orders, preventing NULL display bugs.
+  explanation: |
+    The `LEFT JOIN` returns all users with their orders. `GROUP BY` then makes one group for each user.
+
+    For Vikram, there is one row with `NULL` in all columns of `Orders`:
+
+    - `COUNT(o.id)` ignores `NULL`, so the result is 0.
+    - `SUM` and `MAX` return `NULL`, and `COALESCE` replaces it with 0 and `'NO_ORDERS'`.
+
+    So one query is enough, no matter how many users there are.
   time: O(U + O) using hash/merge join and group aggregation
   space: O(U) for grouping hash table
 pitch_script: '**(Clarify)** "We need to eliminate N+1 query loops by aggregating each user''s total orders, cumulative spending,

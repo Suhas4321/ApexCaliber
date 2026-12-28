@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Enforce an atomic per-account fixed-window rate limit in Redis so concurrent bursts cannot slip past the cap and a dropped EXPIRE never creates an immortal key."
-  brute_force: "Reading the counter with GET, checking LIMIT in Python, and writing back with SET (or calling INCR and EXPIRE in two separate awaits)."
+  problem_it_solves: "Count the requests of each account correctly, even if many arrive at the same moment, and make sure that the counter always ends."
+  brute_force: "Read the number with GET, add 1 in Python, and write it back with SET. If two requests read the same number, one of them isn't counted. And if INCR and EXPIRE are sent separately, a crash in between leaves a counter that never ends."
   brute_force_complexity: "Under a burst of 10 concurrent requests, GET-then-SET lets all 10 through; separate INCR and EXPIRE can leave a key with no TTL if EXPIRE fails."
-  key_insight: "Combine key creation/increment and expiry atomically—for example `pipe.incr(key)` + `pipe.expire(key, WINDOW, nx=True)` inside `r.pipeline(transaction=True)`, or `SET key 0 EX WINDOW NX` followed by `INCR`—and return HTTP 429 with `Retry-After`."
+  key_insight: "Do both steps together: INCR increases the counter, and EXPIRE with nx=True gives it a lifetime only if it has none yet. Send both in one pipeline with transaction=True. If the count is above the limit, answer with 429 and the header Retry-After."
   real_world: "Money transfer APIs, OTP senders, and public SaaS write endpoints guarded by Redis rate limiters."
 statement:
-  clean: |-
-    A fintech wallet (illustrative) lets an account send transfers. Add a limit of 3 transfers per 60 seconds per account, counted in Redis. Fill in the `core` slot with the `rate_limit` dependency; the route already uses it.
+  clean: |
+    In a wallet app (an invented example), an account can send money. Limit this to 3 transfers per 60 seconds for each account, counted in Redis. In the `core` slot, write the function `rate_limit`. The route already uses it as a dependency, so FastAPI calls it before the route.
   oa_story: |-
     Illustrative incident: a fintech wallet endpoint guarded transfers with a separate `GET` then `SET` counter check. A concurrent 10-request burst bypassed the 3-per-minute cap completely, and an earlier `INCR`/`EXPIRE` split left an account key without a TTL after a Redis glitch.
   trigger_keywords:
@@ -20,16 +20,16 @@ statement:
   examples:
   - input: 'Four sequential POST /transfers requests with header X-Account: acct-1'
     output: 'First three return 201; fourth returns 429 with Retry-After: 60'
-    explanation: After 61 simulated seconds, the key expires and transfers succeed again.
+    explanation: "The fourth request is above the limit. The counter lives for 60 more seconds, so `Retry-After` is 60. After 61 seconds, a transfer works again."
   - input: '10 concurrent POST /transfers requests with X-Account: acct-1'
     output: '3 return 201, 7 return 429, TTL(rl:acct-1) == 60'
-    explanation: Atomic counting prevents parallel requests from reading the same stale count.
+    explanation: "`INCR` gives each request its own number from 1 to 10. Numbers 1 to 3 are allowed, and the other 7 get 429."
   constraints:
-  - "Each account gets 3 transfers per 60-second window; the fourth answers 429"
-  - "The 429 carries a Retry-After header with the seconds left in the window"
-  - "A burst of 10 requests at once lets exactly 3 through"
-  - "A dropped expiry command must not lock an account forever"
-  - "After the window ends the account can send again"
+  - "Each account may send 3 transfers in 60 seconds. The fourth one gets 429"
+  - "The answer with 429 contains the header Retry-After with the remaining seconds"
+  - "If 10 requests arrive at the same moment, exactly 3 are allowed"
+  - "If the command for the lifetime gets lost once, the account must not be blocked forever"
+  - "After the 60 seconds, the account can send again"
 constraint_quiz:
   prompt: Why can separate `await r.incr(key)` followed by `await r.expire(key, 60)` break an account permanently?
   options:
@@ -74,9 +74,9 @@ starter_code: |
   async def create_transfer(_: int = Depends(rate_limit)):
       return {"status": "accepted"}
 hints:
-- "Two things must happen to the counter: it must grow, and its window must end. What goes wrong if a crash splits them, or if ten requests read the count at once?"
-- "Redis runs each command atomically; to keep two commands together use a pipeline, or one command that sets the key only when it is absent. The Docs tab lists the options on expire."
-- "After counting, compare with the limit. When over it, read the key's remaining time to live and send it back as the Retry-After header."
+  - "The counter must grow, and it must end after 60 seconds. What happens if the program crashes between these two steps? And what if ten requests read the number at the same moment?"
+  - "Redis does each single command in one step. A pipeline with a transaction keeps two commands together. The Docs tab shows the options of expire."
+  - "After counting, compare the number with the limit. If it is higher, read the remaining lifetime of the key and send it as Retry-After."
 solution:
   code: |
     import redis.asyncio as redis
@@ -117,7 +117,8 @@ solution:
     @app.post("/transfers", status_code=201)
     async def create_transfer(_: int = Depends(rate_limit)):
         return {"status": "accepted"}
-  explanation: "Bundling `incr` and `expire(..., nx=True)` in a single `pipeline(transaction=True)` keeps concurrent increments exact and prevents an orphaned TTL if `expire` drops, while returning 429 with `Retry-After` from `r.ttl(key)`."
+  explanation: |
+    `incr` and `expire` are sent in one `pipeline(transaction=True)`, so Redis runs both without another command in between. `nx=True` sets the lifetime only the first time. Otherwise, each new request would start the 60 seconds again. If a lifetime is missing, the next request adds it. `r.ttl(key)` returns the remaining seconds for `Retry-After`.
   time: O(1)
   space: O(1)
 pitch_script: "I placed `INCR` and `EXPIRE ... NX` inside one Redis pipeline so concurrent bursts increment atomically without resetting the window, and a dropped `EXPIRE` rolls back before leaving an immortal key. Over-limit calls return HTTP 429 with `Retry-After` set to the remaining TTL."

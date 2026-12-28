@@ -1,64 +1,72 @@
 id: os-m6-file-descriptors
 track: os
 module: os-m6
-title: 'File descriptors: why "everything is a file"'
-summary: Files, pipes and network connections all look the same to a process, a small number called a file descriptor. Run out of them and you get "Too many open files".
+title: 'File descriptors: numbers for open files and connections'
+summary: For a process, an open file or a network connection is a small number, the file descriptor. If there are too many, you get the error "Too many open files".
 tier: B
 level: beginner
 fast_track: true
 position: 1
 minutes: 7
-prereqs: [os-m0-syscalls]
-legacy_ids: [os-files]
+prereqs:
+  - os-m0-syscalls
+legacy_ids:
+  - os-files
 sources:
-- title: 'Linux man-pages, open(2) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/open.2.html
-- title: 'Linux man-pages, getrlimit(2) (RLIMIT_NOFILE) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/getrlimit.2.html
-
-question: Your API works fine in testing. Under real traffic, after a few hours, every request fails with "OSError, Too many open files", yet you never open more than one file at a time. What is running out?
-
+  - title: Linux man-pages, open(2) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/open.2.html
+  - title: Linux man-pages, getrlimit(2) (RLIMIT_NOFILE) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/getrlimit.2.html
+question: Your API works in the test. On the real server, after a few hours, every request fails with "Too many open files", although your code opens only one file at a time. What has run out?
 idea:
   text: |-
-    When a process opens a file, the kernel doesn't hand back the file. It hands back a small integer, a **file descriptor** (fd), that indexes the process's table of open things.
+    When a process opens a file, the kernel returns a small number, the **file descriptor** (fd). The kernel stores a table for each process that says which open file belongs to which number.
 
-    Every process starts with three: **0** is stdin, **1** is stdout and **2** is stderr. The next `open` returns the lowest free number, usually 3.
+    - Every process starts with three: **0** is the input (stdin), **1** is the normal output (stdout), and **2** is the output for errors (stderr).
+    - The next `open` gets the smallest free number, usually 3.
 
-    "Everything is a file" means pipes, terminals and **network sockets** get descriptors too, and you use the same `read` and `write` calls on all of them. Each process has a limit on how many it may hold open, often 1,024 by default.
+    Network connections (**sockets**) also get such a number, and so do **pipes** (connections between two processes). You use `read` and `write` for all of them. This is the meaning of the sentence "everything is a file".
+
+    A process can have only a limited number of them open, often 1,024.
   figure:
     kind: flow
-    alt: "The process calls open, the kernel adds an entry to the process's file table and returns the number 3. Later reads and writes use 3."
-    caption: Your code holds a number; the kernel holds the real object.
+    alt: The process calls open, the kernel adds an entry to the process's file table and returns the number 3. Later reads and writes use 3.
+    caption: Your code has only a number. The kernel has the open file.
     motion: dot
     nodes:
-    - {id: open, label: open("app.log")}
-    - {id: table, label: fd table, sub: 0 1 2 then 3, accent: true}
-    - {id: fd, label: Returns 3}
-    - {id: rw, label: read(3) write(3)}
+      - id: open
+        label: open("app.log")
+      - id: table
+        label: Table of fds
+        sub: 0, 1, 2 are used
+        accent: true
+      - id: fd
+        label: Returns 3
+      - id: rw
+        label: read(3), write(3)
     edges:
-    - {from: open, to: table}
-    - {from: table, to: fd}
-    - {from: fd, to: rw}
-
+      - from: open
+        to: table
+      - from: table
+        to: fd
+      - from: fd
+        to: rw
 analogy:
   text: |-
-    A coat check. You hand over your coat and get token number 3. You never carry the coat around; you show the token whenever you need it.
+    In a theatre, you give your coat to a person at the desk and get the number 3. When you want something from your coat, you show this number.
 
-    The cloakroom has a fixed number of hooks per guest. Collect tokens without returning coats and you'll be refused at the counter.
-  breaks: |-
-    A token is useless outside that cloakroom. A file descriptor can be passed to child processes, and even to other processes over a Unix socket.
-
+    The desk has a limited number of hooks. If nobody takes their coat back, there is no hook left for the next person.
+  breaks: The number of the coat works only at this desk. A file descriptor can also be used by a child process, because the child gets the open files of its parent.
 example:
   text: |-
-    Every HTTP request your service makes to another service opens a socket, which uses a descriptor. If the code creates a new client per request and never closes it, each request leaks one fd.
+    Your service calls another service and opens a new connection for each request. The code never closes them. So each request uses one more file descriptor.
 
-    At 10 requests a second with a limit of 1,024, the service fails in under two minutes. That's the "Too many open files" error, even though no actual file is involved.
-
+    With 10 requests per second and a limit of 1,024: 1,024 / 10 = about 102 seconds. After less than two minutes, you get "Too many open files", although no real file is involved.
 visual:
-  intro: You can list a process's descriptors on Linux. Each entry in `/proc/PID/fd` is one open thing.
+  intro: Linux shows the file descriptors of a process in the folder `/proc/PID/fd`. Each line is one open file or connection.
   figure:
     kind: command
-    alt: "Listing of /proc/4127/fd: 0, 1 and 2 point to the terminal, 3 to a log file, 4 and 5 to sockets."
+    alt: 'Listing of /proc/4127/fd: 0, 1 and 2 point to the terminal, 3 to a log file, 4 and 5 to sockets.'
     cmd: ls -l /proc/4127/fd
     output: |-
       lrwx------ 0 -> /dev/pts/0
@@ -67,71 +75,69 @@ visual:
       l-wx------ 3 -> /var/log/app.log
       lrwx------ 4 -> socket:[81721]
       lrwx------ 5 -> socket:[81744]
-    look: "Count the lines with `ls /proc/PID/fd | wc -l`. A count that only grows is a leak; `socket:` entries are network connections."
+    look: 0, 1 and 2 are the terminal, 3 is a log file, 4 and 5 are network connections. If the number of lines only grows, something is never closed.
   predict:
-  - prompt: A fresh process has stdin, stdout and stderr open. It opens a file, opens a second file, then closes the first. What number does its next open return?
-    choices:
-    - "4"
-    - "5"
-    - "3"
-    answer: 2
-    reveal: The kernel always returns the lowest free number. The first file got 3 and the second got 4; closing the first freed 3, so 3 is reused.
-
+    - prompt: A new process has only 0, 1 and 2 open. It opens a file, opens a second file, and closes the first one. Which number does the next `open` return?
+      choices:
+        - '4'
+        - '5'
+        - '3'
+      answer: 2
+      reveal: The first file gets 3, and the second one gets 4. After closing the first one, 3 is free again. The kernel always returns the smallest free number, so it is 3.
 real_life:
   use: |-
-    "Too many open files" in a backend almost always means leaked sockets or files: clients created per request and never closed, files opened without `with`, or connection pools with no maximum. Raising the limit (`ulimit -n`, or `LimitNOFILE` in a systemd unit) is fine for busy servers, but it only buys time if something leaks.
+    On a server, these are the usual reasons for "Too many open files":
+
+    - a new HTTP client for each request that is never closed
+    - files that are opened without `with`
+    - a connection pool (a group of open connections) without a maximum size
+
+    You can raise the limit with `ulimit -n`. But if something is never closed, the error only comes later.
   story:
     label: illustrative
     text: |-
-      A worker called a partner API with a new HTTP client per job and never closed it. The descriptor count crept up all day, and the worker died every evening with "Too many open files".
+      A program created a new HTTP client for each job and never closed it. The number of file descriptors grew all day, and every evening the program stopped with "Too many open files".
 
-      Sharing one client for the whole process, closed on shutdown, kept the count flat at around 20.
-
-engineer_note: Open files and connections with `with`, and reuse one HTTP client or connection pool per process. Alert on the open-descriptor count, because it climbs long before the error appears.
-
+      The team used one client for the whole process and closed it at the end. After that, the number stayed at about 20.
+engineer_note: Open files and connections with `with`, and use one HTTP client for the whole process. Watch the number of file descriptors, because it grows long before the error appears.
 checks:
-- prompt: A service fails with "Too many open files". It opens one log file at start-up. What is the most likely cause?
-  choices:
-  - The log file is too large
-  - Leaked network connections, since every socket uses a file descriptor
-  - The disk is full
-  answer: 1
-  explanation: A full disk gives a different error, "No space left on device". The limit counts every descriptor, and sockets are descriptors, so connections that are never closed are the usual culprit.
-
+  - prompt: A service fails with "Too many open files". It opens only one log file at the start. What is the most likely reason?
+    choices:
+      - The log file is too large
+      - Network connections that are never closed, because each one uses a file descriptor
+      - The disk is full
+    answer: 1
+    explanation: Each network connection also needs a file descriptor. If connections are never closed, the limit is reached after some time.
 deck:
-- level: core
-  question: What is a file descriptor?
-  weak: It's the file's name.
-  s15: A small integer the kernel gives a process for each open file, pipe or socket; it indexes the process's table of open files. 0, 1 and 2 are stdin, stdout and stderr.
-  s45: |-
-    When a process opens something, the kernel creates an open-file entry, which records things like the current position, and stores a pointer to it in the process's descriptor table. It returns the index, the lowest free one. All later calls, `read`, `write`, `close`, pass that number. Because files, pipes, terminals and sockets share this interface, the same code and tools work on all of them, and shells can redirect any of them. Descriptors are inherited across `fork`, which is how shells wire up pipes. Each process has a limit, RLIMIT_NOFILE, shown by `ulimit -n`.
-  followup:
-    question: How do you debug "Too many open files"?
-    answer: Count descriptors with `ls /proc/PID/fd | wc -l` or `lsof -p PID`, and see what they point to. Mostly sockets means leaked connections; mostly files means missing `close`. Fix the leak, then raise the limit if the real load needs it.
-
+  - level: core
+    question: What is a file descriptor?
+    weak: It's the file's name.
+    s15: A small integer the kernel gives a process for each open file, pipe or socket; it indexes the process's table of open files. 0, 1 and 2 are stdin, stdout and stderr.
+    s45: When a process opens something, the kernel creates an open-file entry, which records things like the current position, and stores a pointer to it in the process's descriptor table. It returns the index, the lowest free one. All later calls, `read`, `write`, `close`, pass that number. Because files, pipes, terminals and sockets share this interface, the same code and tools work on all of them, and shells can redirect any of them. Descriptors are inherited across `fork`, which is how shells wire up pipes. Each process has a limit, RLIMIT_NOFILE, shown by `ulimit -n`.
+    followup:
+      question: How do you debug "Too many open files"?
+      answer: Count descriptors with `ls /proc/PID/fd | wc -l` or `lsof -p PID`, and see what they point to. Mostly sockets means leaked connections; mostly files means missing `close`. Fix the leak, then raise the limit if the real load needs it.
 resources:
-- title: 'LearnITGuide Tutorials, "Linux File Descriptors Explained | Fix "Too Many Open Files" in 2026" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=lQ4KD2erlYE
-  kind: video
-  level: builder
-  minutes: 9
-- title: 'Linux man-pages, open(2) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/open.2.html
-  kind: docs
-  level: builder
-  minutes: 15
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: LearnITGuide Tutorials, "Linux File Descriptors Explained | Fix "Too Many Open Files" in 2026" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=lQ4KD2erlYE
+    kind: video
+    level: builder
+    minutes: 9
+  - title: Linux man-pages, open(2) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/open.2.html
+    kind: docs
+    level: builder
+    minutes: 15
 format: v3.1
 worked_scenario:
   domain: an HTTP client per request
   story:
     label: illustrative
     text: |-
-      This is the lesson's leaking worker, made small. Each request opens a new client socket, which takes a file descriptor. The open-files limit here is 8 instead of 1,024, so the trace stays short.
+      The program that never closes its connections, with small numbers. Each request opens a connection and gets a file descriptor. The limit here is 8 and not 1,024.
 
-      The program is a model of the kernel's descriptor table: a set of numbers in use, starting with 0, 1 and 2.
-  goal: Hand out descriptors the way the kernel does, then serve 10 requests with and without closing the socket.
+      This is a model: a set of numbers stands for the table in the kernel, and it starts with 0, 1 and 2.
+  goal: Return file descriptors in the same way as the kernel. Then answer 10 requests, once with closing the connection and once without.
   code: |-
     LIMIT = 8                 # open-files limit, tiny for the trace
 
@@ -160,30 +166,33 @@ worked_scenario:
         reused = open_fd({0, 1, 2, 4})
         return [first, reused, serve(10, False), serve(10, True)]
   walkthrough:
-  - line: 5
-    note: At the limit, the next open fails, even though no file on disk is involved.
-  - line: 8
-    note: The kernel hands out the lowest free number. After 0, 1 and 2, that is 3.
-  - line: 20
-    note: Closing gives the number back, so the next request can reuse it.
-  - line: 26
-    note: 3 first; 3 again when it is free; the leak fails at request 5; closing stays at 3 open.
+    - line: 5
+      note: When the limit is reached, the next open fails. No real file is needed for this.
+    - line: 8
+      note: The kernel takes the smallest free number. After 0, 1 and 2, this is 3.
+    - line: 20
+      note: Closing makes the number free, so the next request can use it again.
+    - line: 26
+      note: 'Results: 3 for the first open, and 3 again when it is free. Without closing, request 5 fails (3 + 5 = 8). With closing, only 3 are open.'
 practice_scenario:
   domain: a log rotator
   story:
     label: illustrative
     text: |-
-      A log rotator opens and closes files all day. The team wants to predict which descriptor number each open gets, to match what they see in `/proc/<pid>/fd`.
+      A program opens and closes files all day. The team wants to know which number each `open` returns, to compare it with the list in `/proc/<pid>/fd`.
 
-      Their model always gives the next number up and never reuses a freed one.
+      Their code always takes the next higher number. It never uses a number again that has become free.
   task: |-
-    Write `fds_given(events)`. The process starts with 0, 1 and 2 open. Each event is `["open"]` or `["close", fd]`.
+    Write `fds_given(events)`. At the start, 0, 1 and 2 are open. Each event is `["open"]` or `["close", fd]`:
 
-    An open gets the lowest number not in use. Return the list of numbers the opens get, in order.
+    - **open:** returns the smallest number that is not in use.
+    - **close:** makes the number `fd` free again.
+
+    Return a list with the numbers that the `open` events get, in order.
   function:
     name: fds_given
     params:
-    - events
+      - events
   starter: |-
     def fds_given(events):
         in_use, given = {0, 1, 2}, []
@@ -196,39 +205,39 @@ practice_scenario:
                 in_use.discard(event[1])
         return given
   tests:
-  - name: a closed number is reused
-    args:
-    - - - open
-      - - open
-      - - close
+    - name: a closed number is reused
+      args:
+        - - - open
+          - - open
+          - - close
+            - 3
+          - - open
+      expected:
         - 3
-      - - open
-    expected:
-    - 3
-    - 4
-    - 3
-  - name: two opens
-    args:
-    - - - open
-      - - open
-    expected:
-    - 3
-    - 4
-  - name: closing stdin frees 0
-    args:
-    - - - close
+        - 4
+        - 3
+    - name: two opens
+      args:
+        - - - open
+          - - open
+      expected:
+        - 3
+        - 4
+    - name: closing stdin frees 0
+      args:
+        - - - close
+            - 0
+          - - open
+      expected:
         - 0
-      - - open
-    expected:
-    - 0
-  - name: no opens
-    args:
-    - - - close
-        - 1
-    expected: []
+    - name: no opens
+      args:
+        - - - close
+            - 1
+      expected: []
   hints:
-  - Start counting from 0 and take the first number that is free.
-  - Freed numbers come back into use before higher ones.
+    - For each `open`, start at 0 and go up until you find a free number.
+    - Keep the used numbers in a set. Add the number at `open`, and remove it at `close`.
   solution: |-
     def fds_given(events):
         in_use, given = {0, 1, 2}, []

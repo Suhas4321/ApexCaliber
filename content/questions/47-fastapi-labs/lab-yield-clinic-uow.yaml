@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Manage a request-scoped unit of work with a FastAPI yield dependency so requests commit on success, roll back on error, and always close."
-  brute_force: "Opening a global session at import time or calling close() after yield without try/except/finally."
+  problem_it_solves: "Save the changes after a success, revert them after an error, and always close the object."
+  brute_force: "Create one object for all requests when the program starts. Or call close() after yield without try and finally: if the route raises an error, this line never runs."
   brute_force_complexity: "Leaks open sessions on errors, commits partial data before failures, or mixes callers' state."
-  key_insight: "Instantiate UnitOfWork per request inside try, yield it, commit only after yield returns cleanly, rollback and re-raise in except, and close in finally."
+  key_insight: "Create the UnitOfWork in the function and use try. After yield, call commit(). In except, call rollback() and raise the error again. In finally, call close(), because finally always runs."
   real_world: "Healthcare appointment booking services where slot reservation and patient notes must commit or roll back atomically per request."
 statement:
-  clean: |-
-    A healthcare clinic booking service (illustrative) tracks open, committed, rolled-back, and closed unit-of-work objects via `/_stats`. Fill in the `core` slot to implement the per-request resource helper and two booking routes so successful bookings commit, failing bookings roll back without committing, and every request closes cleanly.
+  clean: |
+    A clinic books appointments (an invented example). A unit-of-work is an object that collects all changes of one request. At the end, you save them all with `commit()`, or you roll back, so you revert them. The route `/_stats` counts how many were opened, saved, reverted and closed. In the `core` slot, write the function that gives each request such an object, and two routes. If the booking works, save it. If it fails, revert it. In both cases, close the object.
   oa_story: |-
     Illustrative scenario: a clinic booking API leaked database sessions whenever an invalid slot caused an error, exhausting the pool during morning check-in.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /appointments?patient=Asha&slot=09:00'
     output: '201 Created {"patient": "Asha", "slot": "09:00"} (/_stats: opened=1, committed=1, rolled_back=0, closed=1)'
-    explanation: Normal completion commits once and closes once.
+    explanation: "The booking works, so it is saved once and closed once."
   - input: 'POST /appointments?patient=Asha&slot=taken'
     output: '409 Conflict (/_stats: opened=1, committed=0, rolled_back=1, closed=1)'
-    explanation: Raising an error skips commit, runs rollback, and still closes the unit of work.
+    explanation: "The slot is already taken, so the route raises an error. `commit()` doesn't run, `rollback()` runs, and the object is closed."
   constraints:
-  - "Each booking request opens a fresh unit of work (opened increments by 1 per request)"
-  - "POST /appointments with a valid slot returns 201, saves the booking in APPOINTMENTS, and records committed == 1 and closed == 1"
-  - "POST /appointments with slot='taken' returns 409, leaves APPOINTMENTS empty, and records committed == 0, rolled_back == 1, and closed == 1"
-  - "POST /appointments/crash raises an error (500) and still leaves committed == 0, rolled_back == 1, and closed == 1"
+  - "Each request gets a new unit of work (opened grows by 1)"
+  - "POST /appointments with a free slot answers with 201 and saves the booking in APPOINTMENTS. After it, committed == 1 and closed == 1"
+  - "POST /appointments with slot='taken' answers with 409, and APPOINTMENTS stays empty. After it, committed == 0, rolled_back == 1 and closed == 1"
+  - "POST /appointments/crash causes an error (500). After it, committed == 0, rolled_back == 1 and closed == 1"
 constraint_quiz:
   prompt: Why must `uow.close()` live inside a `finally` block in `get_uow`?
   options:
@@ -87,9 +87,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Look at what `UnitOfWork` tracks: `add()` buffers items until `commit()`, while `rollback()` clears them. When should `commit()` run?"
-- "Use a generator dependency with `try / yield / except / finally`; the Docs tab on Dependencies with yield shows the exact exception-handling pattern."
-- "In `get_uow()`, open `UnitOfWork()`, `yield uow` then `uow.commit()` inside `try`, call `uow.rollback()` and `raise` inside `except Exception`, and call `uow.close()` in `finally`. Wire `POST /appointments` (201, raising 409 when `slot == 'taken'`) and `POST /appointments/crash` (raising `RuntimeError`)."
+  - "add() only collects the changes. commit() saves them, and rollback() throws them away. At which moment must commit() run?"
+  - "Use a function with try, yield, except and finally. Read about Dependencies with yield in the Docs tab."
+  - "In get_uow(), create UnitOfWork(). In try, write yield uow and then uow.commit(). In except Exception, write uow.rollback() and raise. In finally, write uow.close(). Then write POST /appointments (201, or 409 if slot is 'taken') and POST /appointments/crash, which raises a RuntimeError."
 solution:
   code: |
     from fastapi import Depends, FastAPI, HTTPException
@@ -151,7 +151,8 @@ solution:
         uow.add({"patient": patient, "slot": "10:00"})
         raise RuntimeError("downstream EHR failure")
     # TODO-END core
-  explanation: "Wrapping `yield uow` in `try/except/finally` ensures `commit()` runs only when the route returns cleanly, `rollback()` discards staged work on `409` or `500` errors, and `close()` always runs."
+  explanation: |
+    The code after `yield` runs when the route is finished. If the route works, `commit()` saves the booking. If it raises an error, Python jumps to `except`: `rollback()` throws the changes away, and `raise` passes the error on, so that the client gets the right status. `finally` runs in both cases and closes the object.
   time: O(1)
   space: O(1)
 pitch_script: "I built `get_uow` as a `yield` dependency wrapping `UnitOfWork` in `try/except/finally`. Happy requests commit right after `yield`, exceptions trigger `rollback()` and re-raise, and `close()` runs in `finally` on every path."

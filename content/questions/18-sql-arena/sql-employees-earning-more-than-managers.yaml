@@ -5,27 +5,20 @@ brick_layer: 4
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we compare records against other records stored inside the exact same table (such as an employee vs. their manager)?"
-    A table cannot be joined to itself without giving it two distinct aliases.
-    A Self-Join aliases the same physical table twice (`Employee e` and `Employee m`), linking `e.managerId = m.id`
-    so the query engine can directly compare attributes between manager and subordinate.
-  brute_force: >-
-    Using a correlated subquery for every row: `WHERE salary > (SELECT salary FROM Employee m WHERE m.id = e.managerId)`.
-    This performs repeated nested index probes rather than a single efficient hash join.
+  problem_it_solves: "Each employee has a manager, and the manager is an employee too. So both are in the same table. You want to compare two rows of this table: the employee and their manager."
+  brute_force: "Look up the salary of the manager in a subquery: `WHERE salary > (SELECT m.salary FROM Employee m WHERE m.id = e.managerId)`. This is correct. But with a join, you see both rows next to each other, and the database has more ways to run the query fast."
   brute_force_complexity: O(N * log N) correlated subquery probes.
-  key_insight: >-
-    Aliasing the table as `e` (subordinate) and `m` (manager) allows an `INNER JOIN Employee m ON e.managerId = m.id`.
-    Subordinates without a manager (`managerId IS NULL`) are automatically excluded, and filtering `WHERE e.salary > m.salary`
-    identifies employees earning more than their supervisors in a single relational pass.
+  key_insight: |-
+    Join the table with itself (**self join**). Give it two names: `e` for the employee and `m` for the manager. The condition is `e.managerId = m.id`. Then compare `e.salary > m.salary`.
+
+    People without a manager have no match, so they aren't in the result.
   real_world: >-
     LeetCode 181 (Employees Earning More Than Their Managers), organizational hierarchy auditing, and graph edge traversal in SQL.
 
 statement:
   clean: |
-    Write a SQL query using a self join managers query to find the employees who earn more than their managers.
-    
-    Table schema:
+    Use a self join (a table joined with itself) to find all employees who earn more than their manager. Such self join managers questions are common in interviews.
+
     ```sql
     CREATE TABLE Employee (
       id INTEGER PRIMARY KEY,
@@ -34,8 +27,10 @@ statement:
       managerId INTEGER
     );
     ```
-    
-    Return the result table with column name: `Employee`.
+
+    `managerId` is the id of the manager in the same table. It is `NULL` if the person has no manager.
+
+    Return the names in one column with the name `Employee`.
   oa_story: |
     **Compensation & HR Equity Analytics — Compensation Inversion Audit**
     
@@ -47,7 +42,7 @@ statement:
   examples:
     - input: "Employee table: (1, 'Joe', 70000, 3), (2, 'Henry', 80000, 4), (3, 'Sam', 60000, Null), (4, 'Max', 90000, Null)"
       output: "Employee: Joe"
-      explanation: "Joe's manager is Sam (id 3). Joe earns 70,000 while Sam earns 60,000. Henry earns 80,000 while his manager Max earns 90,000."
+      explanation: "Joe earns 70,000, and his manager Sam earns 60,000, so Joe is in the result. Henry earns 80,000, but his manager Max earns 90,000. Sam and Max have no manager."
   constraints:
     - "Employee table contains between 0 and 10^5 rows"
     - "managerId refers to a valid id in Employee or is NULL"
@@ -184,9 +179,9 @@ drills:
     hint: "Use `WHERE e.salary > (SELECT m.salary FROM Employee m WHERE m.id = e.managerId)`."
 
 hints:
-  - "Alias the `Employee` table twice: `FROM Employee e JOIN Employee m ON e.managerId = m.id`."
-  - "Compare their salaries: `WHERE e.salary > m.salary`."
-  - "Select `e.name AS Employee`."
+  - "The employee and the manager are in the same table. How can you use this table twice in one query?"
+  - "`FROM Employee e JOIN Employee m ON e.managerId = m.id`. Now each row contains the data of both people."
+  - "Add `WHERE e.salary > m.salary` and return `e.name AS Employee`."
 
 solution:
   code: |
@@ -195,11 +190,12 @@ solution:
     JOIN Employee m ON e.managerId = m.id
     WHERE e.salary > m.salary;
   explanation: |
-    1. `FROM Employee e JOIN Employee m ON e.managerId = m.id`:
-       Treats `e` as the employee and `m` as the corresponding manager.
-       Top-level employees whose `managerId IS NULL` are automatically dropped by the inner join.
-    2. `WHERE e.salary > m.salary`: filters for records where the employee's salary exceeds the manager's.
-    3. `SELECT e.name AS Employee`: outputs the subordinate's name with the requested column alias.
+    After the join, each row contains an employee `e` and their manager `m`:
+
+    - Joe with 70,000 and Sam with 60,000
+    - Henry with 80,000 and Max with 90,000
+
+    `WHERE e.salary > m.salary` keeps only Joe. Sam and Max have no manager, so the join doesn't return them.
   time: O(N) using in-memory hash join on managerId
   space: O(N) for hash join table
 

@@ -4,29 +4,32 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Implement three concrete multi-leader conflict merge functions: deterministic last-write-wins (with
-    writer tie-breaking), set union for concurrent tags, and idempotent per-node max merging for counters.
-  brute_force: >-
-    Always overwriting replica A with replica B, or adding counter maps directly (`a[k] + b[k]`).
+  problem_it_solves: "Two servers accept changes to the same data at the same time. Later, they send their data to each other, and there is a conflict. For different kinds of data, you need different rules to combine both versions."
+  brute_force: "Always replace the data of server A with the data of server B. Then all changes of A are lost. If you add the counters of both servers, some events are counted twice."
   brute_force_complexity: "O(1) bug: loses concurrent writes and double-counts repeated syncs."
-  key_insight: >-
-    Pick explicit per-type merges: LWW compares `(ts, writer)`, set union returns sorted union of items, and
-    grow-only counter merges each writer slot via `max`.
+  key_insight: |-
+    - **One value, such as a title:** the later time wins, and the other value is lost (**last write wins**).
+    - **A list, such as tags:** keep everything from both sides.
+    - **A counter:** each server has its own number. For each server, keep the larger one, and then add them up.
   real_world: >-
     Multi-region user preferences, shopping cart tags, and distributed analytics counters.
 statement:
   clean: |
-    Implement a multi-leader conflict merger:
-    `merge_replicas(rule: str, rep_a: dict, rep_b: dict) -> dict`.
+    Combine the data of two servers after a conflict. Write `merge_replicas(rule, rep_a, rep_b)`. `rule` tells you which rule to use.
 
-    Depending on `rule`:
-    1. `"lww"`: each input has `{"val": any, "ts": int, "writer": str}`.
-       Return `{"value": winning_val, "dropped_writer": losing_writer}` using the larger `(ts, writer)` pair to choose the winner.
-    2. `"set_union"`: each input has `{"items": list[str]}`.
-       Return `{"items": sorted_unique_items}` combining all entries from both replicas without losing either side's additions.
-    3. `"counter"`: each input has `{"counts": dict[str, int]}`.
-       Return `{"counts": merged_dict, "total": sum_of_merged}` combining every node counter so duplicate sync deliveries never double-count.
+    **`"lww"` (last write wins):** both sides contain `{"val": ..., "ts": ..., "writer": ...}`, so a value, its time and the name of the server.
+
+    - The side with the larger time wins. If both times are equal, the larger name in `writer` wins.
+    - Return `{"value": the value of the winner, "dropped_writer": the name of the other server}`.
+
+    **`"set_union"`:** both sides contain `{"items": [...]}`.
+
+    - Return `{"items": [...]}` with all different entries of both sides, sorted.
+
+    **`"counter"`:** both sides contain `{"counts": {...}}` with one number for each server.
+
+    - For each server, take the larger number. If a server is missing on one side, use the number of the other side.
+    - Return `{"counts": the numbers, "total": their sum}`.
   oa_story: |
     Illustrative multi-region outage: two regional leaders merged shopping-cart item counts by adding maps directly, inflating quantities after every network retry while overwriting concurrent titles arbitrarily.
 
@@ -35,14 +38,14 @@ statement:
   examples:
     - input: 'rule="lww", rep_a={"val": "v1", "ts": 10, "writer": "us"}, rep_b={"val": "v2", "ts": 12, "writer": "eu"}'
       output: '{"value": "v2", "dropped_writer": "us"}'
-      explanation: Timestamp 12 beats 10 cleanly, dropping writer us.
+      explanation: "12 is later than 10, so v2 wins. The value of the server us is lost."
     - input: 'rule="counter", rep_a={"counts": {"us": 3, "eu": 1}}, rep_b={"counts": {"us": 2, "eu": 4}}'
       output: '{"counts": {"us": 3, "eu": 4}, "total": 7}'
-      explanation: Per-node max avoids double counting and converges to 7.
+      explanation: "us: the larger one of 3 and 2 is 3. eu: the larger one of 1 and 4 is 4. The total is 3 + 4 = 7."
   constraints:
-    - "Break equal-ts LWW ties strictly by comparing writer strings alphabetically (larger writer wins)"
-    - "Return sorted unique strings for set_union items"
-    - "Include all keys appearing in either counts map cleanly"
+  - "If both times are equal, the larger name in writer wins"
+  - "For set_union, return each entry once, sorted"
+  - "For counter, include the servers of both sides"
 constraint_quiz:
   prompt: Why does `merge_replicas("lww", a, b)` compare `(ts, writer)` instead of keeping whichever argument came second (`rep_b`) on ties?
   options:
@@ -72,9 +75,9 @@ starter_code: |
           #       merges remain deterministic and free of duplicate-sync inflation.
           pass
 hints:
-  - "Test equal timestamps in LWW, reverse argument order `(rep_b, rep_a)`, and merging two partial overlapping counter dictionaries."
-  - "LWW picks one side deterministically using timestamp and writer identity; set union collects every string once sorted; counters merge per writer key using the highest value observed per node."
-  - "For `'lww'`, compare `(rep_a['ts'], rep_a['writer']) >= (rep_b['ts'], rep_b['writer'])`; for `'set_union'`, return `{'items': sorted(set(rep_a['items']) | set(rep_b['items']))}`; for `'counter'`, build `{k: max(ca.get(k, 0), cb.get(k, 0)) for k in set(ca) | set(cb)}`."
+  - "The three rules are independent. Write them one after the other with `if rule == ...`."
+  - "For `lww`, compare the pairs `(ts, writer)`. For `set_union`, use a set. For `counter`, go through the names of all servers of both sides."
+  - "`sorted(set(rep_a[\"items\"]) | set(rep_b[\"items\"]))` combines two lists. For the counter: `{k: max(ca.get(k, 0), cb.get(k, 0)) for k in set(ca) | set(cb)}`."
 solution:
   code: |
     class Solution:
@@ -93,9 +96,10 @@ solution:
                 merged = {k: max(ca.get(k, 0), cb.get(k, 0)) for k in sorted(set(ca) | set(cb))}
                 return {"counts": merged, "total": sum(merged.values())}
             return {}
-  explanation: >-
-    Tuple comparison `(ts, writer)` makes LWW deterministic across sync orders, `set` union keeps all concurrent
-    additions, and element-wise `max` merges grow-only counters idempotently.
+  explanation: |
+    - **lww:** Python compares the pairs `(10, "us")` and `(12, "eu")`. First it compares the times, and only if they are equal, the names. So all servers choose the same winner.
+    - **set_union:** a set contains each entry only once. Nothing from either side is lost.
+    - **counter:** the number of a server only gets larger, so the larger one is newer. If you added both sides, the result would be 3 + 1 + 2 + 4 = 10 and not 7, because some events would be counted twice.
   time: O(N log N)
   space: O(N)
 tests:

@@ -1,249 +1,287 @@
 id: backend-m3-yield-dependencies
 track: backend
 module: backend-m3
-title: "Yield dependencies: setup, commit, rollback, and close"
-summary: "A dependency using yield runs setup before the handler, commits only if the handler returns without error, rolls back on exception, and always runs cleanup in finally."
+title: 'yield: open, use and always close a database session'
+summary: A database session must be closed after each request, even if an error occurs. Learn how a dependency with yield saves the changes, reverts them after an error, and closes the session every time.
 tier: B
 level: builder
 fast_track: true
 position: 2
 minutes: 7
-prereqs: [backend-m3-depends-tree]
-as_of: "2026-12"
+prereqs:
+  - backend-m3-depends-tree
+as_of: 2026-12
 sources:
-- title: 'FastAPI docs, "Dependencies with yield" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
-- title: 'FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/dependencies/
-
+  - title: FastAPI docs, "Dependencies with yield" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+  - title: FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/
 lifecycle: dependencies
 lifecycle_note: Setup runs before the handler; exit cleanup runs in reverse after the handler finishes.
-
-question: "Your handler raises an error halfway through writing. Why does a plain `sess.close()` after `yield` get skipped—and why must commit wait until after the handler returns?"
-
+question: Your function raises an error in the middle. The line `db.close()` comes later, so it never runs. How do you make sure that the session is always closed?
 idea:
   text: |-
-    A **yield dependency** splits a helper into two halves: setup runs before `yield`, and teardown runs after the route handler finishes. FastAPI wraps the yielded value like a context manager for that request.
+    A **session** is your connection to the database for one request. It has a few important operations:
 
-    Put the transaction boundary right around `yield`: open a fresh session per request, `yield` it, then call `commit()` on the next line inside `try`. If the handler raises `HTTPException` or another exception, FastAPI sends that error back into the generator so `except` runs `rollback()` and skips `commit()`.
+    - `commit()` saves all changes.
+    - `rollback()` reverts all changes that are not saved yet.
+    - `close()` gives the connection back.
 
-    Always place `close()` inside `finally`. Without `finally`, any raised exception jumps out of the generator and leaks open database connections under load.
+    In a dependency, you can use `yield` instead of `return`. The code before `yield` runs before your route, and the code after it runs when the route is finished. If the route raises an error, this error appears at the `yield`.
+
+    So you can use the normal blocks of Python. After `yield` comes the `commit()`.
+
+    In `except`, you call `rollback()`. In `finally`, you call `close()`, because this block always runs.
   figure:
     kind: table
-    alt: "Lifecycle of a yield dependency: try opens and yields session, happy path commits then closes in finally; exception skips commit, runs rollback in except, re-raises, and still closes in finally."
-    caption: "Exact control flow around yield on success vs failure."
+    alt: Before yield, a session is opened in both cases. After yield, commit runs only without an error. The except block runs only after an error, reverts the changes and raises the error again. The finally block closes the session in both cases.
+    caption: Without an error, the changes are saved. After an error, they are reverted. The session is closed in both cases.
     tables:
-    - title: "yield dependency control flow"
-      columns: [step, on success, on error]
-      highlight: [on error]
-      rows:
-      - cells: ["before yield", "open fresh session", "open fresh session"]
-      - cells: ["after yield (try)", "commit()", "skipped"]
-      - cells: ["except block", "skipped", "rollback(); raise"]
-      - cells: ["finally block", "close()", "close()"]
-
+      - title: What runs in which case?
+        columns:
+          - part of the code
+          - without an error
+          - with an error
+        highlight:
+          - with an error
+        rows:
+          - cells:
+              - before yield
+              - open the session
+              - open the session
+          - cells:
+              - after yield
+              - commit()
+              - doesn't run
+          - cells:
+              - except
+              - doesn't run
+              - rollback(), raise
+          - cells:
+              - finally
+              - close()
+              - close()
 analogy:
   text: |-
-    Think of checking out a laboratory kit from the supply window. You sign out a clean tray at the start (`open`), run your experiment (`yield`), and only log the batch as approved (`commit`) if nothing shattered.
+    In a laboratory, you borrow a clean set of tools. You do your experiment.
 
-    Whether the experiment passes or spills, you must wash and return the tray (`finally: close()`) before leaving, or the lab runs out of trays by noon.
-  breaks: A student might forget to return a tray manually; Python's `finally` block executes automatically even when an exception unwinds out of the route.
+    If it works, you write the result into the book. If it fails, you write nothing.
 
+    In both cases, you must return the tools. If people don't do this, no tools are left at noon.
+  breaks: A person can forget to return the tools. The `finally` block in Python always runs, also after an error.
 example:
   text: |-
-    In an e-commerce order service, `get_db` creates a fresh `OrderSession` per request inside `try`, yields it, and calls `db.commit()` only after the handler returns. On `HTTPException(409)` or `RuntimeError`, `except` rolls back staged lines and re-raises.
+    A shop has `POST /orders`. The dependency `get_db` counts what happens:
 
-    Running 1 successful `POST /orders` yields `opened=1, committed=1, rolled_back=0, closed=1`. Running 1 failing `POST /orders` yields `opened=1, committed=0, rolled_back=1, closed=1`.
+    - An order works: opened 1, saved 1, reverted 0, closed 1.
+    - An order fails with 409, because the product is sold out: opened 1, saved 0, reverted 1, closed 1.
+
+    In both cases, the session is opened once and closed once.
   figure:
     kind: flow
-    alt: "get_db opens session, yields to handler. Success path commits then closes. Error path catches exception in except, calls rollback, re-raises, and closes in finally."
-    caption: "Commit only after yield succeeds; always close in finally."
+    alt: Open the session, then yield gives it to the route. Without an error, commit saves the changes. With an error, rollback reverts them. Both ways end with close.
+    caption: Two ways, but both end with close.
     motion: dot
     nodes:
-    - {id: open, label: Open session, sub: fresh per request}
-    - {id: yld, label: yield db, sub: handler runs}
-    - {id: cmt, label: Commit, sub: happy path only}
-    - {id: rbk, label: Rollback, sub: on exception, accent: true}
-    - {id: cls, label: finally close, sub: runs every time}
+      - id: open
+        label: Open the session
+        sub: for each request
+      - id: yld
+        label: yield db
+        sub: your route runs
+      - id: cmt
+        label: commit
+        sub: saves the changes
+      - id: rbk
+        label: rollback
+        sub: reverts them
+        accent: true
+      - id: cls
+        label: close
+        sub: always
     edges:
-    - {from: open, to: yld}
-    - {from: yld, to: cmt, label: no error}
-    - {from: yld, to: rbk, label: error raised}
-    - {from: cmt, to: cls}
-    - {from: rbk, to: cls}
-
+      - from: open
+        to: yld
+      - from: yld
+        to: cmt
+        label: no error
+      - from: yld
+        to: rbk
+        label: error
+      - from: cmt
+        to: cls
+      - from: rbk
+        to: cls
 annotated_example:
   title: Order unit-of-work yield dependency
   domain: e-commerce orders
   lines:
-  - code: "from fastapi import Depends, FastAPI, HTTPException"
-  - code: "app = FastAPI()"
-  - code: "STATS = {\"opened\": 0, \"committed\": 0,"
-  - code: "         \"rolled_back\": 0, \"closed\": 0}"
-    note: Tracks session lifecycle counts across calls.
-  - code: "class OrderSession:"
-    note: Tracks staged order writes until commit or rollback.
-  - code: "    def __init__(self):"
-  - code: "        STATS[\"opened\"] += 1"
-  - code: "        self.staged: list[str] = []"
-  - code: "    def commit(self):"
-  - code: "        STATS[\"committed\"] += 1"
-  - code: "    def rollback(self):"
-  - code: "        STATS[\"rolled_back\"] += 1"
-  - code: "        self.staged.clear()"
-  - code: "    def close(self):"
-  - code: "        STATS[\"closed\"] += 1"
-  - code: "def get_db():"
-    note: Generator dependency creates one session per request.
-  - code: "    db = OrderSession()"
-  - code: "    try:"
-  - code: "        yield db"
-    note: Hands db to the route; waits for handler to finish.
-  - code: "        db.commit()"
-    note: Runs only when handler exits without raising.
-  - code: "    except Exception:"
-  - code: "        db.rollback()"
-    note: Discards staged changes on HTTPException or crash.
-  - code: "        raise"
-    note: Always re-raise so FastAPI sends the error response.
-  - code: "    finally:"
-  - code: "        db.close()"
-    note: Runs on both success and failure so connections never leak.
-  - code: "@app.post(\"/orders\", status_code=201)"
-    note: FastAPI enters get_db before running place_order.
-  - code: "async def place_order(sku: str,"
-  - code: "                      db: OrderSession = Depends(get_db)):"
-    note: Injects the per-request session yielded by get_db.
-  - code: "    db.staged.append(sku)"
-  - code: "    if sku == \"bad\":"
-  - code: "        raise HTTPException(409, detail=\"out of stock\")"
-    note: Throws 409 back into yield so except rolls back.
-  - code: "    return {\"sku\": sku}"
-
+    - code: from fastapi import Depends, FastAPI, HTTPException
+    - code: app = FastAPI()
+    - code: 'STATS = {"opened": 0, "committed": 0,'
+    - code: '         "rolled_back": 0, "closed": 0}'
+      note: Counts what happens to the sessions.
+    - code: 'class OrderSession:'
+      note: A simple replacement for a real database session.
+    - code: '    def __init__(self):'
+    - code: '        STATS["opened"] += 1'
+    - code: '        self.staged: list[str] = []'
+    - code: '    def commit(self):'
+    - code: '        STATS["committed"] += 1'
+    - code: '    def rollback(self):'
+    - code: '        STATS["rolled_back"] += 1'
+    - code: '        self.staged.clear()'
+    - code: '    def close(self):'
+    - code: '        STATS["closed"] += 1'
+    - code: 'def get_db():'
+      note: This function contains yield, so FastAPI can continue it after the route.
+    - code: '    db = OrderSession()'
+    - code: '    try:'
+    - code: '        yield db'
+      note: Gives the session to the route and waits until the route is finished.
+    - code: '        db.commit()'
+      note: Runs only if the route had no error.
+    - code: '    except Exception:'
+    - code: '        db.rollback()'
+      note: After an error, reverts the changes.
+    - code: '        raise'
+      note: Raises the error again, so that FastAPI can send the answer.
+    - code: '    finally:'
+    - code: '        db.close()'
+      note: Always runs, with and without an error.
+    - code: '@app.post("/orders", status_code=201)'
+      note: FastAPI calls get_db before this function.
+    - code: 'async def place_order(sku: str,'
+    - code: '                      db: OrderSession = Depends(get_db)):'
+      note: Here, the route gets the session.
+    - code: '    db.staged.append(sku)'
+    - code: '    if sku == "bad":'
+    - code: '        raise HTTPException(409, detail="out of stock")'
+      note: This error arrives at the yield in get_db.
+    - code: '    return {"sku": sku}'
 visual:
-  intro: "Compare `_stats` counters after one failing `POST /orders?sku=bad` request under two `get_db` implementations: one missing `try/finally` and one committing inside the route before checking stock."
+  intro: 'A request fails with 409. Compare three versions of `get_db`: the correct one, one without `finally`, and one that saves too early.'
   figure:
     kind: bars
-    alt: "On a failed request: a correct try/yield/except/finally dependency records committed=0, rolled_back=1, closed=1; missing finally leaves closed=0; early commit inside handler leaves committed=1."
-    caption: "Exact counter values after one failed request."
+    alt: 'Bar chart after one failed request. Correct version: closed 1, saved 0. Without finally: closed 0. Saved too early: saved 1.'
+    caption: 'After an error, the right values are: closed 1 and saved 0.'
     unit: plain
     bars:
-    - {label: "correct: closed", value: 1}
-    - {label: "correct: committed", value: 0}
-    - {label: "no finally: closed", value: 0}
-    - {label: "early: committed", value: 1}
+      - label: 'correct: closed'
+        value: 1
+      - label: 'correct: saved'
+        value: 0
+      - label: 'no finally: closed'
+        value: 0
+      - label: 'early: saved'
+        value: 1
   predict:
-  - prompt: "A dependency opens `db = OrderSession()`, writes `yield db`, then `db.commit()`, and puts `db.close()` at the end with **no** `try` or `finally`. The route raises `HTTPException(409)`. What are `committed` and `closed`?"
-    choices:
-    - "`committed = 0` and `closed = 0` (the close line is skipped)"
-    - "`committed = 1` and `closed = 1`"
-    - "`committed = 0` and `closed = 1`"
-    answer: 0
-    reveal: "FastAPI throws the handler's exception back into `yield`. Without `try/finally`, execution aborts right at `yield`, skipping both `db.commit()` and `db.close()`, so the session leaks."
-
+    - prompt: 'A dependency has these lines: `db = OrderSession()`, `yield db`, `db.commit()`, `db.close()`. There is no `try` and no `finally`. The route raises an error with 409. How often do `commit` and `close` run?'
+      choices:
+        - Both 0 times. The session stays open
+        - Both once
+        - '`commit` 0 times and `close` once'
+      answer: 0
+      reveal: The error arrives at the `yield`, and the function stops there. The next two lines don't run, so the session stays open.
 real_life:
   use: |-
-    Open a **fresh session per request** inside a `yield` dependency, put `commit()` after `yield` inside `try`, call `rollback()` and re-raise in `except`, and always put `close()` in `finally`.
+    Open one new session per request in a dependency with `yield`. Write `commit()` directly after `yield`, `rollback()` and `raise` in `except`, and `close()` in `finally`.
 
-    Never commit inside the middle of a route before later validation or downstream checks can fail, because a partial commit cannot be undone by an exception raised later in the request.
+    Don't call `commit()` in the middle of a route. If an error occurs later, the first half is already saved, and `rollback()` can't revert it anymore.
   story:
     label: illustrative
     text: |-
-      In an illustrative billing service outage, a `yield` dependency wrote `yield db` followed by `db.close()` without a `finally` block. Whenever customers hit `409 Conflict` on duplicate invoices, the handler raised `HTTPException` and skipped `db.close()`.
+      A company for invoices wrote `yield db` and then `db.close()`, but without `finally`. If an invoice already existed, the route raised an error with 409, and `db.close()` didn't run.
 
-      Each `409` leaked one pool connection until all connections were checked out and every healthy route hung waiting for a connection.
+      A program has only a limited number of connections, the **connection pool**. Each 409 lost one of them.
 
-engineer_note: 'Wrap `yield` dependencies in `try/except/finally`: commit only after `yield` succeeds, roll back and re-raise on error, and close in `finally` every time.'
-
+      After some time, no connection was left. Then even correct requests had to wait, and the website stopped working.
+engineer_note: In a dependency with `yield`, call `commit()` after the `yield`, `rollback()` and `raise` in `except`, and `close()` in `finally`.
 checks:
-- prompt: "Why should `db.commit()` run right after `yield db` inside the dependency rather than halfway through the route handler?"
-  choices:
-  - "If a later validation or response step in the handler raises an error, an early commit has already persisted partial changes"
-  - "FastAPI forbids calling methods on `db` inside route handlers"
-  - "`yield` automatically commits only on `GET` requests"
-  answer: 0
-  explanation: "Committing inside the route looks convenient when one step finishes, yet any exception raised afterward leaves half-written state committed. Committing after `yield` makes the entire request one atomic unit."
-- prompt: "Name the Python keyword block inside a `yield` dependency that guarantees `db.close()` runs even when the route raises an exception."
-  typed:
-    accept: ["^finally:?$"]
-    show: "finally"
-  explanation: "Placing `db.close()` inside `finally:` ensures cleanup always executes whether the `try` block finishes normally or unwinds via an exception."
-
+  - prompt: Why is `db.commit()` written after `yield` in the dependency, and not in the middle of the route?
+    choices:
+      - If an error occurs later in the route, a part of the changes would already be saved
+      - FastAPI doesn't allow you to use `db` in a route
+      - '`yield` saves automatically, but only for `GET`'
+    answer: 0
+    explanation: After a `commit()`, the changes are saved. If an error occurs later in the route, only half of the work is saved. With one `commit()` at the end, everything is saved or nothing.
+  - prompt: Which block of Python makes sure that `db.close()` runs even after an error?
+    typed:
+      accept:
+        - ^finally:?$
+      show: finally
+    explanation: The code in `finally` always runs, with and without an error.
 deck:
-- level: core
-  question: How does FastAPI execute a dependency that uses `yield`?
-  weak: It runs the whole function before calling the route.
-  s15: "Code before `yield` runs before the handler, the yielded value is injected, and code after `yield` runs during teardown—with any handler exception thrown back into `yield`."
-  s45: |-
-    FastAPI treats a generator or async generator dependency like a context manager scoped to the request. Everything before `yield` runs during dependency resolution, and the yielded object is passed to sub-dependencies and the route handler. After the route finishes, FastAPI resumes the generator: normal exit continues after `yield` (where you can commit), whereas an exception is thrown back at the `yield` line so `except` can roll back and `finally` can close the resource.
-  followup:
-    question: What happens if you catch an exception in `except` inside a `yield` dependency and forget to `raise`?
-    answer: Swallowing the exception hides the failure from FastAPI unless you re-raise or raise an `HTTPException`, leaving the response behaviour broken or incomplete.
-- level: why
-  question: Why does omitting `finally` around `yield db` leak database connections?
-  weak: Python garbage collection is slow.
-  s15: "When the handler raises an exception, FastAPI injects it at `yield`, skipping any plain `db.close()` line outside `finally`."
-  s45: |-
-    A plain `db.close()` written sequentially after `yield db` only runs when the handler returns normally. As soon as a route raises `HTTPException(404)` or an unexpected `RuntimeError`, Python unwinds out of the `yield` statement immediately and skips lines below it. Wrapping `yield` in `try ... finally: db.close()` guarantees the connection returns to the pool on every path.
-  followup:
-    question: If a `yield` dependency sets `scope="request"`, when does its exit code run?
-    answer: After the HTTP response finishes sending (including streaming), whereas `scope="function"` closes right after the route function returns, before response sending. A `yield` dependency with no `scope` gets `"request"`.
-- level: tradeoff
-  question: What is the trade-off between committing once in the `yield` dependency vs managing transactions inside each route?
-  weak: Committing in the dependency saves lines of code.
-  s15: "One dependency commit keeps single-unit requests atomic and routes clean, though multi-step handlers that intentionally save partial progress or inspect DB errors need explicit `session.begin()` blocks."
-  s45: |-
-    Putting `commit()` after `yield` enforces one atomic unit of work per request and removes boilerplate `try/commit/rollback` from every handler. The downside is that database integrity errors raised during `commit()` happen after the handler returns, so handlers that want to catch `IntegrityError` and map it to `409` either flush/commit explicitly inside a handler transaction block or translate exceptions in the dependency or exception handler.
-  followup:
-    question: Can a `yield` dependency inject a sub-dependency into itself?
-    answer: Yes—a `yield` dependency can take `Depends(...)` parameters just like any normal FastAPI dependency.
-
+  - level: core
+    question: How does FastAPI execute a dependency that uses `yield`?
+    weak: It runs the whole function before calling the route.
+    s15: Code before `yield` runs before the handler, the yielded value is injected, and code after `yield` runs during teardown—with any handler exception thrown back into `yield`.
+    s45: 'FastAPI treats a generator or async generator dependency like a context manager scoped to the request. Everything before `yield` runs during dependency resolution, and the yielded object is passed to sub-dependencies and the route handler. After the route finishes, FastAPI resumes the generator: normal exit continues after `yield` (where you can commit), whereas an exception is thrown back at the `yield` line so `except` can roll back and `finally` can close the resource.'
+    followup:
+      question: What happens if you catch an exception in `except` inside a `yield` dependency and forget to `raise`?
+      answer: Swallowing the exception hides the failure from FastAPI unless you re-raise or raise an `HTTPException`, leaving the response behaviour broken or incomplete.
+  - level: why
+    question: Why does omitting `finally` around `yield db` leak database connections?
+    weak: Python garbage collection is slow.
+    s15: When the handler raises an exception, FastAPI injects it at `yield`, skipping any plain `db.close()` line outside `finally`.
+    s45: 'A plain `db.close()` written sequentially after `yield db` only runs when the handler returns normally. As soon as a route raises `HTTPException(404)` or an unexpected `RuntimeError`, Python unwinds out of the `yield` statement immediately and skips lines below it. Wrapping `yield` in `try ... finally: db.close()` guarantees the connection returns to the pool on every path.'
+    followup:
+      question: If a `yield` dependency sets `scope="request"`, when does its exit code run?
+      answer: After the HTTP response finishes sending (including streaming), whereas `scope="function"` closes right after the route function returns, before response sending. A `yield` dependency with no `scope` gets `"request"`.
+  - level: tradeoff
+    question: What is the trade-off between committing once in the `yield` dependency vs managing transactions inside each route?
+    weak: Committing in the dependency saves lines of code.
+    s15: One dependency commit keeps single-unit requests atomic and routes clean, though multi-step handlers that intentionally save partial progress or inspect DB errors need explicit `session.begin()` blocks.
+    s45: Putting `commit()` after `yield` enforces one atomic unit of work per request and removes boilerplate `try/commit/rollback` from every handler. The downside is that database integrity errors raised during `commit()` happen after the handler returns, so handlers that want to catch `IntegrityError` and map it to `409` either flush/commit explicitly inside a handler transaction block or translate exceptions in the dependency or exception handler.
+    followup:
+      question: Can a `yield` dependency inject a sub-dependency into itself?
+      answer: Yes—a `yield` dependency can take `Depends(...)` parameters just like any normal FastAPI dependency.
 docs_card:
   title: FastAPI Dependencies with Yield
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "def get_db(): db = Session(); try: yield db; ... finally: db.close()"
-    params:
-    - name: yield
-      meaning: Suspends setup, injects `db` into dependents/handler, then resumes for teardown.
-    - name: finally
-      meaning: Guarantees cleanup runs even when the route or another dependency raises an exception.
-    gotcha: "To turn a caught exception into an HTTP reply or let FastAPI handle it, re-raise inside `except`."
-    url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
-  - signature: "Depends(get_db, scope='function' | 'request')"
-    params:
-    - name: scope
-      meaning: "'function' cleans up right after the endpoint returns; 'request' cleans up after the response is sent."
-    gotcha: "Opening a session at module import time shares one session across all requests; open it inside `get_db`."
-    url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
-
+    - signature: 'def get_db(): db = Session(); try: yield db; ... finally: db.close()'
+      params:
+        - name: yield
+          meaning: Gives `db` to the route. After the route, the function continues here.
+        - name: finally
+          meaning: This block always runs, also after an error.
+      gotcha: Write `raise` at the end of `except`. If not, the error disappears, and FastAPI can't send the right answer.
+      url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+    - signature: Depends(get_db, scope='function' | 'request')
+      params:
+        - name: scope
+          meaning: '`''function''`: the code after `yield` runs before the answer is sent. `''request''`: it runs after that.'
+      gotcha: Open the session inside the function. A session that is opened at the start of the program is shared by all requests.
+      url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
 resources:
-- title: 'FastAPI docs, "Dependencies with yield" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
-  kind: docs
-  level: beginner
-  minutes: 12
-
+  - title: FastAPI docs, "Dependencies with yield" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+    kind: docs
+    level: beginner
+    minutes: 12
 deeper:
-  summary: Background tasks with `yield` dependencies, `scope`, and `contextlib.ExitStack`.
+  summary: Tasks that run after the answer, and the order with several dependencies.
   minutes: 3
   text: |-
-    **Background tasks and `scope`.** By default in modern FastAPI, `yield` dependencies clean up after the response is sent (`request` scope) or around the function (`function` scope). Never share a `yield` DB session with a `BackgroundTasks` job that runs after the request closes.
+    **Tasks after the answer.** FastAPI can run a task after the answer was sent, for example to send an email. Don't use the session of the request there, because it may already be closed. Open a new one in the task.
 
-    **Sub-dependencies with yield.** If dependency B depends on `yield` dependency A, FastAPI enters A first, then B, then runs the handler, then exits B before exiting A.
-
+    **Several dependencies.** If B needs A, and both use `yield`, FastAPI starts A first and then B. After the route, it finishes them in the opposite order: first B and then A. So A is available as long as B needs it.
 practice:
   signals:
-  - when: 'session constructed once at module level outside `get_db`'
-    think: shared across requests; move inside dependency
-  - when: '`yield db` followed by `db.close()` without `try/finally`'
-    think: leaks connection when route raises
-  - when: '`db.commit()` called inside route before validation or error checks'
-    think: partial commit on failure; commit after yield
-  - when: '`except Exception:` catches error without calling `rollback()` or re-raising'
-    think: dirty transaction or swallowed error
-  patterns: [api-contracts-encoding-evolution]
-  asked: [lab-yield-clinic-uow, lab-yield-pr-ledger]
+    - when: session constructed once at module level outside `get_db`
+      think: shared across requests; move inside dependency
+    - when: '`yield db` followed by `db.close()` without `try/finally`'
+      think: leaks connection when route raises
+    - when: '`db.commit()` called inside route before validation or error checks'
+      think: partial commit on failure; commit after yield
+    - when: '`except Exception:` catches error without calling `rollback()` or re-raising'
+      think: dirty transaction or swallowed error
+  patterns:
+    - api-contracts-encoding-evolution
+  asked:
+    - lab-yield-clinic-uow
+    - lab-yield-pr-ledger
   first: lab-yield-clinic-uow
   labs:
     transfer: lab-yield-clinic-uow
@@ -254,20 +292,20 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A seat booking service opened a database session per request, closed it on the line after `yield`, and had no `finally`. Every seat that was already taken raised a `409`, skipped the close, and kept one pool connection.
+      A website for tickets opened a session for each request, but closed it without `finally`. If a seat was already taken, the answer was 409, and the connection was never given back.
 
-      The program below books one free seat and one taken seat with the pattern from the lesson, and logs every step of the session.
-  goal: Book a free seat and a taken seat, and read which session steps ran for each request.
+      The program books a free seat and a taken seat. It writes each step of the session to a list.
+  goal: Book a free seat and a taken one. Read which steps ran for each request.
   code: |-
     from fastapi import Depends, FastAPI, HTTPException
     from fastapi.testclient import TestClient
-    
+
     log = []
     class Session:
         def commit(self): log.append("commit")
         def rollback(self): log.append("rollback")
         def close(self): log.append("close")
-    
+
     def get_db():
         db = Session()
         log.append("open")
@@ -279,43 +317,50 @@ worked_scenario:
             raise
         finally:
             db.close()
-    
+
     app = FastAPI()
     @app.post("/seats/{seat}")
     def book(seat: str, db: Session = Depends(get_db)):
         if seat == "12A":
             raise HTTPException(409, "seat taken")
         return {"booked": seat}
-    
+
     def main():
         post = TestClient(app).post
         ok, taken = post("/seats/14C"), post("/seats/12A")
         return [ok.status_code, taken.status_code, log]
-
   walkthrough:
-  - line: 11
-    note: "Setup runs before `yield`: one fresh session for each request."
-  - line: 15
-    note: "`commit()` sits right after `yield`, so it runs only when the handler returned without an error."
-  - line: 17
-    note: "When the handler raises, FastAPI throws that error into the generator. `rollback()` runs and `raise` passes the error on."
-  - line: 20
-    note: "`finally` closes the session on both paths. Without it, each `409` would keep a connection open."
-  - line: 32
-    note: The codes are 200 and 409. The log reads open, commit, close for seat 14C, then open, rollback, close for seat 12A.
+    - line: 11
+      note: 'Before yield: a new session for each request.'
+    - line: 15
+      note: 'commit() comes directly after yield. It runs only if the route had no error.'
+    - line: 17
+      note: After an error, rollback() reverts the changes, and raise passes the error on to FastAPI.
+    - line: 20
+      note: 'finally closes the session in both cases. Without it, each 409 would lose a connection.'
+    - line: 32
+      note: 'Seat 14C: 200 with open, commit, close. Seat 12A: 409 with open, rollback, close.'
 practice_scenario:
   domain: photo upload service
   story:
     label: illustrative
-    text: |-
-      A photo upload service has a small connection pool. Its database dependency closes the connection after `yield` but not in `finally`. A request that fails keeps its connection, and the team wants to know when the pool runs dry.
+    text: A website for photos has only a few database connections. If a request fails, its connection is never given back, because `finally` is missing. The team wants to know when no connection is left.
   task: |-
-    Write `first_stuck(statuses, pool_size, closes_in_finally)`. Each request takes one connection from the pool. `statuses` lists each request's code in order: below 400 means the handler returned, and 400 or more means it raised an `HTTPException`.
+    Write `first_stuck(statuses, pool_size, closes_in_finally)`:
 
-    A request whose handler returned always gives its connection back. A request whose handler raised gives it back only if `closes_in_finally` is true. Return the number (counting from 1) of the first request that finds no free connection, or 0 if none does.
+    - `statuses`: the status codes of the requests, in order. 400 or higher means that an error was raised.
+    - `pool_size`: the number of connections at the start
+    - `closes_in_finally`: `True` if the code uses `finally`
+
+    Each request needs one connection. Without an error, it always gives it back. After an error, it gives it back only if `closes_in_finally` is `True`.
+
+    Return the number of the first request that finds no free connection. The first request has the number 1. If every request finds one, return 0.
   function:
     name: first_stuck
-    params: [statuses, pool_size, closes_in_finally]
+    params:
+      - statuses
+      - pool_size
+      - closes_in_finally
   starter: |-
     def first_stuck(statuses, pool_size, closes_in_finally):
         free = pool_size
@@ -324,21 +369,44 @@ practice_scenario:
                 return number
         return 0
   tests:
-  - name: with finally, errors give their connection back
-    args: [[200, 409, 409, 200], 2, true]
-    expected: 0
-  - name: without finally, two errors empty a pool of two
-    args: [[409, 409, 200], 2, false]
-    expected: 3
-  - name: successes in between don't help
-    args: [[409, 200, 500, 200], 2, false]
-    expected: 4
-  - name: successes alone never run out
-    args: [[200, 201, 204, 200], 1, false]
-    expected: 0
+    - name: with finally, errors give their connection back
+      args:
+        - - 200
+          - 409
+          - 409
+          - 200
+        - 2
+        - true
+      expected: 0
+    - name: without finally, two errors empty a pool of two
+      args:
+        - - 409
+          - 409
+          - 200
+        - 2
+        - false
+      expected: 3
+    - name: successes in between don't help
+      args:
+        - - 409
+          - 200
+          - 500
+          - 200
+        - 2
+        - false
+      expected: 4
+    - name: successes alone never run out
+      args:
+        - - 200
+          - 201
+          - 204
+          - 200
+        - 1
+        - false
+      expected: 0
   hints:
-  - Keep a count of free connections. A request that gives its connection back leaves the count as it was.
-  - Check for an empty pool before the request takes a connection, not after.
+    - Count the free connections. If a request gives its connection back, the number doesn't change.
+    - For each request, first check if a connection is free. After that, subtract 1 if it is lost.
   solution: |-
     def first_stuck(statuses, pool_size, closes_in_finally):
         free = pool_size

@@ -4,21 +4,29 @@ citadel_id: sql_dbms
 brick_layer: 3
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: When an application bug inserts duplicate user or contact rows with identical emails, how do data engineers
-    identify and purge the redundant duplicate rows while keeping the original account? In SQL, grouping by the unique key
-    (email) finds the minimum `id` (`SELECT MIN(id) FROM Contacts GROUP BY email`). Any record whose `id` is NOT in that minimum
-    set is a redundant duplicate to be purged.
-  brute_force: Exporting the entire table into Python, deduplicating with a dictionary, dropping the table, and re-importing
-    all rows.
+  problem_it_solves: "Because of an error, some contacts were saved more than once with the same email. You want to keep the first one, with the lowest id, and find all the others so that they can be deleted."
+  brute_force: "Load the whole table into Python, remove the duplicates there, delete the table and write it again. For a large table, this is slow, and changes made in the meantime are lost."
   brute_force_complexity: Severe downtime, table locks, and memory exhaustion.
-  key_insight: A subquery with `MIN(id) GROUP BY email` identifies the single survivor for each duplicate group. Filtering
-    with `id NOT IN (...)` isolates the exact rows to delete.
+  key_insight: |-
+    `SELECT MIN(id) FROM Contacts GROUP BY email` returns the lowest id of each email. These rows stay. Every other row is a duplicate: `WHERE id NOT IN (...)`.
+
+    `NOT IN` is safe here, because `id` is the primary key and never `NULL`.
   real_world: LeetCode 196 (Delete Duplicate Emails), CRM customer deduplication, and database cleanup scripts.
 statement:
-  clean: "Write a SQL query to identify and isolate duplicate contact records that should be purged, keeping only the entry\
-    \ with the lowest id.\n\nTable schema:\n```sql\nCREATE TABLE Contacts (\n    id INTEGER PRIMARY KEY,\n    name TEXT,\n\
-    \    email TEXT\n);\n```\n\nTask:\nIdentify all rows that have a duplicate `email` and whose `id` is NOT the minimum `id`\
-    \ for that email address.\n\nReturn columns: `id`, `name`, `email` ordered by `id` ascending."
+  clean: |
+    Find and isolate duplicate contact records: all rows that could be deleted, because the same email already exists with a lower id. For each email, the row with the lowest id stays.
+
+    ```sql
+    CREATE TABLE Contacts (
+        id INTEGER PRIMARY KEY,
+        name TEXT,
+        email TEXT
+    );
+    ```
+
+    Only return these rows. Don't delete anything.
+
+    Return the columns `id`, `name` and `email`, sorted by `id`.
   oa_story: '**KiranaKart Customer CRM — Duplicate Account Purge**
 
 
@@ -35,7 +43,7 @@ statement:
   examples:
   - input: 'Contacts: [(1, ''Aarav'', ''a@test.in''), (2, ''Priya'', ''p@test.in''), (3, ''Aarav Dup'', ''a@test.in'')]'
     output: '[(3, ''Aarav Dup'', ''a@test.in'')]'
-    explanation: Email 'a@test.in' has IDs 1 and 3. ID 1 is the lowest, so ID 3 is the duplicate to be purged.
+    explanation: "a@test.in has the ids 1 and 3. The row with the id 1 stays, and the row with the id 3 is a duplicate."
   constraints:
   - 1 <= len(Contacts) <= 1000
   - id is a unique integer primary key
@@ -155,31 +163,16 @@ drills:
     '
   hint: Project `id, name, email`.
 hints:
-- 'Use a subquery to find the surviving minimum id for each email: `SELECT MIN(id) FROM Contacts GROUP BY email`.'
-- Filter the outer table `WHERE id NOT IN (...)` to isolate all redundant rows.
-- '| # Pseudocode Blueprint
-
-  | SELECT id, name, email
-
-  | FROM Contacts
-
-  | WHERE id NOT IN (
-
-  |     SELECT MIN(id)
-
-  |     FROM Contacts
-
-  |     GROUP BY email
-
-  | )
-
-  | ORDER BY id;'
+  - "Which row of each email should stay? How do you find its id with `GROUP BY`?"
+  - "`SELECT MIN(id) FROM Contacts GROUP BY email` returns the ids of all rows that stay."
+  - "Return all other rows: `WHERE id NOT IN (SELECT MIN(id) FROM Contacts GROUP BY email) ORDER BY id`."
 solution:
   code: "SELECT\n    id,\n    name,\n    email\nFROM Contacts\nWHERE id NOT IN (\n    SELECT MIN(id)\n    FROM Contacts\n\
     \    GROUP BY email\n)\nORDER BY id;\n"
-  explanation: Grouping by email finds the earliest identifier for each contact record. Filtering with `id NOT IN (SELECT
-    MIN(id) ...)` isolates all subsequent duplicate entries with identical emails, allowing safe inspection or purging while
-    preserving the original row.
+  explanation: |
+    In the example, the subquery returns the ids 1 (a@test.in) and 2 (p@test.in). The id 3 isn't in this list, so this row is a duplicate.
+
+    First look at these rows. If they are correct, you can delete them with the same condition: `DELETE FROM Contacts WHERE id NOT IN (...)`.
   time: O(N) with index on email
   space: O(U) for distinct email set
 pitch_script: '**(Clarify)** "We need to identify all duplicate contact records sharing the same email address, preserving

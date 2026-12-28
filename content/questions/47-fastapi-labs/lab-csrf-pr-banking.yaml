@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three CSRF and header security flaws in an online banking PR: mutating state on GET, skipping session binding on CSRF token validation, and omitting protective HTTP response headers."
-  brute_force: "Testing only a happy transfer with valid headers without testing GET mutations, forged CSRF pairs, or response headers."
+  problem_it_solves: "Find three errors: a GET request moves money, the CSRF token isn't compared with the login, and two protecting headers are missing."
+  brute_force: "Test only one correct transfer with the correct token. You don't see what happens with a GET request or with an invented token."
   brute_force_complexity: "Lets cross-site images/links trigger transfers on GET, allows forged unbound CSRF tokens, and drops anti-clickjacking headers."
-  key_insight: "Restrict state changes to `POST`, compare CSRF header and cookie against `SESSIONS[session_id]['csrf']` using `hmac.compare_digest`, and attach `X-Content-Type-Options: nosniff` + `X-Frame-Options: DENY`."
+  key_insight: "Only POST may move money. Compare the CSRF header and the cookie with the value that is stored for this login, with hmac.compare_digest. And add X-Content-Type-Options: nosniff and X-Frame-Options: DENY to every answer."
   real_world: "Consumer online banking portals protecting transfers against CSRF and iframe clickjacking."
 statement:
-  clean: |-
-    An AI-assisted pull request implements a quick transfer endpoint for an online banking portal (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    An online banking portal (an invented example) gets a route for a quick transfer of money. An AI wrote this pull request. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: security audit caught an online banking transfer action mounted on `GET`, naive header-vs-cookie matching bypassing session checks, and missing `nosniff` / frame protection headers.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /transfers/quick?amount=50 (authenticated cookie)'
     output: '405 Method Not Allowed'
-    explanation: State-changing transfers must never run on GET.
+    explanation: "The user is logged in, but `GET` must not change anything. The route accepts only `POST`, so the answer is 405, \"Method Not Allowed\"."
   constraints:
-  - "GET requests to the quick transfer endpoint are rejected with 405 without transferring funds"
-  - "POST requests with unbound forged tokens or missing CSRF headers fail with 403"
-  - "Responses always carry X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
+  - "A GET request to the quick transfer gets 405, and no money is moved"
+  - "A POST request without a CSRF header, or with tokens that don't belong to the login, gets 403"
+  - "Every answer contains X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
 constraint_quiz:
   prompt: Why is mounting `/transfers/quick` on `@app.get` dangerous even if query checks exist?
   options:
@@ -74,9 +74,9 @@ starter_code: |
       sess["balance"] -= amount
       return {"user": sess["user"], "balance": sess["balance"]}
 hints:
-- "Act as the browser and as an attacker for each constraint: what is sent, and what comes back?"
-- "Check HTTP verb safety for state mutations, server-session binding with constant-time comparison, and framing/MIME response headers in the Docs tab."
-- "Add `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` inside `security_headers`, change `@app.get` to `@app.post(\"/transfers/quick\")`, and verify `x_csrf_token` and `csrf_token` against `sess[\"csrf\"]` with `hmac.compare_digest`."
+  - "For each rule, play the browser and then an attacker. What is sent, and what comes back?"
+  - "Which method may change data? With which stored value must the token be compared? Which headers protect the browser? See the Docs tab."
+  - "Set both headers in security_headers. Change @app.get to @app.post for /transfers/quick. Compare x_csrf_token and csrf_token with sess[\"csrf\"], both with hmac.compare_digest."
 solution:
   code: |
     import hmac
@@ -113,7 +113,8 @@ solution:
             raise HTTPException(403, detail="invalid csrf token")
         sess["balance"] -= amount
         return {"user": sess["user"], "balance": sess["balance"]}
-  explanation: "Switching to `POST`, binding CSRF verification to `sess['csrf']` via `hmac.compare_digest`, and adding `nosniff` + `DENY` headers closes all three security flaws."
+  explanation: |
+    A `GET` request can be started by a simple link or an image on another website, so it must never move money. Now the route accepts only `POST`. The token is compared with `sess['csrf']`, so an invented pair of cookie and header doesn't work anymore. The headers `nosniff` and `DENY` are added to each answer.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three security defects in the online banking PR: moved the state-changing transfer off `GET` onto `POST`, replaced unbound `!=` checking with `hmac.compare_digest` tied to `sess['csrf']`, and added `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` in middleware."

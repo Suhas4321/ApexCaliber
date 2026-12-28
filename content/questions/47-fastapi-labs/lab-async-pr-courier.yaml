@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three concurrency and security defects in a logistics PR: synchronous requests.get inside async def, sequential awaits in a loop, and wildcard CORS with credentials."
-  brute_force: "Checking only that the endpoint returns 200 OK for a single request."
+  problem_it_solves: "Find three errors: a blocking call inside async def, three calls that run one after the other, and a CORS setting that is not safe."
+  brute_force: "Send one request, get status 200, and think that the code is fine. With one user, you don't notice any of these errors."
   brute_force_complexity: "Freezes the event loop under concurrent traffic, runs 3 carrier queries sequentially, and breaks browser CORS credential rules."
-  key_insight: "Replace requests.get with httpx.AsyncClient, fan out carrier requests with asyncio.gather, and list explicit origins whenever allow_credentials=True."
+  key_insight: "Replace requests.get, which blocks, with httpx.AsyncClient and await. Start all three calls together with asyncio.gather. If allow_credentials is True, list the allowed origins by name."
   real_world: "Logistics shipment-ETA aggregators calling three carrier APIs per customer tracking page."
 statement:
-  clean: |-
-    An AI-assisted pull request "simplifies" a shipment ETA service that asks three carriers for an estimate (illustrative). Read the diff, mark what looks risky, then patch the file so every check passes.
+  clean: |
+    A shipping service (an invented example) asks three carriers (companies that deliver parcels) when a parcel will arrive. An AI wrote a pull request that "simplifies" this code. Read the changed lines, mark what looks risky, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant replaced `httpx.AsyncClient` and `asyncio.gather` with `requests.get` inside a sequential `for` loop, and set `allow_origins=["*"]` with `allow_credentials=True`. Fix all three defects.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /shipments/TRK-9/eta'
     output: '200 OK {"tracking_id": "TRK-9", "carriers": {"fast": 18, "air": 12, "rail": 30}}'
-    explanation: All three carriers are fetched concurrently via httpx.AsyncClient, with /_stats recording max_in_flight == 3.
+    explanation: "All three carriers are asked at the same time. So `/_stats` shows `max_in_flight == 3`."
   constraints:
-  - "Under five concurrent requests the server keeps answering (its heartbeat keeps ticking)"
-  - "The three carriers are asked at the same time (3 in flight)"
-  - "The CORS setup is safe for browsers that send cookies"
+  - "With five requests at the same time, the server still reacts. A small task that runs regularly, the heartbeat, must not stop"
+  - "The three carriers are asked at the same time (3 calls are running together)"
+  - "The CORS setting is safe for browsers that send cookies"
 constraint_quiz:
   prompt: Why does switching from `httpx.AsyncClient` to `requests.get` inside `async def` fail under concurrent load?
   options:
@@ -98,9 +98,9 @@ starter_code: |
               _stats["in_flight"] -= 1
       return {"tracking_id": tracking_id, "carriers": results}
 hints:
-- "Run the checks and read the names of the failing ones: each is one guarantee the PR broke."
-- "Two failures are about waiting: one call blocks everyone, and carriers may be asked one by one. The third is about which browsers may call this API."
-- "Use an async client and start the carrier calls together. When credentials are allowed, list the trusted origins explicitly."
+  - "Run the checks and read the names of the ones that fail. Each one belongs to one error in the pull request."
+  - "Two errors are about waiting: one call stops all users, and the carriers are asked one after the other. The third one is about which websites may use this API."
+  - "Use an async client, and start all calls to the carriers together. If cookies are allowed, write the trusted origins into the list and don't use a star."
 solution:
   code: |
     import asyncio
@@ -150,7 +150,8 @@ solution:
             )
         results = {carrier: resp.json()["eta_hours"] for carrier, resp in zip(CARRIERS, responses)}
         return {"tracking_id": tracking_id, "carriers": results}
-  explanation: "Replacing `requests.get` with `httpx.AsyncClient` + `asyncio.gather` keeps the event loop unblocked and runs all three carrier lookups concurrently, while restricting `allow_origins` fixes the wildcard-credentials CORS flaw."
+  explanation: |
+    `requests.get` blocked the event loop, so all users had to wait. With `httpx.AsyncClient` and `await`, other requests can run in the meantime. `asyncio.gather` asks all three carriers at the same time. And `allow_origins` now contains only trusted websites. Before, every website could use the API with the cookies of the user.
   time: O(1)
   space: O(1)
 pitch_script: "I spotted three issues in the PR: `requests.get` blocked the event loop inside `async def`, the `for` loop serialized all three carrier calls instead of gathering them, and `allow_origins=['*']` was paired with `allow_credentials=True`. Switching to `httpx.AsyncClient` with `asyncio.gather` and explicit origins resolved all three."

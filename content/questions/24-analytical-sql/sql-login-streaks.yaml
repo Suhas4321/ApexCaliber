@@ -31,23 +31,32 @@ hidden_seeds:
     (17, 6, 1, '2026-06-01'), (18, 6, 2, '2026-06-02'), (19, 6, 3, '2026-06-03'), (20, 6, 4, '2026-06-04'),
     (21, 6, 5, '2026-06-05'), (22, 6, 5, '2026-06-05'), (23, 6, 7, '2026-06-07');
 concept:
-  problem_it_solves: You need each user's longest run of back-to-back days with at least one login, when
-    a user can log in several times on one day.
-  brute_force: For every login day, walk forward one day at a time while the next day has a login, and
-    keep the longest walk. That is one lookup per day of every streak, and it is hard to write in SQL.
+  problem_it_solves: "A **streak** is a series of days directly after each other. You look for the longest streak of each user. A user can log in several times on the same day, but this counts as only one day."
+  brute_force: "For each day, check if there is a login on the next day, and then on the one after it, and so on. In SQL, this is difficult to write, and it needs very many comparisons."
   brute_force_complexity: O(N * L) lookups for N login days and streaks of length L.
-  key_insight: 'Number each user''s distinct login days in order. Inside a run of back-to-back days, the
-    day number and the row number both go up by 1, so `day_no - ROW_NUMBER()` stays the same. That
-    difference names the run, and the run''s length is a `COUNT(*)`.'
+  key_insight: |-
+    Number the days of each user, and subtract this number from the day:
+
+    - Days 1, 2, 3, 5
+    - Numbers 1, 2, 3, 4
+    - Difference 0, 0, 0, 1
+
+    In a streak, both numbers increase by 1, so the difference stays the same. After a gap, it changes. So all days with the same difference belong to one streak.
   real_world: Daily habit streaks, consecutive days a sensor was online, and "logged in N days in a row"
     badges all use this "gaps and islands" trick.
 statement:
   clean: |
-    `members(id, handle)` lists the members of a writing app. `logins(id, member_id, day_no, day)` has one row per login. `day_no` counts days since launch (day 1, day 2, ...), and `day` is the same date as ISO text (`YYYY-MM-DD`). A member can log in several times on one day.
+    An app has two tables:
 
-    A streak is a run of back-to-back days on which the member logged in at least once. Find each member's longest streak. Several logins on one day count as one day. A member who never logged in has a longest streak of 0.
+    - `members(id, handle)`: the users. `handle` is the user name.
+    - `logins(id, member_id, day_no, day)`: one row for each login. `day_no` is the number of the day (1, 2, 3 and so on), and `day` is the same day as a date.
 
-    Return the columns `handle` and `longest_streak`, ordered by `handle`.
+    Find the longest streak of each user: the largest number of back-to-back days (days directly after each other) with at least one login.
+
+    - Several logins on the same day count as one day.
+    - A user without a login has the value 0.
+
+    Return the columns `handle` and `longest_streak`, sorted by `handle`.
   oa_story: |
     **Quillnest: streak badges**
 
@@ -61,10 +70,10 @@ statement:
   examples:
   - input: 'logins of one member on days 1, 2, 3, 5'
     output: '3'
-    explanation: Days 1 to 3 are one run; day 5 starts a new run of 1.
+    explanation: "The days 1, 2 and 3 are one streak with the length 3. Day 4 is missing, so day 5 is a new streak with the length 1."
   - input: 'logins of one member on day 4, three times'
     output: '1'
-    explanation: Three logins on one day are one day.
+    explanation: "All three logins are on the same day, so this is only one day."
   constraints:
   - logins holds between 0 and 10^5 rows
   - (member_id, day_no) pairs may repeat
@@ -214,10 +223,9 @@ drills:
     ORDER BY m.handle;
   hint: An inner join drops quietpen. With a `LEFT JOIN`, `COUNT` of a `NULL` column gives 0.
 hints:
-- Repeated logins on one day must not look like a run. What do you do with them first?
-- Number each member's distinct days in order. What stays the same across a run?
-- '`day_no - ROW_NUMBER() OVER (PARTITION BY member_id ORDER BY day_no)` names each run; `GROUP BY`
-  it and take the largest `COUNT(*)`.'
+  - "Several logins on one day must count as one. What do you do first?"
+  - "Number the different days of each user in their order. What happens if you subtract this number from the day?"
+  - "Group by `day_no - ROW_NUMBER() OVER (PARTITION BY member_id ORDER BY day_no)`. Count the rows of each group and take the largest number."
 solution:
   code: |
     SELECT m.handle, COALESCE(MAX(s.streak), 0) AS longest_streak
@@ -234,11 +242,16 @@ solution:
     GROUP BY m.id, m.handle
     ORDER BY m.handle;
   explanation: |
-    `SELECT DISTINCT member_id, day_no` turns repeated logins on one day into one row. Without it, margin_notes's three day-4 logins get three row numbers, and one of them lines up with days 7 and 8 as a fake run of 3.
+    The query works in four steps:
 
-    Within a run of back-to-back days, `day_no` and `ROW_NUMBER()` both rise by 1, so `day_no - ROW_NUMBER()` is the same for every day of the run. Grouping by that value gives one row per run, and `COUNT(*)` is its length.
+    - `SELECT DISTINCT member_id, day_no` makes one row for each day, also if there were several logins.
+    - `day_no - ROW_NUMBER()` gives all days of a streak the same value.
+    - `GROUP BY` this value and `COUNT(*)` return the length of each streak.
+    - `MAX` returns the longest one.
 
-    The outer `LEFT JOIN` keeps members with no logins. Their `MAX(s.streak)` is `NULL`, and `COALESCE` makes it 0. The day number is stored next to the date, so no date function is needed.
+    The `LEFT JOIN` keeps users without a login. Their maximum is `NULL`, and `COALESCE` changes it to 0.
+
+    Without the first step, the result would be wrong: margin_notes has three logins on day 4. They would get three different numbers, and one of them would seem to belong to the days 7 and 8.
   time: O(N log N) to sort each member's days
   space: O(N) for the distinct days
 pitch_script: |

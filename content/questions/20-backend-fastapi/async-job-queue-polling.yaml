@@ -9,55 +9,41 @@ archived:
   since: "2026-12-13"
 
 concept:
-  problem_it_solves: >-
-    "How do you process long-running tasks (15s–10m) over HTTP without triggering reverse proxy 504 Gateway Timeouts?"
-    Holding open a synchronous HTTP connection while a heavy ML model or video encoder runs causes reverse proxies
-    (Cloudflare, Nginx, AWS ALB) to terminate the TCP socket after 30 to 60 seconds with HTTP 504 / 524 timeouts.
-    The HTTP 202 Accepted + Polling pattern decouples request submission from job completion.
-  brute_force: >-
-    Awaiting the 45-second machine learning job directly inside the FastAPI route handler.
-    Client connections hang, worker threads remain blocked, and edge proxies abort the connection.
+  problem_it_solves: "An AI model or a video converter can need several minutes. If the client waits for the answer during this time, a server in between (a **proxy** such as nginx) stops the connection, often after 60 seconds. The client then gets status 504. With 202 and polling, every single request is short."
+  brute_force: "Run the 45-second job directly in the route, and answer only when it is finished. The client has to wait, the connection stays open all the time, and the proxy may close it before the answer is ready."
   brute_force_complexity: O(T) synchronous blocking connection; crashes proxy connection limits under moderate traffic.
-  key_insight: >-
-    Decouple ingestion from execution:
-    1. Client submits job via POST -> server queues job in Redis and returns `HTTP 202 Accepted` with a `job_id` in <50ms.
-    2. Background worker pulls job from queue and computes asynchronously.
-    3. Client polls `GET /jobs/{job_id}`:
-       - While working: returns `HTTP 200 OK` (or 202) with `status: "processing"`, `progress_percent`, and `retry_after`.
-       - When finished: returns `HTTP 200 OK` with `status: "completed"` and the asset URL.
+  key_insight: |-
+    Separate two things: accepting the job and doing the work.
+
+    1. The client sends the job. The server puts it into a queue (a waiting line for jobs) and immediately answers with 202 and a `job_id`.
+    2. A **worker** (another program) takes the job from the queue and does the work.
+    3. The client asks `GET /jobs/{job_id}` until the status is `completed` or `failed`.
   real_world: >-
     FitLabs IDM-VTON virtual try-on diffusion pipeline, OpenAI Batch API, AWS Transcribe, and Stripe payment exports.
 
 statement:
   clean: |
-    Implement an asynchronous job queue and polling dispatcher using async job 202 accepted:
-    `def poll_job_status(self, job: dict, current_tick: int) -> dict`.
-    
-    Given a `job` dictionary containing:
-    - `job_id`: string identifier
-    - `created_tick`: integer creation time
-    - `duration_ticks`: integer required processing ticks
-    - `payload`: optional dictionary of job parameters
-    
-    And `current_tick` (integer representing current simulated time):
-    1. If `current_tick < job["created_tick"]`:
-       return `{"status_code": 400, "status": "invalid_tick", "message": "Current tick precedes job creation"}`
-    2. Calculate elapsed ticks: `elapsed = current_tick - job["created_tick"]`.
-    3. If `elapsed == 0`:
-       return `{"status_code": 202, "status": "pending", "progress_percent": 0, "retry_after": 2}`
-    4. If `0 < elapsed < job["duration_ticks"]`:
-       Calculate integer progress: `progress = int((elapsed / job["duration_ticks"]) * 100)`
-       return `{"status_code": 200, "status": "processing", "progress_percent": progress, "retry_after": 1}`
-    5. If `elapsed >= job["duration_ticks"]`:
-       If `job.get("payload", {}).get("simulate_failure")`:
-         return `{"status_code": 200, "status": "failed", "error": "Inference computation failed", "progress_percent": 100}`
-       Otherwise:
-         return {
-           "status_code": 200,
-           "status": "completed",
-           "result_url": f"https://fitlabs.ai/results/{job['job_id']}.png",
-           "progress_percent": 100
-         }
+    Some tasks take so long that the client can't wait for the result. The server then accepts the task as a **job** and answers immediately with status 202, which means "accepted, but not finished". Later, the client asks again and again how far the job is. This is called **polling**, and the whole pattern is known as **async job 202 accepted**.
+
+    Write `def poll_job_status(self, job: dict, current_tick: int) -> dict`. It returns the answer that the client gets at this moment. Time is counted in **ticks** (the steps of a simulated clock).
+
+    `job` contains:
+
+    - `job_id`: the ID of the job, a string
+    - `created_tick`: the tick when the job was created
+    - `duration_ticks`: how many ticks the job needs
+    - `payload`: more data for the job, a dict that can be missing
+
+    First calculate the time since the start: `elapsed = current_tick - job["created_tick"]`. Then use these rules, in this order:
+
+    1. `current_tick < job["created_tick"]`: this moment is before the start. Return `{"status_code": 400, "status": "invalid_tick", "message": "Current tick precedes job creation"}`.
+    2. `elapsed == 0`: the job was just created. Return `{"status_code": 202, "status": "pending", "progress_percent": 0, "retry_after": 2}`.
+    3. `elapsed < job["duration_ticks"]`: the job is running. Calculate `progress = int((elapsed / job["duration_ticks"]) * 100)`. Return `{"status_code": 200, "status": "processing", "progress_percent": progress, "retry_after": 1}`.
+    4. `elapsed >= job["duration_ticks"]`: the job has ended.
+       - If `payload` contains `simulate_failure` with a true value, the job failed. Return `{"status_code": 200, "status": "failed", "error": "Inference computation failed", "progress_percent": 100}`.
+       - If not, return `{"status_code": 200, "status": "completed", "result_url": f"https://fitlabs.ai/results/{job['job_id']}.png", "progress_percent": 100}`.
+
+    `retry_after` tells the client how many seconds it should wait before it asks again.
   oa_story: |
     **FitLabs Virtual Try-On — IDM-VTON Diffusion Polling Pipeline**
     
@@ -70,13 +56,13 @@ statement:
   examples:
     - input: 'job = {"job_id": "vton_1", "created_tick": 10, "duration_ticks": 5}, current_tick = 10'
       output: '{"status_code": 202, "status": "pending", "progress_percent": 0, "retry_after": 2}'
-      explanation: "Job just created (elapsed=0), returns 202 Accepted."
+      explanation: "The job was created at tick 10, and it is tick 10 now. `elapsed` = 10 − 10 = 0, so the job was just accepted: 202."
     - input: 'job = {"job_id": "vton_1", "created_tick": 10, "duration_ticks": 5}, current_tick = 12'
       output: '{"status_code": 200, "status": "processing", "progress_percent": 40, "retry_after": 1}'
-      explanation: "Elapsed 2/5 ticks (40% progress), returns processing."
+      explanation: "`elapsed` = 12 − 10 = 2, and the job needs 5 ticks. 2 / 5 × 100 = 40, so the progress is 40 percent."
     - input: 'job = {"job_id": "vton_1", "created_tick": 10, "duration_ticks": 5}, current_tick = 15'
       output: '{"status_code": 200, "status": "completed", "result_url": "https://fitlabs.ai/results/vton_1.png", "progress_percent": 100}'
-      explanation: "Job completed, returns final result URL."
+      explanation: "`elapsed` = 15 − 10 = 5. This is the full duration, so the job is finished and the answer contains the URL."
   constraints:
     - "duration_ticks >= 1"
     - "job_id is a non-empty string"
@@ -231,9 +217,19 @@ drills:
     hint: "Return current >= created."
 
 hints:
-  - "Check `if current_tick < job['created_tick']:` first and return status_code 400."
-  - "Compute `elapsed = current_tick - job['created_tick']`. If 0, return status_code 202 with status 'pending' and progress 0."
-  - "If `elapsed < job['duration_ticks']`, compute progress percentage and return 'processing'. Otherwise check `job.get('payload', {}).get('simulate_failure')` to return 'failed' or 'completed'."
+  - "First check if `current_tick` is before `job[\"created_tick\"]`. In this case, return the answer with status code 400."
+  - "Calculate `elapsed`. There are three cases left: exactly 0, less than `duration_ticks`, and everything else. For the last case, read the failure with `job.get(\"payload\", {}).get(\"simulate_failure\")`, because `payload` can be missing."
+  - |-
+    ```text
+    if current_tick < created_tick: return 400, "invalid_tick"
+    elapsed = current_tick - created_tick
+    if elapsed == 0: return 202, "pending"
+    if elapsed < duration_ticks:
+        progress = int(elapsed / duration_ticks * 100)
+        return 200, "processing"
+    if payload says simulate_failure: return 200, "failed"
+    return 200, "completed", with the result_url
+    ```
 
 solution:
   code: |
@@ -286,10 +282,13 @@ solution:
                 "progress_percent": 100,
             }
   explanation: |
-    The state machine transitions based on elapsed time:
-    - `elapsed == 0`: initial enqueue, returning HTTP 202 Accepted.
-    - `0 < elapsed < duration`: active processing, returning percentage completion and `retry_after`.
-    - `elapsed >= duration`: terminal state, checking for worker errors or returning the generated resource URL.
+    The function calculates how many ticks have passed since the start and compares this number with the duration.
+
+    - 0 ticks: the job was just accepted, so the answer is 202.
+    - Fewer ticks than the duration: the job is running. After 2 of 5 ticks, the progress is 2 / 5 × 100 = 40 percent.
+    - As many ticks as the duration or more: the job has ended. The answer contains an error or the URL of the result.
+
+    The status code is 200 even if the job failed, because the request for the status itself worked.
   time: O(1) arithmetic
   space: O(1)
 

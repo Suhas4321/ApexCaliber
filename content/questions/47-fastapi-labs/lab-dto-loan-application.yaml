@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent mass assignment on a loan application API while supporting partial edits and hiding internal underwriting risk scores from clients."
-  brute_force: "Accepting an untyped payload dict on POST and PATCH and returning the stored loan dict straight back."
+  problem_it_solves: "Decide exactly which fields a client may send, which ones are stored, and which ones are sent back."
+  brute_force: "Accept any dict from the client, store it, and send it back. A client can then send \"status\": \"approved\" and approve its own loan. This error is called mass assignment."
   brute_force_complexity: "Lets callers forge status='approved' or approved_amount on submission and leaks internal risk_score."
-  key_insight: "Split LoanCreate, LoanUpdate, LoanInDB, and LoanOut so server-owned fields (id, status, approved_amount, risk_score) never accept client input and risk_score never appears in LoanOut."
+  key_insight: "Write four models. LoanCreate and LoanUpdate contain only the fields that a client may send. LoanInDB contains everything that is stored. LoanOut contains what the client may see, so everything except risk_score."
   real_world: "Lending intake services, credit-line application flows, and account onboarding APIs."
 statement:
-  clean: |-
-    A fintech loan service (illustrative) accepts applications, lets applicants edit their purpose or requested amount before review, and returns application status. Fill in the `core` slot to define separate schemas and routes for creating, updating, and reading applications so callers cannot set `status` or `approved_amount` and internal `risk_score` never leaks.
+  clean: |
+    A loan service (an invented example) accepts applications for loans. People may change the purpose or the amount until the application is checked. In the `core` slot, write separate schemas (models that describe which fields are allowed) and the routes for creating, changing and reading an application. A client must not be able to set `status` or `approved_amount`, and the internal number `risk_score` must never appear in an answer.
   oa_story: |-
     Illustrative scenario: a loan intake service let callers pass extra JSON attributes directly into stored loan records, allowing applicants to set their own `status` to `"approved"` and read confidential risk scores.
   trigger_keywords:
@@ -20,12 +20,12 @@ statement:
   examples:
   - input: 'POST /loans {"applicant": "Asha", "requested_amount": 50000, "purpose": "machinery", "status": "approved", "approved_amount": 50000}'
     output: '201 Created {"id": 1, "applicant": "Asha", "requested_amount": 50000, "purpose": "machinery", "status": "pending", "approved_amount": 0}'
-    explanation: Server-owned status and approved_amount remain at server defaults regardless of forged keys in the request body.
+    explanation: "The client tries to approve its own loan. `status` and `approved_amount` are not in `LoanCreate`, so they are ignored: the status is `pending`, and the approved amount is 0."
   constraints:
-  - "POST /loans answers 201, assigns sequential id starting at 1, sets status to pending and approved_amount to 0, and ignores any client-supplied id, status, or approved_amount"
-  - "PATCH /loans/{lid} updates only requested_amount or purpose (and never changes status or approved_amount); unknown ids return 404"
-  - "GET /loans/{lid} returns the public application fields (or 404) and no response ever includes risk_score"
-  - "Non-positive requested_amount is rejected with 422"
+  - "POST /loans answers with 201. The ID starts at 1 and grows by 1, the status is pending, and approved_amount is 0. If the client sends id, status or approved_amount, they are ignored"
+  - "PATCH /loans/{lid} changes only requested_amount or purpose, never status or approved_amount. For an unknown ID, answer with 404"
+  - "GET /loans/{lid} returns the public fields, or 404. No answer ever contains risk_score"
+  - "If requested_amount is 0 or less, answer with 422"
 constraint_quiz:
   prompt: Why must `status` and `approved_amount` stay off `LoanCreate` and `LoanUpdate`?
   options:
@@ -67,9 +67,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "List which fields belong strictly to the caller (`applicant`, `requested_amount`, `purpose`), which belong to internal storage (`risk_score`), and which the server owns (`id`, `status`, `approved_amount`)."
-- "Read the Extra Models and Models cards in the Docs tab for separating inbound, storage, and response shapes."
-- "Create four Pydantic models (`LoanCreate`, `LoanUpdate` with `None` defaults, `LoanInDB`, and `LoanOut` omitting `risk_score`), store with `next(NEXT_ID)` and `'pending'`/`0`, and update with `exclude_unset=True`."
+  - "Sort the fields into three groups: what the client decides (applicant, requested_amount, purpose), what the server decides (id, status, approved_amount), and what stays internal (risk_score)."
+  - "Read Models and Extra Models in the Docs tab. There, the input, the stored data and the output have different models."
+  - "Write LoanCreate, LoanUpdate (every field is None by default), LoanInDB, and LoanOut without risk_score. For a new application, use next(NEXT_ID) for the ID, the status 'pending' and the approved amount 0. For a change, use model_dump(exclude_unset=True)."
 solution:
   code: |
     import itertools
@@ -116,7 +116,8 @@ solution:
     async def get_loan(lid: int):
         return _loan_or_404(lid)
     # TODO-END core
-  explanation: "`LoanCreate` and `LoanUpdate` accept only applicant-editable fields (ignoring forged `status`, `approved_amount`, or `id`), `LoanInDB` holds `risk_score`, and `LoanOut` strips `risk_score` on every response."
+  explanation: |
+    `LoanCreate` and `LoanUpdate` don't contain `status`, `approved_amount` or `id`. If a client sends them, they are ignored. `LoanInDB` contains `risk_score`, and `LoanOut` doesn't, so FastAPI removes it from every answer. `exclude_unset=True` returns only the fields that the client really sent, so the others stay as they were.
   time: O(1)
   space: O(1)
 pitch_script: "I split the loan API into `LoanCreate`, `LoanUpdate`, `LoanInDB`, and `LoanOut` so callers can never submit `id`, `status`, or `approved_amount`, `PATCH` stays partial with `exclude_unset=True`, and `risk_score` never leaves the server."

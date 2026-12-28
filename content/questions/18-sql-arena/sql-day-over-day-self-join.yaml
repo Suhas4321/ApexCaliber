@@ -20,23 +20,33 @@ hidden_seeds:
     (11, '2026-03-11', 36), (12, '2026-03-12', 36), (13, '2026-03-13', 50),
     (15, '2026-03-15', 60), (16, '2026-03-16', 61);
 concept:
-  problem_it_solves: You need the days whose value is higher than the value of the calendar day just before
-    them, in a log where some days are missing.
-  brute_force: Compare each row with the previous row in the log, for example with `LAG`. When a day is
-    missing, the "previous row" is two days back, and the comparison is wrong.
+  problem_it_solves: "You look for all days with a higher value than the day before. But some days are missing in the table. So the previous **row** isn't always the previous **day**."
+  brute_force: "Compare each row with the row before it, for example with `LAG`. If day 2 is missing, day 3 is compared with day 1. This is wrong, because day 1 isn't the day directly before."
   brute_force_complexity: O(N log N) for the ordering, but days after a gap are compared with the wrong
     day.
-  key_insight: Join the table to itself on "yesterday's day number = today's day number - 1". A day whose
-    yesterday is missing finds no partner, so it is never compared.
+  key_insight: |-
+    Join the table with itself (**self join**): one copy is today, and the other one is yesterday. The condition is `yesterday.day_no = today.day_no - 1`.
+
+    If yesterday is missing in the table, there is no match, and the day isn't in the result.
   real_world: Daily revenue, sign-ups or sensor readings compared with the day before, where a missing
     day must not be treated as the day before.
 statement:
   clean: |
-    `readings(day_no, day, kwh)` holds the daily output of a solar co-op. `day_no` counts days since the panels went live (day 1, day 2, ...), and `day` is the same date as ISO text (`YYYY-MM-DD`). `kwh` is `NULL` when the meter failed. Days when the logger was offline have no row.
+    The table `readings(day_no, day, kwh)` shows how much power a solar roof has produced on each day:
 
-    Use a self join to find every day whose output is higher than the output of the day directly before it (`day_no - 1`). A day whose previous day has no row, or where either day's `kwh` is `NULL`, has nothing to compare and is not reported. Equal output is not higher.
+    - `day_no`: the number of the day (1, 2, 3 and so on).
+    - `day`: the date as text, such as `2026-04-01`.
+    - `kwh`: the power. It is `NULL` if the meter had an error.
 
-    Return `day`, `kwh` and `previous_kwh`, ordered by `day`.
+    If the recorder was off, the row for this day is missing.
+
+    Use a self join to find each day with a higher value than the day directly before it (`day_no - 1`). A day isn't in the result in these cases:
+
+    - The row of the day before is missing.
+    - One of the two values is `NULL`.
+    - Both values are equal.
+
+    Return the columns `day`, `kwh` and `previous_kwh`, sorted by `day`.
   oa_story: |
     **Sunny Ridge Solar Co-op: "up from yesterday" alerts**
 
@@ -50,10 +60,10 @@ statement:
   examples:
   - input: 'readings: (1, 2026-04-01, 10), (2, 2026-04-02, 12)'
     output: 2026-04-02 | 12 | 10
-    explanation: Day 2 is higher than day 1.
+    explanation: "Day 2 has 12, and day 1 has 10. Because 12 > 10, day 2 is in the result."
   - input: 'readings: (1, 2026-04-01, 10), (3, 2026-04-03, 12)'
     output: no rows
-    explanation: Day 2 is missing, so day 3 has no previous day to compare with.
+    explanation: "Day 2 is missing. So there is no day directly before day 3, and nothing can be compared."
   constraints:
   - readings holds between 0 and 10^5 rows
   - day_no is unique; kwh may be NULL
@@ -202,9 +212,9 @@ drills:
     ORDER BY t.day;
   hint: With `COALESCE`, 35 after a failed meter reads as a gain over 0.
 hints:
-- The table must be read twice, once as "today" and once as "yesterday". How do you match the two?
-- Pair rows whose day numbers differ by exactly one, then compare their outputs.
-- '`FROM readings t JOIN readings y ON y.day_no = t.day_no - 1 WHERE t.kwh > y.kwh ORDER BY t.day`'
+  - "You need the same table twice: once for today and once for yesterday. How do the two rows fit together?"
+  - "The number of yesterday is the number of today minus 1. Use this as the condition of the join."
+  - "`FROM readings t JOIN readings y ON y.day_no = t.day_no - 1 WHERE t.kwh > y.kwh ORDER BY t.day`"
 solution:
   code: |
     SELECT t.day, t.kwh, y.kwh AS previous_kwh
@@ -213,11 +223,11 @@ solution:
     WHERE t.kwh > y.kwh
     ORDER BY t.day;
   explanation: |
-    `t` is today and `y` is yesterday. The join pairs each day with the row whose `day_no` is one less, so a day after the offline gap finds no partner and is dropped.
+    `t` is today, and `y` is yesterday. The join finds for each day the row with the number `day_no - 1`. If this row doesn't exist, the day isn't in the result.
 
-    `t.kwh > y.kwh` is unknown when either value is `NULL`, so a failed meter never counts as a gain or a loss. Equal values are not higher.
+    If one of the two values is `NULL`, the comparison `t.kwh > y.kwh` is unknown, and `WHERE` removes the row. Equal values are removed too, because the first one isn't larger.
 
-    `day_no` lets the join use plain integer arithmetic, which runs the same on SQLite and PostgreSQL. With only a date column, PostgreSQL would write `y.day = t.day - 1` on a `DATE`, and SQLite would need its own `date()` function.
+    Calculating with `day_no` works the same way in SQLite and PostgreSQL. With only a date, you would need different functions.
   time: O(N log N), one primary-key probe per day
   space: O(1) beyond the result
 pitch_script: |

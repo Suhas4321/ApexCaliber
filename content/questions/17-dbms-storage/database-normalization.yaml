@@ -5,41 +5,33 @@ brick_layer: 4
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does storing department names and office locations inside the employee table cause data anomalies?"
-    In an unnormalized table, if an engineering department changes its location, you must update 50,000 employee rows!
-    If one row is missed, data becomes inconsistent (Update Anomaly).
-    If a department has no employees currently hired, you cannot record its existence without creating dummy employees (Insertion Anomaly).
-    If the last employee leaves, the entire department is accidentally deleted (Deletion Anomaly).
-  brute_force: >-
-    Keeping all attributes in a single wide table (denormalization).
-    While fast for simple reads, it creates massive data redundancy, storage bloat, and write anomalies.
+  problem_it_solves: |-
+    A table contains the name and the location of the department for each employee. If 50 employees work in the same department, the same location is stored 50 times. This causes three problems:
+
+    - If the department moves, you must change 50 rows. If you forget one, the data is contradictory.
+    - You can't store a department without employees.
+    - If you delete the last employee, the data of the department is also gone.
+  brute_force: "Keep everything in one table. Reading is easy, but the same data is stored many times, and all copies must be changed together."
   brute_force_complexity: O(1) reads, but O(N) expensive and risky multi-row updates.
-  key_insight: >-
-    Third Normal Form (3NF) states that every non-key attribute must depend on the primary key, the whole primary key,
-    and nothing but the primary key ("so help me Codd").
-    Because `dept_name` depends on `dept_id` rather than directly on `emp_id` (a Transitive Dependency),
-    the table must be decomposed into two related tables: `employees` and `departments`.
+  key_insight: |-
+    Each fact should be stored in only one place. The location depends on the department and not directly on the employee: `emp_id` → `dept_id` → `dept_location`. This is called a **transitive dependency**.
+
+    So make two tables: the employees with the number of their department, and the departments with their name and location. This is the **third normal form (3NF)**.
   real_world: >-
     Relational database architecture, DynamoDB single-table design vs PostgreSQL schema normalization, and microservice domain modeling.
 
 statement:
   clean: |
-    Implement a schema decomposition algorithm using database normalization:
-    `decompose_to_3nf(unnormalized: list[dict]) -> dict`.
-    
-    Given a list of unnormalized records containing transitive dependencies:
-    `{"emp_id": int, "emp_name": str, "dept_id": int, "dept_name": str, "dept_location": str}`.
-    
-    Tasks:
-    1. If `unnormalized` is empty, return `{"employees": [], "departments": []}`.
-    2. Decompose the data into two 3NF-compliant relational tables:
-       - `employees`: list of `{"emp_id": int, "emp_name": str, "dept_id": int}`.
-       - `departments`: list of `{"dept_id": int, "dept_name": str, "dept_location": str}`.
-    3. Ensure `departments` is deduplicated on `dept_id` so each department appears exactly once.
-    4. Sort `employees` by `emp_id` ascending.
-    5. Sort `departments` by `dept_id` ascending.
-    6. Return `{"employees": employees_list, "departments": departments_list}`.
+    Divide one table into two (database normalization). Write `decompose_to_3nf(unnormalized)`.
+
+    `unnormalized` is a list of rows such as `{"emp_id": 101, "emp_name": "Alex", "dept_id": 1, "dept_name": "AI", "dept_location": "BLR"}`.
+
+    Create two lists:
+
+    - `employees`: `emp_id`, `emp_name` and `dept_id` of each row, sorted by `emp_id`.
+    - `departments`: `dept_id`, `dept_name` and `dept_location`, sorted by `dept_id`. Each department appears only once.
+
+    Return `{"employees": [...], "departments": [...]}`. For an empty input, both lists are empty.
   oa_story: |
     **DynamoDB to PostgreSQL Migration — Normalizing Legacy Tables**
     
@@ -52,10 +44,10 @@ statement:
   examples:
     - input: "unnormalized = [{'emp_id': 101, 'emp_name': 'Alex', 'dept_id': 1, 'dept_name': 'AI', 'dept_location': 'BLR'}, {'emp_id': 102, 'emp_name': 'Priya', 'dept_id': 1, 'dept_name': 'AI', 'dept_location': 'BLR'}]"
       output: "{'employees': [{'emp_id': 101, 'emp_name': 'Alex', 'dept_id': 1}, {'emp_id': 102, 'emp_name': 'Priya', 'dept_id': 1}], 'departments': [{'dept_id': 1, 'dept_name': 'AI', 'dept_location': 'BLR'}]}"
-      explanation: "Department 1 is deduplicated into a single row in departments."
+      explanation: "Both employees are in department 1. Its name and location are stored only once in departments."
   constraints:
-    - "unnormalized contains between 0 and 5,000 items"
-    - "emp_id and dept_id are positive integers"
+  - "unnormalized contains between 0 and 5,000 items"
+  - "emp_id and dept_id are positive whole numbers"
 
 constraint_quiz:
   prompt: >-
@@ -196,9 +188,9 @@ drills:
     hint: "Use `sorted(items, key=lambda x: x['emp_id'])`."
 
 hints:
-  - "If `unnormalized` is empty, return `{'employees': [], 'departments': []}`."
-  - "Extract employees with `emp_id`, `emp_name`, and `dept_id`. Sort by `emp_id`."
-  - "Extract unique departments mapped by `dept_id`, keeping `dept_name` and `dept_location`. Sort by `dept_id`."
+  - "Which of the five columns describe the employee, and which ones describe the department?"
+  - "A department must appear only once. Which data structure keeps only one entry for each key?"
+  - "Use a dictionary with `dept_id` as the key, and add a department only if it isn't there yet. At the end, sort with `sorted(..., key=lambda x: x[\"dept_id\"])`."
 
 solution:
   code: |
@@ -234,11 +226,14 @@ solution:
                 "departments": sorted_departments,
             }
   explanation: |
-    In the unnormalized table, `dept_name` and `dept_location` depend transitively on `emp_id` via `dept_id`.
-    By splitting the data into `employees` (storing the foreign key `dept_id`) and `departments`
-    (storing unique department rows), we satisfy 3NF.
-    
-    This eliminates update, insertion, and deletion anomalies.
+    The program goes through all rows once:
+
+    - It adds each employee with `dept_id`. This number is a **foreign key** (it points to a row in another table).
+    - It adds each department to a dictionary, but only if its number isn't there yet.
+
+    Then it sorts both lists.
+
+    If the department AI moves, you now change only one row. With a `JOIN` over `dept_id`, you get the original table back.
   time: O(N log N) dominated by sorting
   space: O(N) for output tables
 

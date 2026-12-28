@@ -8,32 +8,36 @@ archived:
   redirect_lesson: backend-m1-cors-preflight
   since: "2026-12-13"
 concept:
-  problem_it_solves: Why does a browser block web applications from querying APIs on another domain until a special OPTIONS
-    request succeeds? Cross-Origin Resource Sharing (CORS) protects users from malicious sites reading private intranet or
-    API data. For non-simple requests (custom headers like `Authorization` or methods like `PUT`/`DELETE`), browsers send
-    an HTTP `OPTIONS` preflight request. The server must explicitly declare allowed origins, methods, and headers.
-  brute_force: 'Blindly setting `Access-Control-Allow-Origin: *` on production authenticated APIs, exposing cookies and sensitive
-    data to CSRF attacks.'
+  problem_it_solves: "Without these rules, any website that you open could read data from other sites where you are logged in. So the browser asks the API first if the request has special headers such as `Authorization`, or a method such as `PUT` or `DELETE`. The API must name the origins, methods and headers that it allows."
+  brute_force: "Allow every origin with `Access-Control-Allow-Origin: *`. The error in the browser disappears, but now every website may read the answers of your API."
   brute_force_complexity: Severe browser security vulnerability.
-  key_insight: Evaluating the Origin, Method, and non-simple Headers against strict server policies returns HTTP 204 No Content
-    with `Access-Control-*` headers or appropriate 4xx rejections.
+  key_insight: "Check three lists one after the other: origin, method and headers. Stop at the first problem and return its status code. Only if all three are fine, return 204 with the `Access-Control-*` headers."
   real_world: FastAPI `CORSMiddleware`, AWS API Gateway CORS policies, and Cloudflare egress security headers.
 statement:
-  clean: "Implement a CORS preflight options decision engine for cross-origin browser security:\n`evaluate_cors_preflight(origin:\
-    \ str, method: str, headers: list[str], allowed_origins: list[str], allowed_methods: list[str], allowed_headers: list[str])\
-    \ -> dict`.\n\nInputs:\n- `origin`: client request `Origin` header (e.g. `\"https://app.payloop.in\"`).\n- `method`: requested\
-    \ `Access-Control-Request-Method` (e.g. `\"POST\"`).\n- `headers`: list of requested `Access-Control-Request-Headers`\
-    \ (e.g. `[\"Authorization\", \"Content-Type\"]`).\n- `allowed_origins`, `allowed_methods`, `allowed_headers`: server whitelist\
-    \ policies.\n\nRules:\n1. Origin Validation:\n   - If `origin not in allowed_origins` and `\"*\"` not in `allowed_origins`:\n\
-    \     return `{\"allowed\": False, \"status_code\": 403, \"headers\": {}}`.\n2. Method Validation:\n   - If `method.upper()`\
-    \ not in `[m.upper() for m in allowed_methods]`:\n     return `{\"allowed\": False, \"status_code\": 405, \"headers\"\
-    : {}}`.\n3. Header Validation:\n   - Case-insensitive check: all requested `headers` must be in `allowed_headers` OR belong\
-    \ to standard simple headers (`\"content-type\"`, `\"accept\"`, `\"origin\"`).\n   - If any requested header is disallowed:\n\
-    \     return `{\"allowed\": False, \"status_code\": 400, \"headers\": {}}`.\n4. Success (CORS Preflight Approved):\n \
-    \  - Return HTTP 204 No Content with response headers:\n     - `\"Access-Control-Allow-Origin\"`: `origin` (or `\"*\"\
-    ` if wildcard allowed)\n     - `\"Access-Control-Allow-Methods\"`: comma-separated `allowed_methods`\n     - `\"Access-Control-Allow-Headers\"\
-    `: comma-separated `allowed_headers`\n     - `\"Access-Control-Max-Age\"`: `\"86400\"`\n   - Result: `{\"allowed\": True,\
-    \ \"status_code\": 204, \"headers\": resp_headers}`."
+  clean: |
+    A web page on `https://app.payloop.in` wants to call an API on another **origin** (another combination of protocol, domain and port). For many such requests, the browser first asks the API for permission. It sends an `OPTIONS` request, called the **preflight**. If the answer doesn't allow the request, the browser doesn't send it. The rules for this are called CORS.
+
+    Build a **CORS preflight options decision engine**, the part of a server that answers this question:
+    `evaluate_cors_preflight(origin: str, method: str, headers: list[str], allowed_origins: list[str], allowed_methods: list[str], allowed_headers: list[str]) -> dict`.
+
+    What the browser asks:
+
+    - `origin`: where the page comes from, for example `"https://app.payloop.in"`
+    - `method`: the method that the page wants to use, for example `"POST"`
+    - `headers`: the headers that the page wants to send, for example `["Authorization", "Content-Type"]`
+
+    What the server allows: `allowed_origins`, `allowed_methods` and `allowed_headers`.
+
+    Check in this order:
+
+    1. **Origin:** if `origin` is not in `allowed_origins`, and `"*"` (every origin) is not in it either, return `{"allowed": False, "status_code": 403, "headers": {}}`.
+    2. **Method:** if the method is not allowed, return `{"allowed": False, "status_code": 405, "headers": {}}`. Uppercase and lowercase letters count as the same.
+    3. **Headers:** each header must be in `allowed_headers`, or be one of `"content-type"`, `"accept"` and `"origin"`. Uppercase and lowercase count as the same here too. If one is not allowed, return `{"allowed": False, "status_code": 400, "headers": {}}`.
+    4. **Everything is allowed:** return `{"allowed": True, "status_code": 204, "headers": resp_headers}`. 204 means "success, no content". `resp_headers` contains:
+       - `"Access-Control-Allow-Origin"`: the `origin`, or `"*"` if every origin is allowed
+       - `"Access-Control-Allow-Methods"`: all `allowed_methods`, joined with `", "`
+       - `"Access-Control-Allow-Headers"`: all `allowed_headers`, joined with `", "`
+       - `"Access-Control-Max-Age"`: `"86400"`. The browser may remember the answer for this many seconds, so for one day.
   oa_story: '**PayLoop Merchant Dashboard — CORS Preflight Failure**
 
 
@@ -53,11 +57,11 @@ statement:
       ["https://payloop.in"], allowed_methods = ["GET", "POST", "OPTIONS"], allowed_headers = ["Authorization", "Content-Type"]
     output: '{"allowed": True, "status_code": 204, "headers": {"Access-Control-Allow-Origin": "https://payloop.in", "Access-Control-Allow-Methods":
       "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400"}}'
-    explanation: Origin, method, and headers match allowed policies, yielding HTTP 204 preflight approval.
+    explanation: "The origin is in the list, `POST` is allowed, and both headers are allowed. So the answer is 204 with the four headers."
   - input: origin = "https://malicious-site.com", method = "POST", headers = [], allowed_origins = ["https://payloop.in"],
       allowed_methods = ["GET", "POST"], allowed_headers = []
     output: '{"allowed": False, "status_code": 403, "headers": {}}'
-    explanation: Untrusted origin rejected with HTTP 403 Forbidden.
+    explanation: "`https://malicious-site.com` is not in `allowed_origins`, so the function stops at the first check with 403."
   constraints:
   - 1 <= len(allowed_origins) <= 50
   - 1 <= len(allowed_methods) <= 10
@@ -230,19 +234,16 @@ drills:
     : \"86400\",\n        }\n"
   hint: Join with comma and space.
 hints:
-- Validate origin against `allowed_origins` and `*`.
-- Verify method case-insensitively, then verify requested headers.
-- '| # Pseudocode Blueprint
-
-  | if origin not in allowed and "*" not in allowed: return False, 403
-
-  | if method.upper() not in [m.upper() for m in allowed_methods]: return False, 405
-
-  | safe = {h.lower() for h in allowed_headers} | {content-type, accept, origin}
-
-  | if any(h.lower() not in safe for h in headers): return False, 400
-
-  | return True, 204, {Access-Control headers}'
+  - "Start with the origin. It is allowed if it is in `allowed_origins`, or if this list contains `\"*\"`."
+  - "Convert to one form before you compare: methods with `.upper()`, headers with `.lower()`. Collect the allowed headers in a set, and add `content-type`, `accept` and `origin`."
+  - |-
+    ```text
+    if origin not in allowed_origins and "*" not in allowed_origins: return 403
+    if method in uppercase is not in the allowed methods in uppercase: return 405
+    safe = allowed headers in lowercase + content-type, accept, origin
+    if any header in lowercase is not in safe: return 400
+    return 204 with the four Access-Control headers
+    ```
 solution:
   code: "class Solution:\n    def evaluate_cors_preflight(self, origin: str, method: str, headers: list[str], allowed_origins:\
     \ list[str], allowed_methods: list[str], allowed_headers: list[str]) -> dict:\n        if origin not in allowed_origins\
@@ -254,9 +255,10 @@ solution:
     : origin if \"*\" not in allowed_origins else \"*\",\n            \"Access-Control-Allow-Methods\": \", \".join(allowed_methods),\n\
     \            \"Access-Control-Allow-Headers\": \", \".join(allowed_headers),\n            \"Access-Control-Max-Age\":\
     \ \"86400\",\n        }\n        return {\"allowed\": True, \"status_code\": 204, \"headers\": resp_headers}\n"
-  explanation: Validating the preflight request verifies the origin against the allowed whitelist (returning 403 on mismatch),
-    confirms the HTTP method (405 on unsupported verbs), and checks non-simple headers (400 on unpermitted headers). On approval,
-    it returns HTTP 204 with complete `Access-Control-*` headers.
+  explanation: |
+    The function checks the origin, the method and the headers, in this order. Each problem has its own status code: 403 for the origin, 405 for the method and 400 for a header.
+
+    Names of headers don't depend on uppercase or lowercase letters. So the code converts them to lowercase before it compares them. If every check passes, the answer is 204, and its headers tell the browser what it may do.
   time: O(H) where H is the count of requested headers
   space: O(1) returned dictionary
 pitch_script: '**(Clarify)** "We need to evaluate a browser CORS preflight OPTIONS request by checking Origin, Method, and

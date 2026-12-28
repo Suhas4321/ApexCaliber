@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Enforce multi-tenant isolation (404), resource ownership (403), and server-side RBAC roles on billing invoice routes without trusting client body fields."
-  brute_force: "Looking up invoices purely by ID after login, or trusting a `role` field passed inside the POST body."
+  problem_it_solves: "Check for each request which company the user belongs to, if the invoice belongs to the user, and which role the user has."
+  brute_force: "Search the invoice only by its ID, or believe the role that the client writes into the request. Then a user can read other invoices by trying IDs, or can say \"I am an admin\"."
   brute_force_complexity: "Exposes sibling users' and other tenants' invoices (IDOR) and lets members escalate themselves to admin via JSON."
-  key_insight: "Resolve caller `tenant` and `role` solely from server-side identity, return `404` on missing or foreign-tenant invoices, and allow non-owner reads or void mutations only for same-tenant admins (`403` otherwise)."
+  key_insight: "Read the company and the role only from the data on the server, never from the request. First compare the company: if it is different, answer with 404. Then check the user: only the owner or an admin of the same company may read, and only an admin may cancel. If not, answer with 403."
   real_world: "Multi-tenant B2B billing APIs isolating organization invoices and restricting destructive actions to admins."
 statement:
-  clean: |-
-    A multi-tenant billing API (illustrative) stores invoices in memory keyed by invoice ID. Fill in the `core` slot to implement identity resolution, `GET /invoices/{inv_id}`, and `POST /invoices/{inv_id}/void` so tenants stay isolated, non-owners cannot read peers' invoices, and only admins of the matching tenant can void invoices.
+  clean: |
+    Many companies use the same billing service (an invented example of multi-tenant billing: a tenant is one customer company, and all of them share one system). The service stores invoices, and nobody may see the invoices of another company. In the `core` slot, write the function that finds out who sends the request, the route `GET /invoices/{inv_id}`, and the route `POST /invoices/{inv_id}/void`, which cancels an invoice. Only an admin of the same company may cancel one.
   oa_story: |-
     Illustrative incident: a billing bug let any signed-in tenant member fetch competitors' PDF invoice metadata by guessing IDs (`inv-3`) and void invoices by adding `"role": "admin"` to the request payload.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /invoices/inv-1 as bob (t1, member) vs alice (t1, owner) vs carol (t2, admin)'
     output: 'alice -> 200; bob -> 403; carol -> 404'
-    explanation: Foreign tenants receive 404 to hide existence while same-tenant non-owners get 403.
+    explanation: "Alice owns the invoice. Bob works in the same company, but is neither the owner nor an admin, so he gets 403. Carol is an admin, but in another company, so she gets 404."
   - input: 'POST /invoices/inv-1/void {"role": "admin"} as bob (t1, member) vs dina (t1, admin)'
     output: 'bob -> 403; dina -> 200 {"id": "inv-1", "status": "void"}'
-    explanation: Client body role fields are ignored; only server-verified same-tenant admins may void.
+    explanation: "Bob writes `\"role\": \"admin\"` into his request, but the server uses its own data, and there he is only a member. Dina is really an admin of this company."
   constraints:
-  - "Missing or unknown caller identity returns 401"
-  - "Missing invoices or invoices belonging to another tenant always return 404 (even for admins of another tenant)"
-  - "GET /invoices/{inv_id} allows only the invoice owner or a same-tenant admin (200), returning 403 for other same-tenant members"
-  - "POST /invoices/{inv_id}/void requires a same-tenant server role of admin (200) regardless of any role claimed in the JSON body, returning 403 for non-admins"
+  - "If the user is missing or unknown, answer with 401"
+  - "If the invoice doesn't exist or belongs to another company, always answer with 404, even if the user is an admin of another company"
+  - "GET /invoices/{inv_id} is allowed only for the owner of the invoice and for an admin of the same company (200). Other users of the same company get 403"
+  - "POST /invoices/{inv_id}/void is allowed only for an admin of the same company (200). The role comes from the server, and a role in the JSON body is ignored. All others get 403"
 constraint_quiz:
   prompt: Why should `carol` (an `admin` in tenant `t2`) receive `404` instead of `403` when requesting `GET /invoices/inv-1` (tenant `t1`)?
   options:
@@ -78,9 +78,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace what happens across three boundaries: missing caller, same-tenant coworker vs admin, and cross-tenant admin."
-- "Verify identity from the server directory first, isolate tenants before checking privileges so cross-tenant reads never leak existence, and read roles strictly from server user data; check the Docs tab."
-- "Write `get_current_user(x_user: str | None = Header(default=None))` raising `401`, check `not inv or inv[\"tenant\"] != user[\"tenant\"]` for `404`, check `inv[\"owner\"] != user[\"id\"] and user[\"role\"] != \"admin\"` on GET (`403`), and check `user[\"role\"] != \"admin\"` on `/void` (`403`)."
+  - "Think of three people: somebody who is not logged in, a colleague in the same company, and an admin of another company. What may each of them do?"
+  - "First find out who the user is, then compare the company, then the role. An admin of another company must not even learn that the invoice exists. See the Docs tab."
+  - "In get_current_user, read the header X-User, and raise 401 if it is missing or unknown. Answer with 404 if the invoice doesn't exist or inv[\"tenant\"] is not user[\"tenant\"]. For GET, answer with 403 if the user is neither the owner nor an admin. For /void, answer with 403 if user[\"role\"] is not \"admin\"."
 solution:
   code: |
     from fastapi import Depends, FastAPI, Header, HTTPException
@@ -135,7 +135,8 @@ solution:
         inv["status"] = "void"
         return {"id": inv_id, **inv}
     # TODO-END core
-  explanation: "Checking tenant isolation (`404`) before owner/RBAC privileges (`403`) stops cross-tenant enumeration and same-tenant IDOR while ignoring untrusted body `role` fields."
+  explanation: |
+    The order is important. First, the code compares the company and answers with `404`, so a stranger can't find out which invoices exist. Then it checks the owner and the role and answers with `403`. The role comes from the user data on the server. A `role` in the request is ignored, because every client can write there what it wants.
   time: O(1)
   space: O(1)
 pitch_script: "I built multi-tenant invoice authorization by resolving `tenant` and `role` solely from server-side `USERS` in `get_current_user`, returning `404` for missing or cross-tenant records, restricting `GET` to owner or same-tenant `admin` (`403`), and allowing `/void` only for server-verified same-tenant admins."

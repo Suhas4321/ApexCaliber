@@ -1,184 +1,196 @@
 id: dbms-m6-planner-stats
 track: dbms
 module: dbms-m6
-title: "Why the planner ignores your index"
-summary: The planner picks plans from statistics about your data. If they are stale, or a filter matches most rows, it may skip your index. ANALYZE refreshes the statistics and pg_stat_statements finds slow queries.
+title: Why PostgreSQL sometimes ignores your index
+summary: PostgreSQL estimates how many rows a query returns. If it expects many, or if its information is old, it reads the whole table instead of using the index.
 tier: B
 level: advanced
 position: 2
 minutes: 7
-prereqs: [dbms-m6-explain]
-as_of: "2026-12"
+prereqs:
+  - dbms-m6-explain
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Statistics Used by the Planner" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/planner-stats.html
-- title: 'PostgreSQL docs, "pg_stat_statements — track statistics of SQL planning and execution" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/pgstatstatements.html
-- title: 'PostgreSQL docs, "Row Estimation Examples" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/row-estimation-examples.html
-- title: 'SQLite docs, "ANALYZE" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_analyze.html
-- title: 'SQLite docs, "Database File Format" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/fileformat2.html
-- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/using-explain.html
-- title: 'PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/routine-vacuuming.html
-- title: 'PostgreSQL docs, "Populating a Database" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/populate.html
-- title: 'PostgreSQL docs, "ANALYZE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-analyze.html
-
-question: "You created the perfect index, yet EXPLAIN still shows a sequential scan. Is the planner broken, or is it making a choice you can explain?"
-
+  - title: PostgreSQL docs, "Statistics Used by the Planner" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/planner-stats.html
+  - title: PostgreSQL docs, "pg_stat_statements — track statistics of SQL planning and execution" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/pgstatstatements.html
+  - title: PostgreSQL docs, "Row Estimation Examples" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/row-estimation-examples.html
+  - title: SQLite docs, "ANALYZE" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_analyze.html
+  - title: SQLite docs, "Database File Format" (read 17 Dec 2026)
+    url: https://www.sqlite.org/fileformat2.html
+  - title: PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/using-explain.html
+  - title: PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+  - title: PostgreSQL docs, "Populating a Database" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/populate.html
+  - title: PostgreSQL docs, "ANALYZE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-analyze.html
+question: You have added the correct index, but `EXPLAIN` still shows a sequential scan. Is this a mistake in PostgreSQL, or is there a reason?
 idea:
   text: |-
-    The planner does not look at your data when it plans. It reads **statistics**: a stored summary of each column, such as how many rows, how many distinct values and which values are common. It uses them to **estimate** how many rows a filter returns, which is its **selectivity**.
+    The **planner** is the part of PostgreSQL that chooses the plan. It doesn't look into the table for this. It uses **statistics**: stored information about each column, for example the number of different values and the most common ones.
 
-    If the estimate says most rows match, a sequential scan really is cheaper than an index. If the estimate is wrong because the statistics are old, the plan can be wrong too.
+    With them, it estimates how many rows match a condition. The share of the rows that match is called the **selectivity**.
 
-    `ANALYZE` recollects the statistics. Autovacuum runs it for you, but right after a bulk load or a big change you may need to run it yourself.
+    - If most of the rows match, reading the whole table is really cheaper than using the index.
+    - If the statistics are old, the estimate is wrong, and the plan can be bad.
+
+    The command `ANALYZE` collects new statistics. PostgreSQL also runs it regularly in the background (**autovacuum**). But after a large import, you may have to run it yourself.
   figure:
     kind: flow
-    alt: "ANALYZE samples the table into statistics; the planner reads the statistics to estimate rows; the estimate decides the plan."
-    caption: "The planner never reads the table to plan. It reads the summary."
+    alt: ANALYZE samples the table into statistics; the planner reads the statistics to estimate rows; the estimate decides the plan.
+    caption: The planner only reads the statistics and not the table.
     nodes:
-    - {id: tbl, label: Table, sub: the real rows}
-    - {id: st, label: Statistics, sub: ANALYZE writes}
-    - {id: pl, label: Planner, sub: estimates rows, accent: true}
-    - {id: plan, label: Plan, sub: scan or index}
+      - id: tbl
+        label: Table
+        sub: the real rows
+      - id: st
+        label: Statistics
+        sub: ANALYZE writes
+      - id: pl
+        label: Planner
+        sub: estimates rows
+        accent: true
+      - id: plan
+        label: Plan
+        sub: scan or index
     edges:
-    - {from: tbl, to: st, label: sampled}
-    - {from: st, to: pl}
-    - {from: pl, to: plan}
-
+      - from: tbl
+        to: st
+        label: a sample
+      - from: st
+        to: pl
+      - from: pl
+        to: plan
 analogy:
   text: |-
-    A satnav plans with its map. If the map is old, it routes you down a road that is now closed.
+    A navigation app uses its map to plan a route. If the map is old, it may send you along a closed road.
 
-    Refreshing the map fixes the route. `ANALYZE` is that refresh.
-  breaks: A satnav map changes without your table changing. Table statistics are a sample that can also be slightly off even when fresh, so a small gap is normal and only a big gap is a problem.
-
+    `ANALYZE` updates the map.
+  breaks: A map shows every road. Statistics come from a sample of the rows, so a small difference is normal. Only a large difference is a problem.
 example:
   text: |-
-    Imagine a table just loaded with 50,000 rows for status `shipped`, while the statistics still say the table is nearly empty. The planner expects about 1 row and picks a plan built for that.
+    A program has just loaded 50,000 orders with the status `shipped`. The statistics are still from the time when the table was nearly empty.
 
-    The query then returns 50,000. After `ANALYZE` the estimate is close to the truth and the planner picks a plan built for many rows.
+    - The planner expects about 1 row and chooses a plan that is good for 1 row.
+    - The query returns 50,000 rows, so the plan is very slow.
+    - After `ANALYZE`, the estimate is close to 50,000, and the planner chooses another plan.
   figure:
     kind: bars
     unit: plain
-    caption: "Illustrative numbers: estimated rows against actual rows before ANALYZE."
-    alt: "Bar chart: the planner estimated 1 row but the query returned 50000."
+    caption: An example of the estimated and the real number of rows before ANALYZE.
+    alt: 'Bar chart: the planner estimated 1 row but the query returned 50000.'
     bars:
-    - label: estimated
-      value: 1
-    - label: actual
-      value: 50000
-
+      - label: estimated
+        value: 1
+      - label: real
+        value: 50000
 visual:
-  intro: A filter that matches most of the table makes an index slower than a plain scan. The planner knows this, if its statistics are fresh.
+  intro: The more rows match, the less an index helps.
   figure:
     kind: table
-    alt: "Rule of thumb: a filter matching a tiny share of rows favours an index scan, a moderate share a bitmap scan, and most of the table a sequential scan."
-    caption: "A rule of thumb, not exact thresholds. The planner compares estimated costs."
+    alt: 'Rule of thumb: a filter matching a tiny share of rows favours an index scan, a moderate share a bitmap scan, and most of the table a sequential scan.'
+    caption: Typical plans. There are no fixed limits, because PostgreSQL compares the estimated costs.
     tables:
-    - title: "share of rows matched, likely plan"
-      columns: [share matched, likely plan]
-      highlight: [likely plan]
-      rows:
-      - cells: ["a tiny share", "Index Scan"]
-      - cells: ["a moderate share", "Bitmap Heap Scan"]
-      - cells: ["most of the table", "Seq Scan"]
+      - title: how many rows match
+        columns:
+          - matching rows
+          - typical plan
+        highlight:
+          - typical plan
+        rows:
+          - cells:
+              - very few
+              - Index Scan
+          - cells:
+              - some of them
+              - Bitmap Heap Scan
+          - cells:
+              - most of the table
+              - Seq Scan
   predict:
-  - prompt: "A column `status` is 'shipped' for 95 percent of rows. You run `WHERE status = 'shipped'` and the plan is a Seq Scan, though status has an index. Is the planner wrong?"
-    choices:
-    - "Probably not: when almost every row matches, reading the table once is cheaper"
-    - "Yes, it must always use an index"
-    - "Yes, the index is corrupt"
-    answer: 0
-    reveal: "An index finds a few rows fast, but each match is a jump to the table. For 95 percent of rows, a straight pass costs less, so the scan is the right choice."
-  - prompt: "You bulk-load a million rows, then your queries get slow plans. What is a good first step?"
-    choices:
-    - "Run `ANALYZE` on the table"
-    - "Restart the server"
-    - "Drop every index"
-    answer: 0
-    reveal: "After a big load the statistics describe the old table. `ANALYZE` refreshes them so row estimates, and therefore plans, match the new data."
-
+    - prompt: In a column `status`, 95 percent of the rows are 'shipped'. You use `WHERE status = 'shipped'`, and the plan is a Seq Scan, although there is an index. Is this wrong?
+      choices:
+        - Probably not. If nearly all rows match, it is cheaper to read the whole table
+        - Yes, it must always use an index
+        - Yes, the index is damaged
+      answer: 0
+      reveal: With the index, the database would have to jump to the table for each row. For 95 percent of the rows, it is cheaper to read all pages once.
+    - prompt: You import a million rows, and after that your queries are slow. What do you try first?
+      choices:
+        - Run `ANALYZE` for the table
+        - Restart the server
+        - Remove all indexes
+      answer: 0
+      reveal: The statistics still describe the table before the import. ANALYZE collects new ones, so the estimates and the plans fit again.
 real_life:
   use: |-
-    To find which queries to tune, enable the `pg_stat_statements` extension. It records, for each normalised query, the number of calls and the total and mean time, so you can sort by total time and fix the worst first.
-
-    To fix a bad estimate, run `ANALYZE`, then compare estimated and actual rows again. If they are still far apart, the cause may be correlated columns or a skewed value, which need deeper tools.
+    - **Which query is slow?** The extension `pg_stat_statements` stores for each kind of query how often it ran and how long it took. Sort by the total time and start at the top.
+    - **Is the estimate wrong?** Run `ANALYZE` and compare the numbers again. If they are still very different, two columns may depend on each other, such as city and postal code. For this, PostgreSQL has extended statistics.
   story:
     label: illustrative
     text: |-
-      A nightly job loaded a table and then ran a report that took an hour. The same report took a minute the next morning.
+      Every night, a program loaded a table and then created a report. The report took an hour. On the next morning, the same report took one minute.
 
-      The cause was stale statistics right after the load. Adding an `ANALYZE` step after the load fixed the report.
-
-engineer_note: Say "the planner works from statistics, so I run ANALYZE after bulk changes, compare estimated and actual rows, and use pg_stat_statements to find which queries are worth tuning."
-
-# VERIFY: pg_stat_statements must be listed in shared_preload_libraries and created with CREATE EXTENSION; it records calls, total_exec_time and mean_exec_time per normalised query (PostgreSQL docs, pgstatstatements)
+      Directly after loading, the statistics were still old. The team added `ANALYZE` after the import, and the report was fast at night too.
+engineer_note: The planner decides with statistics, so run `ANALYZE` after a large import. With `pg_stat_statements`, you find the queries that need the most time in total.
 checks:
-- prompt: "An index exists on `status`, and the plan is a Seq Scan on a filter that matches 90 percent of the rows. What is the best reading?"
-  choices:
-  - "The planner chose well: most rows match, so scanning is cheaper"
-  - "The index must be rebuilt"
-  - "The query needs a hint to force the index"
-  answer: 0
-  explanation: Forcing the index feels right because indexes are meant to be used. But for most rows each jump to the table costs extra, so the scan wins.
-- prompt: "Which tool tells you which queries use the most total time across the server?"
-  choices:
-  - "pg_stat_statements"
-  - "EXPLAIN on one query"
-  - "VACUUM FULL"
-  answer: 0
-  explanation: EXPLAIN looks at one query you already picked, which is why it is tempting. pg_stat_statements records every query's calls and time, so you can choose which to look at.
-
+  - prompt: There is an index on `status`. The condition matches 90 percent of the rows, and the plan is a Seq Scan. What does this mean?
+    choices:
+      - The planner has decided well, because reading the whole table is cheaper here
+      - The index must be created again
+      - You must force the query to use the index
+    answer: 0
+    explanation: For 90 percent of the rows, an index would mean very many jumps to the table. So reading everything in order is the better plan.
+  - prompt: How do you find out which queries need the most time in total on the server?
+    choices:
+      - pg_stat_statements
+      - EXPLAIN for one query
+      - VACUUM FULL
+    answer: 0
+    explanation: '`pg_stat_statements` stores the number of runs and the time for all queries. `EXPLAIN` shows only the plan of one query that you have already chosen.'
 deck:
-- level: core
-  question: Why might PostgreSQL ignore an index?
-  weak: The planner is dumb.
-  s15: "The filter matches too many rows, so a scan is cheaper, or the statistics are stale and the estimate is wrong. Check selectivity and run ANALYZE."
-  s45: |-
-    The planner estimates row counts from statistics and compares the cost of each plan. An index loses when a large share of the table matches, because each match is a jump into the table. It can also lose when statistics are out of date, so the estimate is far from the truth. Compare estimated and actual rows, run `ANALYZE`, and only then consider changing the index or query.
-  followup:
-    question: What is selectivity?
-    answer: The share of rows a condition keeps. A highly selective condition keeps few rows, which is when an index pays off.
-- level: tradeoff
-  question: How do you find which queries to tune?
-  weak: Look at the slow ones.
-  s15: "Use pg_stat_statements to list queries by total time, calls and mean time. Fix the biggest total first, then read its plan with EXPLAIN ANALYZE."
-  s45: |-
-    A query that takes 2 seconds once a day matters less than one that takes 5 milliseconds a million times. `pg_stat_statements` groups identical queries and sums their time, so you sort by total time to see the real cost. Then you read the plan of the worst few. It must be set in `shared_preload_libraries` and created as an extension first.
-  followup:
-    question: Does ANALYZE lock the table?
-    answer: It takes a light lock and reads a sample, so it is usually safe to run on a live table. Autovacuum already runs it when enough rows have changed.
-
+  - level: core
+    question: Why might PostgreSQL ignore an index?
+    weak: The planner is dumb.
+    s15: The filter matches too many rows, so a scan is cheaper, or the statistics are stale and the estimate is wrong. Check selectivity and run ANALYZE.
+    s45: The planner estimates row counts from statistics and compares the cost of each plan. An index loses when a large share of the table matches, because each match is a jump into the table. It can also lose when statistics are out of date, so the estimate is far from the truth. Compare estimated and actual rows, run `ANALYZE`, and only then consider changing the index or query.
+    followup:
+      question: What is selectivity?
+      answer: The share of rows a condition keeps. A highly selective condition keeps few rows, which is when an index pays off.
+  - level: tradeoff
+    question: How do you find which queries to tune?
+    weak: Look at the slow ones.
+    s15: Use pg_stat_statements to list queries by total time, calls and mean time. Fix the biggest total first, then read its plan with EXPLAIN ANALYZE.
+    s45: A query that takes 2 seconds once a day matters less than one that takes 5 milliseconds a million times. `pg_stat_statements` groups identical queries and sums their time, so you sort by total time to see the real cost. Then you read the plan of the worst few. It must be set in `shared_preload_libraries` and created as an extension first.
+    followup:
+      question: Does ANALYZE lock the table?
+      answer: It takes a light lock and reads a sample, so it is usually safe to run on a live table. Autovacuum already runs it when enough rows have changed.
 resources:
-- title: 'PostgreSQL docs, "Statistics Used by the Planner" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/planner-stats.html
-  kind: docs
-  level: advanced
-  minutes: 12
-- title: 'PostgreSQL docs, "pg_stat_statements — track statistics of SQL planning and execution" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/pgstatstatements.html
-  kind: docs
-  level: advanced
-  minutes: 12
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Statistics Used by the Planner" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/planner-stats.html
+    kind: docs
+    level: advanced
+    minutes: 12
+  - title: PostgreSQL docs, "pg_stat_statements — track statistics of SQL planning and execution" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/pgstatstatements.html
+    kind: docs
+    level: advanced
+    minutes: 12
 format: v3.1
 worked_scenario:
   domain: order status filter
   story:
     label: illustrative
     text: |-
-      Take the lesson's puzzle: an index exists, yet the plan scans. Here a made-up orders table has 1,000 rows: 990 are shipped and 10 are open, with an index on status.
+      An invented table has 1,000 orders: 990 are shipped, and 10 are open. There is an index on the status.
 
-      The program asks SQLite for its plan before and after `ANALYZE`. Then it reads the statistics SQLite stored, and counts the real matches.
-  goal: "See the planner change its choice once statistics exist, and read the numbers it based the choice on."
+      The program asks SQLite for the plan before and after `ANALYZE`. Then it reads the stored statistics and counts the real matches.
+  goal: See how the plan changes when there are statistics, and look at the numbers that SQLite uses.
   code: |-
     import sqlite3
 
@@ -205,57 +217,85 @@ worked_scenario:
         return [guess, stat.fetchone()[0], plan(db),
                 count.fetchone()[0]]
   walkthrough:
-  - line: 6
-    note: "Made-up data: 990 shipped orders and 10 open ones."
-  - line: 17
-    note: "The index exists before ANALYZE runs, so the first plan is made without any statistics."
-  - line: 19
-    note: "With no statistics yet, SQLite picks a SEARCH using the index on status."
-  - line: 20
-    note: "ANALYZE gathers statistics about tables and indexes, and SQLite's planner uses them for later plans."
-  - line: 21
-    note: "sqlite_stat1 says the index has about 1,000 rows, and about 500 rows share each status value."
-  - line: 23
-    note: "Now each value looks like half the table, and SQLite picks a SCAN. Shipped matches 990 rows, so reading the table in order skips 990 index lookups."
+    - line: 6
+      note: 'Invented data: 990 orders are shipped, and 10 are open.'
+    - line: 17
+      note: At this moment, SQLite has no statistics about the data.
+    - line: 19
+      note: 'Without statistics, SQLite uses the index: SEARCH.'
+    - line: 20
+      note: ANALYZE collects the statistics. SQLite uses them for all later plans.
+    - line: 21
+      note: 'The statistics say: about 1000 rows in the index, and on average 500 rows for each status.'
+    - line: 23
+      note: Now half of the table seems to match, so SQLite chooses SCAN. In fact, 990 rows match, so this is a good choice.
 practice_scenario:
   domain: library loans by branch
   story:
     label: illustrative
     text: |-
-      A library's loans table has a branch column, and the planner's estimates for it look odd. Its statistics list the most common branches with their share of rows, and how many distinct branches there are.
+      A library has a table with loans and a column for the branch. PostgreSQL knows the share of the most common branches and the number of different branches.
 
-      The first estimator assumed every branch has the same share.
+      The first version of the estimate used the same share for every branch.
   task: |-
-    Write `estimate(rows, mcv, n_distinct, value)`, the way PostgreSQL's docs describe it. `mcv` maps each most common value to its share of rows, such as `0.4`.
+    Write `estimate(rows, mcv, n_distinct, value)`. It calculates the estimate as described in the PostgreSQL documentation. `mcv` (most common values) contains the most common values with their share, for example `0.4`.
 
-    If `value` is in `mcv`, the estimate is `rows` times its share. Otherwise, share out what the common values leave, `1` minus their total, evenly over the other `n_distinct - len(mcv)` values.
+    - If `value` is in `mcv`, the estimate is `rows` times its share.
+    - If not, take the rest: 1 minus the sum of all shares in `mcv`. Divide it equally between the other values. There are `n_distinct - len(mcv)` of them. Then multiply by `rows`.
 
-    Return the estimate rounded to a whole number. If no other values are left, return `0`.
+    Return the estimate as a rounded whole number. If there are no other values, return `0`.
   function:
     name: estimate
-    params: [rows, mcv, n_distinct, value]
+    params:
+      - rows
+      - mcv
+      - n_distinct
+      - value
   starter: |-
     def estimate(rows, mcv, n_distinct, value):
         return round(rows / n_distinct)
   tests:
-  - name: "the docs' common value"
-    args: [10000, {"CRAAAA": 0.003}, 676, "CRAAAA"]
-    expected: 30
-  - name: "a busy branch"
-    args: [10000, {"central": 0.5, "north": 0.2}, 12, "central"]
-    expected: 5000
-  - name: "a quiet branch shares the rest"
-    args: [10000, {"central": 0.5, "north": 0.2}, 12, "harbour"]
-    expected: 300
-  - name: "no common values"
-    args: [9000, {}, 3, "east"]
-    expected: 3000
-  - name: "every value is common"
-    args: [100, {"a": 0.6, "b": 0.4}, 2, "c"]
-    expected: 0
+    - name: the docs' common value
+      args:
+        - 10000
+        - CRAAAA: 0.003
+        - 676
+        - CRAAAA
+      expected: 30
+    - name: a busy branch
+      args:
+        - 10000
+        - central: 0.5
+          north: 0.2
+        - 12
+        - central
+      expected: 5000
+    - name: a quiet branch shares the rest
+      args:
+        - 10000
+        - central: 0.5
+          north: 0.2
+        - 12
+        - harbour
+      expected: 300
+    - name: no common values
+      args:
+        - 9000
+        - {}
+        - 3
+        - east
+      expected: 3000
+    - name: every value is common
+      args:
+        - 100
+        - a: 0.6
+          b: 0.4
+        - 2
+        - c
+      expected: 0
   hints:
-  - "A value in the list has a known share, so the estimate is just rows times that share."
-  - "For any other value, take what the common values leave and split it evenly over the values not in the list."
+    - 'If the value is in the list, you know its share: multiply it by the number of rows.'
+    - If not, calculate the rest and divide it by the number of values that aren't in the list.
   solution: |-
     def estimate(rows, mcv, n_distinct, value):
         if value in mcv:

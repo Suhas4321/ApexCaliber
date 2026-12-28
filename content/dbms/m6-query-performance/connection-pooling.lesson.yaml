@@ -1,186 +1,202 @@
 id: dbms-m6-connection-pooling
 track: dbms
 module: dbms-m6
-title: "Connection pooling: why 100 connections run out"
-summary: Each PostgreSQL connection is a server process, and the default limit is typically 100. A pool shares a few connections among many clients, and PgBouncer's transaction mode shares them most tightly.
+title: 'Connection pooling: share a few connections'
+summary: PostgreSQL starts a process for each connection and normally allows only 100. With a pool, many users share a few connections.
 tier: B
 level: builder
 position: 5
 minutes: 7
-prereqs: [dbms-m6-pagination]
-as_of: "2026-12"
+prereqs:
+  - dbms-m6-pagination
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Connections and Authentication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-connection.html
-- title: 'PgBouncer, "PgBouncer features" (read 17 Dec 2026)'
-  url: https://www.pgbouncer.org/features.html
-- title: 'PostgreSQL docs, "How Connections Are Established" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/connect-estab.html
-- title: 'PostgreSQL docs, "Resource Consumption" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-resource.html
-- title: 'Wikipedia, "Connection pool" (stored copy dated 2 Nov 2026, read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Connection_pool
-- title: 'PgBouncer, "PgBouncer - lightweight connection pooler for PostgreSQL" (read 17 Dec 2026)'
-  url: https://www.pgbouncer.org/
-- title: 'PgBouncer, "PgBouncer config" (read 17 Dec 2026)'
-  url: https://www.pgbouncer.org/config.html
-- title: 'PostgreSQL docs, "SET" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-set.html
-- title: 'PostgreSQL docs, "ALTER ROLE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-alterrole.html
-
-question: "A serverless app works for ten users, then starts failing with 'too many connections' when a hundred people open the page. The database is almost idle, so what ran out?"
-
+  - title: PostgreSQL docs, "Connections and Authentication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-connection.html
+  - title: PgBouncer, "PgBouncer features" (read 17 Dec 2026)
+    url: https://www.pgbouncer.org/features.html
+  - title: PostgreSQL docs, "How Connections Are Established" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/connect-estab.html
+  - title: PostgreSQL docs, "Resource Consumption" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-resource.html
+  - title: Wikipedia, "Connection pool" (stored copy dated 2 Nov 2026, read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Connection_pool
+  - title: PgBouncer, "PgBouncer - lightweight connection pooler for PostgreSQL" (read 17 Dec 2026)
+    url: https://www.pgbouncer.org/
+  - title: PgBouncer, "PgBouncer config" (read 17 Dec 2026)
+    url: https://www.pgbouncer.org/config.html
+  - title: PostgreSQL docs, "SET" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-set.html
+  - title: PostgreSQL docs, "ALTER ROLE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-alterrole.html
+question: Your app works well with ten users. With a hundred, there is the error `too many connections`, although the database has nearly nothing to do. What has run out?
 idea:
   text: |-
-    In PostgreSQL every client connection is served by its own **server process**. Each one uses memory, and the server caps them with `max_connections`, which defaults to typically **100**.
+    In PostgreSQL, each connection has its own **process** on the server, and each process needs memory. So the number is limited by `max_connections`. The default is typically **100**.
 
-    An app that opens a new connection per request, or per serverless function call, can hit that cap long before the database is busy. A **connection pool** keeps a small set of open connections and lends them out, so many clients can share a few.
+    If your app opens a new connection for each request, this limit is reached quickly, even if the database is hardly working.
 
-    **PgBouncer** is a lightweight connection pooler that sits between the app and PostgreSQL.
+    A **connection pool** keeps some connections open and lends them to the requests. When a request is finished, it returns its connection, and the next one uses it. So many users share a few connections.
+
+    **PgBouncer** is a small program that does this. It runs between the app and PostgreSQL.
   figure:
     kind: flow
-    alt: "Many app clients connect to a pooler, which holds a few connections to PostgreSQL."
-    caption: "Illustrative: many clients share few server connections."
+    alt: Many app clients connect to a pooler, which holds a few connections to PostgreSQL.
+    caption: 500 clients share 20 connections to the database.
     nodes:
-    - {id: c1, label: 500 clients, sub: app and functions}
-    - {id: pool, label: Pooler, sub: PgBouncer, accent: true}
-    - {id: db, label: PostgreSQL, sub: 20 connections}
+      - id: c1
+        label: 500 clients
+        sub: app and functions
+      - id: pool
+        label: Pooler
+        sub: PgBouncer
+        accent: true
+      - id: db
+        label: PostgreSQL
+        sub: 20 connections
     edges:
-    - {from: c1, to: pool}
-    - {from: pool, to: db, label: shared}
-
+      - from: c1
+        to: pool
+      - from: pool
+        to: db
+        label: shared
 analogy:
   text: |-
-    A restaurant has 100 tables. If every walk-in is given a table for the whole evening, it is full after 100 guests, even if most are just reading the menu.
+    A restaurant has 100 tables. If every guest keeps a table for the whole evening, only 100 guests can come.
 
-    A host who seats people only while they are eating keeps the tables busy and the door open.
-  breaks: Guests keep their table across courses, but a database session has state such as settings and prepared statements. Some pooling modes break that state when connections are lent out, which is the catch below.
-
+    If guests have a table only while they are eating, many more people can eat there.
+  breaks: A guest takes everything along when leaving the table. A connection can keep settings from the last user, so in some modes you can't rely on them.
 example:
   text: |-
-    PgBouncer has three pool modes. **Session** gives a client one server connection for as long as it stays connected.
+    PgBouncer has three modes. They decide how long a client keeps a connection:
 
-    **Transaction** gives it one only during a transaction. **Statement** gives it one per statement and forbids multi-statement transactions.
+    - **Session:** until the client disconnects.
+    - **Transaction:** only during a transaction.
+    - **Statement:** only for one command. Transactions with several commands aren't possible.
 
-    Tighter sharing serves more clients with fewer connections. It also breaks more session features.
+    The shorter this time is, the more clients can share a connection. But then some features don't work, because the next command can use another connection.
+
+    For example, a setting that you made with `SET` can be gone. `LISTEN` (wait for messages from the database) doesn't work either.
   figure:
     kind: table
-    alt: "PgBouncer pool modes against what they support: session mode supports SET, LISTEN and PREPARE; transaction mode never supports them; statement mode forbids multi-statement transactions."
-    caption: "From the PgBouncer features page (as of Dec 2026). Not run here."
+    alt: 'PgBouncer pool modes against what they support: session mode supports SET, LISTEN and PREPARE; transaction mode never supports them; statement mode forbids multi-statement transactions.'
+    caption: From the documentation of PgBouncer (December 2026). `SET` and `LISTEN` need the session mode.
     tables:
-    - title: "pool mode vs session features"
-      columns: [mode, server held for, SET / LISTEN]
-      highlight: [server held for]
-      rows:
-      - cells: [session, "whole client connection", "work"]
-      - cells: [transaction, "one transaction", "never"]
-      - cells: [statement, "one statement", "never"]
-
+      - title: the three modes of PgBouncer
+        columns:
+          - mode
+          - you keep the connection for
+          - SET / LISTEN
+        highlight:
+          - you keep the connection for
+        rows:
+          - cells:
+              - session
+              - the whole session
+              - allowed
+          - cells:
+              - transaction
+              - one transaction
+              - not allowed
+          - cells:
+              - statement
+              - one statement
+              - not allowed
 visual:
-  intro: Server connections needed for 500 clients, counted from the example sizes. The real choice is how long a client holds a server connection, and what breaks when that is short.
+  intro: How many connections to the database do 500 clients need?
   figure:
     kind: bars
     unit: plain
-    caption: "Illustrative sizes: server connections used by 500 clients, with and without a pooler."
-    alt: "Bar chart: 500 clients connecting directly need 500 server connections, which is far above the default cap of 100; behind a pooler they use 20."
+    caption: 'An example: without a pool, 500 connections would be necessary, but only 100 are allowed. With a pool, 20 are enough.'
+    alt: 'Bar chart: 500 clients connecting directly need 500 server connections, which is far above the default cap of 100; behind a pooler they use 20.'
     bars:
-    - label: direct
-      value: 500
-    - label: default cap
-      value: 100
-    - label: pooled
-      value: 20
+      - label: without a pool
+        value: 500
+      - label: allowed
+        value: 100
+      - label: with a pool
+        value: 20
   predict:
-  - prompt: "500 clients share a pool of 20 server connections in transaction mode. Can all 500 be in the middle of a transaction at the same time?"
-    choices:
-    - "No, at most 20 transactions run at once and the rest wait"
-    - "Yes, pooling removes the limit"
-    - "Yes, but only on weekends"
-    answer: 0
-    reveal: "Each running transaction needs a server connection, so at most 20 run together. Others wait for a free one, which is usually short because transactions are brief."
-  - prompt: "Your app uses `SET search_path` once per connection and relies on it. What happens in PgBouncer transaction mode?"
-    choices:
-    - "The setting may be lost, because the next transaction can be served by a different server connection"
-    - "It works exactly as before"
-    - "PgBouncer rewrites it for you"
-    answer: 0
-    reveal: "In transaction mode a client's next transaction may land on another server connection, so session-level `SET` is not reliable. Current PgBouncer restores only the few parameters it tracks, which include `search_path` only from PostgreSQL 18. Set it inside each transaction with `SET LOCAL`, or as a default on the database role."
-
+    - prompt: 500 clients share 20 connections in the transaction mode. Can all 500 run a transaction at the same time?
+      choices:
+        - No, at most 20 at the same time, and the others wait
+        - Yes, with a pool there is no limit
+        - Yes, but only at the weekend
+      answer: 0
+      reveal: Each running transaction needs its own connection, so at most 20 run at once. The others wait until one is free. If the transactions are short, they don't wait long.
+    - prompt: Your app runs `SET search_path` once per connection. What happens in the transaction mode of PgBouncer?
+      choices:
+        - The setting can be gone, because the next transaction may use another connection
+        - Everything works as before
+        - PgBouncer changes your commands automatically
+      answer: 0
+      reveal: The next transaction can use another connection without this setting. PgBouncer restores only a few settings, and `search_path` only from PostgreSQL 18. It is safer to use `SET LOCAL` in each transaction, or to store the setting for the user of the database.
 real_life:
   use: |-
-    Use a pool in every server app, and a pooler such as PgBouncer when many app instances or serverless functions share one database. Size the pool from what the **database** can run at once, not from how many users you have.
-
-    In transaction mode, avoid session features such as `SET`, `LISTEN` and session-level `PREPARE`, because they do not stick.
+    - Use a pool in every app that runs on a server.
+    - Also use PgBouncer if many copies of your app use the same database, or many **serverless functions** (small programs that the cloud starts for each request).
+    - Choose the size of the pool by what the database can do at the same time, and not by the number of users.
+    - In the transaction mode, don't use `SET` for the whole session, `LISTEN` or `PREPARE`.
   story:
     label: illustrative
     text: |-
-      A team moved an API to serverless functions. Each function opened its own connection, and traffic spikes hit the 100-connection cap.
+      A team moved its API to serverless functions, and each function opened its own connection. When many users came at once, the limit of 100 was reached, and requests failed.
 
-      They put PgBouncer in transaction mode in front of the database. The same spikes then queued briefly instead of failing.
-
-engineer_note: Say "each connection is a server process, so I pool them, and I choose transaction pooling to share tightly while avoiding session features like SET and LISTEN."
-
-# VERIFY: PgBouncer pool-mode feature table: SET/RESET, LISTEN and PREPARE/DEALLOCATE are "Never" supported in transaction pooling (pgbouncer.org/features.html); max_connections default is typically 100 (PostgreSQL docs, runtime-config-connection)
+      The team put PgBouncer in front of the database, in the transaction mode. After that, some requests waited for a short time, but they didn't fail.
+engineer_note: Each connection is a process on the server, so share them with a pool. The transaction mode needs the fewest connections, but settings with `SET` and `LISTEN` don't work reliably in it.
 checks:
-- prompt: "Why do too many connections cause trouble even when the database is idle?"
-  choices:
-  - "Each connection is a server process that uses memory, so there is a cap"
-  - "Idle connections cost CPU every second"
-  - "The network card limits them"
-  answer: 0
-  explanation: Idle suggests nothing is wrong, which is the trap. But every open connection holds a process and memory, and the server stops accepting new ones at the cap.
-- prompt: "Which PgBouncer mode shares server connections most tightly across a transaction-based app?"
-  choices:
-  - "Transaction mode"
-  - "Session mode"
-  - "No mode shares them"
-  answer: 0
-  explanation: Session mode is the default feel, since it behaves like a normal connection. It holds the server connection for the whole client session, so it saves the least.
-
+  - prompt: Why are too many connections a problem, even if the database has little to do?
+    choices:
+      - Each connection is a process that needs memory, so their number is limited
+      - Unused connections need the whole CPU
+      - The network card allows only a few
+    answer: 0
+    explanation: Each open connection needs a process and memory on the server, also if it does nothing. So their number is limited, and after that, new ones are refused.
+  - prompt: An app uses transactions. In which mode of PgBouncer can the most clients share a connection?
+    choices:
+      - In the transaction mode
+      - In the session mode
+      - In no mode
+    answer: 0
+    explanation: In the transaction mode, a client keeps the connection only during a transaction. In the session mode, it keeps it until it disconnects, so hardly anything is shared.
 deck:
-- level: core
-  question: What is connection pooling and why do you need it?
-  weak: It makes connections faster.
-  s15: "Each PostgreSQL connection is a server process, typically capped at 100. A pool reuses a few connections for many clients, so you do not run out."
-  s45: |-
-    A new connection is costly: it starts a process and uses memory. `max_connections` is typically 100, so apps that open many connections hit the cap. A pool, inside the app or in PgBouncer, keeps a set of open connections and lends one out for each unit of work. That lets many clients share a few server connections. Size it by what the database can run at once.
-  followup:
-    question: Is setting max_connections to 10,000 a good fix?
-    answer: Usually not. Each connection costs memory, and too many can overwhelm the server's resources. A pooler is the usual answer.
-- level: tradeoff
-  question: What does PgBouncer transaction mode give up?
-  weak: Nothing.
-  s15: "It shares server connections between transactions, so session features such as SET, LISTEN and session-level PREPARE do not stick."
-  s45: |-
-    In session mode a client keeps one server connection until it disconnects, so everything works but sharing is weak. In transaction mode the connection goes back to the pool after each transaction, which shares best, but the next transaction may run on a different connection. Anything held in a session, such as a `SET`, a `LISTEN` or a temporary table, is unreliable. Statement mode is stricter still and forbids multi-statement transactions.
-  followup:
-    question: How do you keep a setting in transaction mode?
-    answer: Set it inside the transaction with `SET LOCAL`, or set a default on the database role with `ALTER ROLE ... SET`.
-
+  - level: core
+    question: What is connection pooling and why do you need it?
+    weak: It makes connections faster.
+    s15: Each PostgreSQL connection is a server process, typically capped at 100. A pool reuses a few connections for many clients, so you do not run out.
+    s45: 'A new connection is costly: it starts a process and uses memory. `max_connections` is typically 100, so apps that open many connections hit the cap. A pool, inside the app or in PgBouncer, keeps a set of open connections and lends one out for each unit of work. That lets many clients share a few server connections. Size it by what the database can run at once.'
+    followup:
+      question: Is setting max_connections to 10,000 a good fix?
+      answer: Usually not. Each connection costs memory, and too many can overwhelm the server's resources. A pooler is the usual answer.
+  - level: tradeoff
+    question: What does PgBouncer transaction mode give up?
+    weak: Nothing.
+    s15: It shares server connections between transactions, so session features such as SET, LISTEN and session-level PREPARE do not stick.
+    s45: In session mode a client keeps one server connection until it disconnects, so everything works but sharing is weak. In transaction mode the connection goes back to the pool after each transaction, which shares best, but the next transaction may run on a different connection. Anything held in a session, such as a `SET`, a `LISTEN` or a temporary table, is unreliable. Statement mode is stricter still and forbids multi-statement transactions.
+    followup:
+      question: How do you keep a setting in transaction mode?
+      answer: Set it inside the transaction with `SET LOCAL`, or set a default on the database role with `ALTER ROLE ... SET`.
 resources:
-- title: 'PostgreSQL docs, "Connections and Authentication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-connection.html
-  kind: docs
-  level: builder
-  minutes: 10
-- title: 'PgBouncer, "PgBouncer features" (read 17 Dec 2026)'
-  url: https://www.pgbouncer.org/features.html
-  kind: docs
-  level: builder
-  minutes: 10
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Connections and Authentication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-connection.html
+    kind: docs
+    level: builder
+    minutes: 10
+  - title: PgBouncer, "PgBouncer features" (read 17 Dec 2026)
+    url: https://www.pgbouncer.org/features.html
+    kind: docs
+    level: builder
+    minutes: 10
 format: v3.1
 worked_scenario:
   domain: event ticket API
   story:
     label: illustrative
     text: |-
-      A ticket API runs as serverless functions, and each function keeps a database connection open for its whole 10-minute life. Here 10 made-up functions are open at once. Each runs two one-minute transactions, 5 minutes apart.
+      An API runs as 10 serverless functions. Each one keeps its connection for its whole life of 10 minutes. But it needs the database only for two transactions of one minute each.
 
-      The program counts the server connections needed at the busiest moment in two ways. Either each function holds one for its whole life (a direct connection, or PgBouncer's session mode), or only while a transaction runs. The cap is a made-up 8.
-  goal: "Count the peak server connections held for whole connections and held per transaction, and how many direct connections the cap of 8 refuses."
+      The program calculates how many connections are necessary at the same time. In this example, the limit is 8.
+  goal: Calculate the largest number of connections at the same time, if each one is kept for 10 minutes or only for a transaction.
   code: |-
     CAP = 8
 
@@ -206,35 +222,37 @@ worked_scenario:
         refused = max(0, held_for_session - CAP)
         return [held_for_session, refused, held_for_transactions]
   walkthrough:
-  - line: 1
-    note: "A made-up cap, kept small so the trace stays short. The lesson's real default, max_connections, is typically 100."
-  - line: 8
-    note: "A sweep over start and end events. At the same minute an end (-1) sorts before a start (+1), so a span that ends frees its slot first."
-  - line: 16
-    note: "Connected directly, or in session mode, a function holds a server connection for its whole life, all 10 minutes."
-  - line: 18
-    note: "Transaction mode holds one only during a transaction. Two functions share each value of i % 5, so two transactions overlap."
-  - line: 22
-    note: "Connected directly, 10 functions against a cap of 8 means 2 are refused while the database is mostly idle. A session-mode pool makes them wait instead."
-  - line: 23
-    note: "Held for whole connections, 10 server connections are needed at the peak. Held per transaction, only 2 are, and sharing them is what saves the rest."
+    - line: 1
+      note: In this example, the limit is 8. In PostgreSQL, it is typically 100.
+    - line: 8
+      note: The events are sorted by time. In the same minute, an end (-1) comes before a start (+1).
+    - line: 16
+      note: Without a pool, or in the session mode, a function keeps its connection for all 10 minutes.
+    - line: 18
+      note: In the transaction mode, it needs one only during a transaction. At most two transactions run at the same time.
+    - line: 22
+      note: 10 connections are needed, but only 8 are allowed. So 2 functions get an error.
+    - line: 23
+      note: 10 connections if each function keeps its own, and only 2 if they share them per transaction.
 practice_scenario:
   domain: job queue workers
   story:
     label: illustrative
-    text: |-
-      A team runs job queue workers behind PgBouncer and wants to pick a pool mode. Each worker sends the same statements over its connection.
-
-      Some workers wait on `LISTEN jobs`, and some set `search_path` when they connect.
+    text: Several programs process jobs and use PgBouncer. Now the team must choose a mode. Some of the programs wait for messages with `LISTEN jobs`, and others change the `search_path` at the start.
   task: |-
-    Write `pool_modes(statements)`. `statements` is the list of SQL statements one worker sends, and the first word of each says what it is (any case). Ignore blank statements.
+    Write `pool_modes(statements)`. `statements` is the list of SQL commands that a program sends. Look at the first word of each command.
 
-    Return the modes from the lesson's table that work for it, in the order `"session"`, `"transaction"`, `"statement"`.
+    Capital or small letters don't matter. Ignore empty commands.
 
-    Session mode always works. A `LISTEN` or a session-level `SET` rules out transaction and statement mode. `BEGIN`, and `SET LOCAL`, which lasts only until its transaction ends, rule out only statement mode.
+    Return the modes that work, in the order `"session"`, `"transaction"`, `"statement"`:
+
+    - `"session"` always works.
+    - With `LISTEN` or a normal `SET`, only `"session"` works.
+    - With `BEGIN` or `SET LOCAL`, `"statement"` doesn't work. `SET LOCAL` is only valid until the end of the transaction.
   function:
     name: pool_modes
-    params: [statements]
+    params:
+      - statements
   starter: |-
     def pool_modes(statements):
         lines = [s.upper().split() for s in statements if s.strip()]
@@ -245,28 +263,55 @@ practice_scenario:
             modes.remove("statement")
         return modes
   tests:
-  - name: "single statements only"
-    args: [["SELECT 1", "SELECT 2"]]
-    expected: ["session", "transaction", "statement"]
-  - name: "a transaction with BEGIN"
-    args: [["BEGIN", "UPDATE jobs SET done = 1", "COMMIT"]]
-    expected: ["session", "transaction"]
-  - name: "a lower-case set"
-    args: [["set search_path = app", "SELECT 1"]]
-    expected: ["session"]
-  - name: "a worker that listens"
-    args: [["LISTEN jobs"]]
-    expected: ["session"]
-  - name: "SET LOCAL inside a transaction"
-    args: [["BEGIN", "SET LOCAL search_path = app", "SELECT 1", "COMMIT"]]
-    expected: ["session", "transaction"]
-  - name: "blank statements are ignored"
-    args: [["", "  ", "SELECT 1"]]
-    expected: ["session", "transaction", "statement"]
+    - name: single statements only
+      args:
+        - - SELECT 1
+          - SELECT 2
+      expected:
+        - session
+        - transaction
+        - statement
+    - name: a transaction with BEGIN
+      args:
+        - - BEGIN
+          - UPDATE jobs SET done = 1
+          - COMMIT
+      expected:
+        - session
+        - transaction
+    - name: a lower-case set
+      args:
+        - - set search_path = app
+          - SELECT 1
+      expected:
+        - session
+    - name: a worker that listens
+      args:
+        - - LISTEN jobs
+      expected:
+        - session
+    - name: SET LOCAL inside a transaction
+      args:
+        - - BEGIN
+          - SET LOCAL search_path = app
+          - SELECT 1
+          - COMMIT
+      expected:
+        - session
+        - transaction
+    - name: blank statements are ignored
+      args:
+        - - ''
+          - '  '
+          - SELECT 1
+      expected:
+        - session
+        - transaction
+        - statement
   hints:
-  - "Statement mode is the strictest: anything that breaks transaction mode breaks it too."
-  - "Only the first word of a statement counts, so `UPDATE jobs SET done = 1` is an UPDATE."
-  - "`SET LOCAL` ends with its transaction, so the next transaction landing on another connection doesn't matter."
+    - If something doesn't work in the transaction mode, it doesn't work in the statement mode either.
+    - Only the first word counts. `UPDATE jobs SET done = 1` is an UPDATE and not a SET.
+    - '`SET LOCAL` ends together with the transaction. So it is no problem if the next transaction uses another connection.'
   solution: |-
     def pool_modes(statements):
         lines = [s.upper().split() for s in statements if s.strip()]

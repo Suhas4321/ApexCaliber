@@ -4,41 +4,39 @@ citadel_id: backend_apis
 brick_layer: 4
 runner_type: python_practical
 concept:
-  problem_it_solves: '"Why do fixed-window rate limiters fail at window boundaries,
-    allowing 2x bursts to overwhelm upstream APIs?" A fixed 60-second window resets
-    at :00. A client can send 100 requests at :59 and another 100 requests at :01.
-    Both requests pass because they fall into separate 60-second fixed buckets, allowing
-    200 requests within 2 seconds. The Sliding Window Log measures traffic over a
-    continuous rolling window, completely eliminating boundary bursts.'
-  brute_force: Fixed window counters with `INCR` and `EXPIRE`. Allows double-burst
-    attacks at the boundary edges.
+  problem_it_solves: "A simple limiter counts the requests of each full minute and starts again at 0. But a client can send 100 requests at second 59 and 100 more at second 61. They belong to two different minutes, so all 200 are allowed within 2 seconds. A sliding window always looks at the last 60 seconds, so this doesn't work anymore."
+  brute_force: "Use one counter for each minute, with `INCR` and `EXPIRE` in Redis. It is simple and needs little memory, but at the border between two minutes, a client can send twice as many requests as allowed."
   brute_force_complexity: O(1) memory, but allows 200% traffic spikes that crash downstream
     services.
-  key_insight: 'Using Redis Sorted Sets (`ZSET`): Each request is recorded with score
-    = timestamp. When a request arrives at time $T$: 1. Prune expired logs: `ZREMRANGEBYSCORE
-    key 0 (T - window_seconds)`. 2. Count current entries: `ZCARD key`. 3. If `count
-    < max_requests`, add timestamp (`ZADD`) and allow HTTP 200. 4. If `count >= max_requests`,
-    reject with HTTP 429 Too Many Requests and calculate `Retry-After`.'
+  key_insight: |-
+    Remember the time of each allowed request. Before you decide, remove all times that are older than the window, and count the rest.
+
+    In Redis, a **sorted set** is used for this. It keeps its entries sorted by a number, here the time:
+
+    1. `ZREMRANGEBYSCORE` removes the old times.
+    2. `ZCARD` counts the entries.
+    3. If there are fewer than `max_requests`, `ZADD` adds the new time. If not, the answer is 429.
   real_world: Stripe API rate limiters, FastAPI `slowapi` Redis middleware, and Drizz
     multi-tenant LLM token bucket gateways.
 statement:
-  clean: "Implement an accurate rolling log rate limiter using a redis sliding window\
-    \ limiter:\n`def check_rate_limit(self, requests: list[dict], window_seconds:\
-    \ int, max_requests: int) -> list[dict]`.\n\nGiven a list of incoming `requests`\
-    \ in chronological order, where each element is:\n- `ip`: client IP address string\n\
-    - `timestamp`: integer timestamp in seconds\n\nAnd `window_seconds` (sliding duration)\
-    \ and `max_requests` (limit per window):\nFor each request:\n1. Maintain an in-memory\
-    \ sliding log of accepted timestamps for each IP.\n2. Evict timestamps strictly\
-    \ older than `timestamp - window_seconds` (keep only timestamps where `t > timestamp\
-    \ - window_seconds`).\n3. If the count of timestamps currently in the window is\
-    \ `< max_requests`:\n   - Append the current `timestamp` to that IP's log.\n \
-    \  - Append to results: `{\"ip\": ip, \"allowed\": True, \"status_code\": 200,\
-    \ \"remaining\": max_requests - len(log)}`\n4. If the count of timestamps currently\
-    \ in the window is `>= max_requests`:\n   - The oldest active timestamp in the\
-    \ window is `oldest = log[0]`.\n   - Compute seconds until the oldest request\
-    \ expires: `retry_after = (oldest + window_seconds) - timestamp`.\n   - Append\
-    \ to results: `{\"ip\": ip, \"allowed\": False, \"status_code\": 429, \"retry_after\"\
-    : retry_after}`\n5. Return the list of result dictionaries.\n"
+  clean: |
+    A **rate limiter** allows each client only a certain number of requests in a certain time. For example, 100 requests in 60 seconds. This protects the server from too much work.
+
+    Build a **Redis sliding window limiter**. "Sliding window" means: for each request, look at the last `window_seconds` seconds before it. In production, Redis would store the times. Here, you use a dict.
+
+    `def check_rate_limit(self, requests: list[dict], window_seconds: int, max_requests: int) -> list[dict]`
+
+    - `requests`: a list of requests, sorted by time. Each one has an `ip` (the address of the client) and a `timestamp` (the time in seconds).
+    - `window_seconds`: the length of the window
+    - `max_requests`: how many requests are allowed in the window
+
+    Keep a list `log` for each IP with the times of its **allowed** requests. For each request:
+
+    1. Remove old times from `log`. Keep only those with `t > timestamp - window_seconds`.
+    2. If `log` has fewer than `max_requests` entries, the request is allowed. Add its `timestamp` to `log`, and then add this to the result: `{"ip": ip, "allowed": True, "status_code": 200, "remaining": max_requests - len(log)}`.
+    3. If not, the request is rejected. The oldest entry is `log[0]`. The client can send again when this entry leaves the window: `retry_after = (log[0] + window_seconds) - timestamp`. Add this to the result: `{"ip": ip, "allowed": False, "status_code": 429, "retry_after": retry_after}`.
+
+    Return the list with all results.
   oa_story: '**Drizz Multi-Tenant LLM Gateway — Burst Mitigation**
 
 
@@ -64,9 +62,7 @@ statement:
     output: '[{"ip": "1.1.1.1", "allowed": True, "status_code": 200, "remaining":
       1}, {"ip": "1.1.1.1", "allowed": True, "status_code": 200, "remaining": 0},
       {"ip": "1.1.1.1", "allowed": False, "status_code": 429, "retry_after": 40}]'
-    explanation: Third request at timestamp 30 is rejected because 2 requests are
-      already active in the [0, 60] window. Oldest (10) expires at 70 (70 - 30 = 40s
-      wait).
+    explanation: "The requests at 10 and 20 are allowed. At 30, both are still in the window of 60 seconds, and only 2 are allowed, so the answer is 429. The oldest one leaves the window at 10 + 60 = 70, so the client waits 70 − 30 = 40 seconds."
   constraints:
   - 0 <= len(requests) <= 50
   - window_seconds >= 1
@@ -247,12 +243,18 @@ drills:
     \        return logs.setdefault(ip, [])\n"
   hint: Use logs.setdefault(ip, []).
 hints:
-- 'Maintain a dictionary `logs: dict[str, list[int]]` where keys are IP addresses
-  and values are lists of accepted request timestamps.'
-- For each request, evict timestamps from the IP's log that are `<= timestamp - window_seconds`.
-- 'If `len(log) < max_requests`, append `timestamp` and return `allowed: True, status_code:
-  200, remaining: max_requests - len(log)`. Else compute `retry_after = (log[0] +
-  window_seconds) - timestamp` and return 429.'
+  - "Use a dict with one list for each IP: `logs[ip]` contains the times of the allowed requests."
+  - "Before you count, remove all times that are `<= timestamp - window_seconds`. The list is sorted by time, so the oldest one is always `log[0]`."
+  - |-
+    ```text
+    for each request:
+        log = times of this ip that are > timestamp - window_seconds
+        if len(log) < max_requests:
+            add timestamp to log
+            result: 200, remaining = max_requests - len(log)
+        else:
+            result: 429, retry_after = log[0] + window_seconds - timestamp
+    ```
 solution:
   code: "class Solution:\n    def check_rate_limit(self, requests: list[dict], window_seconds:\
     \ int, max_requests: int) -> list[dict]:\n        logs: dict[str, list[int]] =\
@@ -270,20 +272,12 @@ solution:
     \                    \"ip\": ip,\n                    \"allowed\": False,\n  \
     \                  \"status_code\": 429,\n                    \"retry_after\"\
     : retry_after,\n                })\n\n        return results\n"
-  explanation: 'The sliding window log tracks each client IP''s request history.
+  explanation: |
+    The function keeps one list of times for each IP. For each request, it removes the times that are no longer in the window, and counts the rest.
 
-    By filtering out timestamps older than `ts - window_seconds` on each arrival,
-    the algorithm ensures
+    If there is still space, the time is added and the request is allowed. If not, the answer is 429 ("too many requests"). The client has to wait until the oldest entry leaves the window. This is at `log[0] + window_seconds`, so the waiting time is this value minus the current time.
 
-    that at any instant, only requests within the active duration window are counted.
-
-
-    If the threshold is reached, HTTP 429 is returned along with the exact `Retry-After`
-    seconds
-
-    calculated from the oldest item in the window.
-
-    '
+    Rejected requests are not added to the list, so they don't make the client wait longer.
   time: O(N * M) where N is requests and M is max_requests per window
   space: O(K * M) where K is unique IPs and M is retained timestamps
 pitch_script: '**(Clarify)** "We need to simulate a sliding window log rate limiter

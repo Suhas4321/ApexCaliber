@@ -5,36 +5,23 @@ brick_layer: 2
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does feeding full mobile UI view hierarchies into LLMs cost a fortune and cause context window overflow?"
-    A raw Android or iOS accessibility XML dump contains 5,000+ nodes—most of which are passive layout wrappers,
-    invisible spacers, or static background shapes. Pruning non-interactive sibling subtrees cuts token costs by 67%
-    while preserving every interactive target for the AI agent.
-  brute_force: >-
-    Sending the entire uncompressed 50KB XML DOM string to the LLM. In addition to consuming 15,000+ tokens per UI step,
-    the excessive noise confuses the LLM's vision-language reasoning, leading to missed tap coordinates.
+  problem_it_solves: "The description of a phone screen as XML can have thousands of elements, but only a few can be used. An AI model that reads all of them costs more. So you remove every element that is not active and contains nothing active."
+  brute_force: "Send the whole XML to the AI model. This works, but most of the text is not needed. You pay for all of it, and the important elements are harder to find."
   brute_force_complexity: O(N) tokens sent over network, causing 3x higher cost and 2x higher inference latency.
-  key_insight: >-
-    Using `xml.etree.ElementTree`, traverse the DOM hierarchy post-order. A node is marked 'relevant' if it possesses
-    `active="true"` or if at least one of its subtree descendants is relevant. Any child node that is not relevant
-    is detached from its parent. This preserves the exact Lowest Common Ancestor (LCA) path to active elements while dropping dead foliage.
+  key_insight: "Check the elements inside first, and then the element itself. Only then do you know if something inside is active. A recursive function (a function that calls itself) returns `True` if the element is needed. The parent removes every child with the answer `False`."
   real_world: >-
     Suhas's Drizz active-based sibling pruning algorithm (reducing token consumption by 67%), Appium mobile automation,
     and Web scraping DOM summarizers.
 
 statement:
   clean: |
-    Implement an active sibling tree reduction algorithm using xml element tree and lca tree pruning:
-    `prune_ui_tree(xml_str: str) -> str`.
-    
-    Given an XML string representing a mobile application view hierarchy:
-    1. Parse the string into an ElementTree using `xml.etree.ElementTree.fromstring(xml_str)`.
-    2. An element is defined as "relevant" if:
-       - It has the attribute `active="true"`, OR
-       - Any of its recursive descendants is "relevant".
-    3. For every parent element, iterate over its direct children and remove (prune) any child that is NOT "relevant".
-    4. If the root element itself has no relevant descendants and lacks `active="true"`, return an empty string `""`.
-    5. Otherwise, serialize the pruned tree back to an XML string using `xml.etree.ElementTree.tostring(root, encoding="unicode").strip()`.
+    Write `prune_ui_tree(xml_str: str) -> str`. It gets the description of a phone screen as **XML** (a text format in which elements contain other elements) and removes everything that is not needed.
+
+    - Turn the string into a tree with `xml.etree.ElementTree.fromstring(xml_str)`.
+    - An element is needed if it has the attribute `active="true"`, or if any element inside it, on any level, is needed.
+    - Remove every element that is not needed, together with everything inside it.
+    - If the first element (the root) is not needed either, return an empty string `""`.
+    - Otherwise, turn the tree back into a string with `xml.etree.ElementTree.tostring(root, encoding="unicode").strip()`.
   oa_story: |
     **Drizz Mobile Testing Framework — The 67% Token Reduction Algorithm**
     
@@ -44,14 +31,14 @@ statement:
     
     Build the exact Lowest Common Ancestor (LCA) Sibling Pruner from Suhas's resume that recursively prunes
     un-interactive branches while retaining the structural ancestor spine leading to active UI elements.
-  trigger_keywords: ["xml element tree", "lca tree pruning", "xml_str"]
+  trigger_keywords: [ElementTree, 'active="true"', "xml_str"]
   examples:
     - input: "xml_str = '<root><button active=\"true\">Submit</button><label>Header</label></root>'"
       output: "'<root><button active=\"true\">Submit</button></root>'"
-      explanation: "The <label> node has no active='true' attribute or active descendants, so it is pruned."
+      explanation: "label is not active and has nothing inside, so it is removed. root stays, because the active button is inside."
     - input: "xml_str = '<screen><nav><icon /></nav><main><input active=\"true\" /></main></screen>'"
       output: "'<screen><main><input active=\"true\" /></main></screen>'"
-      explanation: "The entire <nav> subtree contains no active elements and is detached."
+      explanation: "nothing in nav is active, so nav is removed together with icon. main is not active itself, but it stays because of input."
   constraints:
     - "xml_str is well-formed XML"
     - "total elements in the tree is between 1 and 500"
@@ -186,9 +173,9 @@ drills:
     hint: "Use `root.remove(child)`."
 
 hints:
-  - "Parse with `ET.fromstring(xml_str)`."
-  - "Write a recursive function `_prune(node)` that returns `bool` (whether this node is active or has active descendants)."
-  - "Iterate over `list(node)`: if `_prune(child)` is False, call `node.remove(child)`."
+  - "Can you decide about an element before you have looked at the elements inside it?"
+  - "Write a function that returns `True` if an element is needed. It calls itself for every child and removes the child if the answer is `False`."
+  - "Loop over `list(node)` and not over `node`. This is a copy, so removing a child doesn't disturb the loop. At the end, check the root, because no parent can remove it."
 
 solution:
   code: |
@@ -218,13 +205,11 @@ solution:
                 return ""
             return ET.tostring(root, encoding="unicode").strip()
   explanation: |
-    The algorithm performs a bottom-up post-order reduction on the XML DOM.
-    For each child, `_clean(child)` recursively prunes non-active sub-branches.
-    If the child returns `False`, it contains neither `active="true"` nor any active descendants,
-    so `node.remove(child)` detaches the entire useless branch.
-    
-    This preserves the exact structural path from the root down to interactive UI targets,
-    cutting typical mobile UI hierarchies by 67% of their token footprint.
+    `_clean` calls itself for each child first. If the answer is `False`, neither the child nor anything inside it is active, so `node.remove(child)` removes it.
+
+    Then the function looks at the element itself. It returns `True` if the element is active or if one of its children stayed.
+
+    So every element on the way from the root to an active element stays. At the end, the code checks the result for the root and returns `""` if nothing is needed.
   time: O(N) where N is total nodes in the XML tree
   space: O(H) recursion stack where H is tree height
 

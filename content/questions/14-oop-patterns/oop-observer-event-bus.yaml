@@ -4,26 +4,28 @@ citadel_id: python_data
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: How do backend architectures decouple order placement from side effects (sending email, updating inventory,
-    alerting fraud detection) without tight class coupling? The Observer pattern (Publish-Subscribe) maintains a registry
-    of listeners per event type. When an event is published, all subscribed observers are notified in sequence without the
-    publisher needing to know their identities.
-  brute_force: The order service directly calling EmailService.send(), InventoryService.reserve(), and AnalyticsService.log()
-    synchronously.
+  problem_it_solves: "After an order, an email must be sent, the stock must be updated, and more reactions may follow. With the observer pattern, the code for the order only announces the event, and other parts react to it."
+  brute_force: "The code for the order calls the email, the stock and the statistics itself. For each new reaction, you have to change this code."
   brute_force_complexity: Tight coupling where modifying or adding a side effect requires altering the core order service.
-  key_insight: 'Inverting dependency: the event bus maintains the observer registry so publishers remain completely unaware
-    of consumers.'
+  key_insight: "Store one list of listeners for each type of event in a dictionary. `publish` goes through the list and doesn't know what the listeners do. So a new listener needs no change in the code that publishes."
   real_world: Django signals, Node.js EventEmitter, and microservice message brokers like Kafka and RabbitMQ.
 statement:
-  clean: "Implement the Observer design pattern event bus:\n`simulate_event_pipeline(self, operations: list[dict]) -> list[dict]`.\n\
-    \nEventBus Specifications:\n- `subscribe(event_type: str, listener_id: str)`: registers a listener for an event type.\
-    \ If already subscribed, do not add duplicates.\n- `unsubscribe(event_type: str, listener_id: str)`: removes listener\
-    \ from that event type if present.\n- `publish(event_type: str, payload: dict) -> list[dict]`: notifies all current listeners\
-    \ registered for `event_type` in chronological registration order. For each listener, records a delivery receipt:\n  `{'event_type':\
-    \ event_type, 'listener_id': listener_id, 'payload': payload}`.\n\nOperations List:\n- Input is a list of sequential action\
-    \ dicts:\n  - `{'action': 'subscribe', 'event_type': '...', 'listener_id': '...'}`\n  - `{'action': 'unsubscribe', 'event_type':\
-    \ '...', 'listener_id': '...'}`\n  - `{'action': 'publish', 'event_type': '...', 'payload': {...}}`\n\nReturn Value:\n\
-    - Return the list of all delivery receipts produced across all `'publish'` operations in chronological order."
+  clean: |
+    Write `simulate_event_pipeline(self, operations: list[dict]) -> list[dict]`. It simulates an **event bus** (an object that tells all interested parts of a program that something has happened). This is the **observer pattern**.
+
+    Write a class `EventBus` with three methods:
+
+    - `subscribe(event_type: str, listener_id: str)` adds a listener to one type of event. If this listener is already in the list, nothing changes.
+    - `unsubscribe(event_type: str, listener_id: str)` removes the listener from this type, if it is there.
+    - `publish(event_type: str, payload: dict) -> list[dict]` tells all listeners of this type, in the order in which they subscribed. `payload` is the data of the event. For each listener, create `{'event_type': event_type, 'listener_id': listener_id, 'payload': payload}`.
+
+    `operations` is a list of actions:
+
+    - `{'action': 'subscribe', 'event_type': '...', 'listener_id': '...'}`
+    - `{'action': 'unsubscribe', 'event_type': '...', 'listener_id': '...'}`
+    - `{'action': 'publish', 'event_type': '...', 'payload': {...}}`
+
+    Return all dictionaries that the `'publish'` actions have created, in order.
   oa_story: '**KiranaKart Checkout Engine — Decoupled Event Notification Bus**
 
 
@@ -34,14 +36,14 @@ statement:
 
     The platform team decoupled checkout using an in-memory Observer event bus. Implement this pub-sub event bus.'
   trigger_keywords:
-  - Observer design pattern event bus
+  - observer pattern
   - simulate_event_pipeline
   - listener_id
   examples:
   - input: 'operations = [{''action'': ''subscribe'', ''event_type'': ''order_created'', ''listener_id'': ''email''}, {''action'':
       ''publish'', ''event_type'': ''order_created'', ''payload'': {''id'': 1}}]'
     output: '[{''event_type'': ''order_created'', ''listener_id'': ''email'', ''payload'': {''id'': 1}}]'
-    explanation: Event published to the single registered listener email.
+    explanation: "The listener \"email\" is subscribed to order_created. One event is published, so there is one entry in the result."
   constraints:
   - 0 <= len(operations) <= 100
   - action in ['subscribe', 'unsubscribe', 'publish']
@@ -236,9 +238,9 @@ drills:
     \ l in listeners if l != target]\n"
   hint: Filter out target listener.
 hints:
-- Maintain self.subscribers = {} mapping event_type to list of listener_ids.
-- On subscribe, append listener if not present; on unsubscribe, filter out listener.
-- On publish, generate notification receipts for each subscriber and accumulate them.
+  - "Which data structure gives you all listeners for one type of event?"
+  - "Use a dictionary from `event_type` to a list of listeners. Before adding one, check if it is already in the list."
+  - "In `publish`, use `self.subscribers.get(event_type, [])`, so that an unknown type gives an empty list. Add one dictionary per listener, and collect the results of all publish actions."
 solution:
   code: "class EventBus:\n    def __init__(self):\n        self.subscribers = {}\n        \n    def subscribe(self, event_type:\
     \ str, listener_id: str):\n        if event_type not in self.subscribers:\n            self.subscribers[event_type] =\
@@ -255,7 +257,12 @@ solution:
     \            bus.unsubscribe(ev_type, op.get(\"listener_id\"))\n            elif action == \"publish\":\n            \
     \    notes = bus.publish(ev_type, op.get(\"payload\", {}))\n                all_notifications.extend(notes)\n        \
     \        \n        return all_notifications\n"
-  explanation: Implements an in-memory Observer event bus managing dynamic subscriptions and chronological notification delivery.
+  explanation: |
+    `self.subscribers` is a dictionary. The key is the type of the event, and the value is the list of its listeners.
+
+    `subscribe` adds a listener only if it is not in the list yet. `unsubscribe` creates a new list without this listener. `publish` creates one dictionary for each listener.
+
+    The main function calls the right method for each action and collects the results of all publish actions in one list.
   time: O(N * L) where N is operations count and L is average subscriber count
   space: O(S + D) for subscriber registry and delivery logs
 pitch_script: '**(Clarify)** "We need to implement the Observer design pattern via an in-memory EventBus that manages event

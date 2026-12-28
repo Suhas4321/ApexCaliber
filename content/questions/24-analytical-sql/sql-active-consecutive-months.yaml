@@ -28,23 +28,30 @@ hidden_seeds:
   INSERT INTO sessions (id, reader_id, month_no, month) VALUES
     (13, 6, 1, '2025-01'), (14, 6, 2, '2025-02'), (15, 6, 3, '2025-03'), (16, 7, 20, '2026-08');
 concept:
-  problem_it_solves: You need the users who were active in two months in a row, not just in two different
-    months, including across a new year.
-  brute_force: Count each user's distinct active months and keep those with two or more. That also keeps
-    someone active in January and March, who never had two months in a row.
+  problem_it_solves: "You look for users who were active in two months directly after each other. January and March don't count, but December and the following January do."
+  brute_force: "Count the different months of each user and keep everybody with two or more. But this also returns somebody who was active in January and March, although February is missing."
   brute_force_complexity: O(N) for the grouping, but it answers a different question.
-  key_insight: Store a running month number (months since a fixed start), so "the next month" is always
-    `month_no + 1`, even from December to January. Then a self join on `b.month_no = a.month_no + 1`
-    finds back-to-back months directly.
+  key_insight: |-
+    Give each month a number that continues over the end of the year: December 2025 is 12, and January 2026 is 13. The next month is then always the number plus 1.
+
+    So join the table with itself: the same user, and `b.month_no = a.month_no + 1`.
   real_world: Retention reports ("active this month and last month"), subscription renewals and
     "two paid months in a row" rules all compare a period with the next one.
 statement:
   clean: |
-    `readers(id, handle)` lists the members of a book-club app. `sessions(id, reader_id, month_no, month)` has one row per reading session. `month` is the month as ISO text (`YYYY-MM`), and `month_no` counts months from January 2025 (January 2025 is 1, December 2025 is 12, January 2026 is 13). A reader can have many sessions in one month.
+    An app for books has two tables:
 
-    A reader is active in a month if they have at least one session in it. Return every reader who was active in at least two consecutive months, such as March and April, or December and the following January. Being active twice in the same month does not count, and neither does being active in two months with a gap between them.
+    - `readers(id, handle)`: the users. `handle` is the user name.
+    - `sessions(id, reader_id, month_no, month)`: one row for each time that somebody reads.
 
-    Return the columns `id` and `handle`, each reader once, ordered by `id`.
+    `month` is a text such as `2026-01`. `month_no` is the number of the month, counted from January 2025: January 2025 is 1, December 2025 is 12, and January 2026 is 13.
+
+    A user is active in a month if there is at least one session in it. Find all users who were active in at least two consecutive months (months directly after each other).
+
+    - Several sessions in the same month count as one month.
+    - Two months with a gap between them don't count.
+
+    Return the columns `id` and `handle`, sorted by `id`. Each user appears only once.
   oa_story: |
     **Lantern Lane Book Club: the "regulars" shelf**
 
@@ -58,10 +65,10 @@ statement:
   examples:
   - input: 'sessions of one reader: 2025-12 (12), 2026-01 (13)'
     output: the reader is returned
-    explanation: 13 = 12 + 1, so December and January are consecutive.
+    explanation: "December has the number 12, and January has 13. 12 + 1 = 13, so they are directly after each other."
   - input: 'sessions of one reader: 2026-01 (13), 2026-03 (15)'
     output: no row
-    explanation: February is missing.
+    explanation: "The numbers are 13 and 15. February (14) is missing."
   constraints:
   - sessions holds between 0 and 10^5 rows
   - month_no always matches month
@@ -212,10 +219,9 @@ drills:
     ORDER BY r.handle;
   hint: spine has no sessions at all, so `NOT EXISTS` alone lets spine in.
 hints:
-- What is "the month after" December 2025 in a number that keeps counting?
-- Join `sessions` to itself where the second row is the same reader one month later.
-- '`EXISTS (SELECT 1 FROM sessions a JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no
-  + 1 WHERE a.reader_id = r.id)` keeps each reader once.'
+  - "What is the number of the month after December 2025 in the column `month_no`?"
+  - "Join `sessions` with itself: the same `reader_id`, and the month in the second copy is one higher."
+  - "`WHERE EXISTS (SELECT 1 FROM sessions a JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1 WHERE a.reader_id = r.id)`. With `EXISTS`, each user appears only once."
 solution:
   code: |
     SELECT r.id, r.handle
@@ -228,11 +234,11 @@ solution:
     )
     ORDER BY r.id;
   explanation: |
-    The inner self join pairs a session with a session of the same reader one month later. `month_no` keeps counting across the year end, so December 2025 (12) and January 2026 (13) are a pair, with no date function.
+    The join looks for two sessions of the same user with the month numbers `n` and `n + 1`. Because the numbers continue over the end of the year, December and January also match.
 
-    `EXISTS` asks "is there at least one pair?", so pageturner, who has two April sessions and therefore several pairs, still appears once. A plain join would need `DISTINCT` for that.
+    `EXISTS` only asks if there is at least one such pair. So pageturner appears once, although there are two sessions in April and therefore several pairs.
 
-    Counting distinct months with `HAVING COUNT(DISTINCT month_no) >= 2` would also return nightowl (January, March, May), who never had two months in a row. dogear's three sessions are all in February, so dogear is out either way.
+    If you only counted the different months, nightowl would also be in the result (January, March and May), but these months aren't directly after each other. All sessions of dogear are in February, so this is only one month.
   time: O(N) with an index on (reader_id, month_no), one lookup per session
   space: O(1) beyond the result
 pitch_script: |

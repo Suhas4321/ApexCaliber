@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch a missing optimistic version guard and missing quota-sum check in a multi-tenant SaaS seat allocation PR."
-  brute_force: "Running a sequential smoke test against version=1 without testing stale versions, quota ceilings, or concurrent updates."
+  problem_it_solves: "Find two errors. The version is checked before the UPDATE and not in it, so two requests at the same moment both pass. And the check of the quota forgets the seats that are added now."
+  brute_force: "Send one change after the other, always with version 1 and with enough free seats."
   brute_force_complexity: "Lets stale retries overwrite concurrent seat additions and lets requests blow past tenant quotas."
-  key_insight: "Enforce both `AND version = ?` and `AND seats_used + ? <= quota` atomically inside one `UPDATE`, mapping `rowcount == 0` on an existing tenant to `409 Conflict`."
+  key_insight: "Do everything in one UPDATE. Its WHERE part checks that the version is still the same and that seats_used + ? is not greater than quota. If no row was changed although the company exists, answer with 409."
   real_world: "Multi-tenant B2B SaaS seat management where two workspace admins modify license counts concurrently."
 statement:
-  clean: |-
-    An AI-assisted pull request implements license seat updates for multi-tenant SaaS accounts (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    Companies rent software and pay for each user, so for each seat (an invented example). An AI wrote a pull request with a route that adds seats. Two people can change the same company at the same moment. So each row has a `version` number, and the client sends the version that it has seen. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: two workspace admins bumped seats from version 1 at the same time—both succeeded, blowing past the tenant quota instead of rejecting the stale write.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: '2 concurrent PATCH /tenants/acme/seats {"add_seats": 2, "expected_version": 1} (seats_used=8, quota=10)'
     output: 'One 200 OK, one 409 Conflict; final seats_used == 10, version == 2'
-    explanation: Optimistic CAS rejects the second concurrent caller once version bumps from 1 to 2.
+    explanation: "The first request changes 8 to 10 seats, and the version to 2. The second one expects version 1, so it gets 409."
   constraints:
-  - "Concurrent updates carrying the same expected_version produce one 200 and one 409 without exceeding quota"
-  - "Requests with a stale expected_version return 409 without changing seats_used or version"
-  - "Updates that would push seats_used past quota return 409 cleanly, and missing tenants return 404"
+  - "If two requests with the same expected_version arrive at the same time, one gets 200 and the other one 409, and the quota is not exceeded"
+  - "If expected_version is old, answer with 409, and don't change seats_used or version"
+  - "If seats_used would become greater than quota, answer with 409. If the company is missing, answer with 404"
 constraint_quiz:
   prompt: "Why did two concurrent `PATCH /tenants/acme/seats` requests with `expected_version: 1` both succeed in the starter PR?"
   options:
@@ -77,9 +77,9 @@ starter_code: |
           )
       return {"id": tid, "seats_used": row[0] + body.add_seats, "version": row[2] + 1}
 hints:
-- "Test two concurrent `PATCH` calls with `expected_version: 1` and a request pushing `seats_used + add_seats` over `quota`."
-- "Read the Optimistic Version CAS and Locking entries in the Docs tab."
-- "Use one atomic `UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 WHERE id = ? AND version = ? AND seats_used + ? <= quota` and return `409` if `rc == 0`."
+  - "Send two PATCH requests at the same time with expected_version 1. Then try to add more seats than quota allows."
+  - "Read about Optimistic Version CAS and Locking in the Docs tab. CAS means compare and set: change a value only if it is still the expected one."
+  - "Use one UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 WHERE id = ? AND version = ? AND seats_used + ? <= quota. If it changed no row, return 409."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -117,7 +117,8 @@ solution:
                 (tid,),
             )
         return {"id": tid, "seats_used": updated[0], "version": updated[1]}
-  explanation: "Putting `version = ?` and `seats_used + ? <= quota` directly inside the atomic `UPDATE` removes the unlocked read race and enforces the quota before hitting database constraints."
+  explanation: |
+    The database checks and changes the row in one step, so no other request can come in between. The first `UPDATE` increases the version from 1 to 2. The second one still looks for version 1, finds no row, and gets `409`. The client then has to read the new values and try again. This is called **optimistic locking**.
   time: O(1)
   space: O(1)
 pitch_script: "I caught two lost-update/quota bugs in the SaaS PR: checking `seats_used >= quota` omitted `add_seats` (causing 500s on over-quota deltas), and running `UPDATE` without `AND version = ?` after an unlocked `fetchone` let concurrent requests bypass optimistic versioning."

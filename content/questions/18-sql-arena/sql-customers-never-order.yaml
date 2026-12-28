@@ -5,39 +5,38 @@ brick_layer: 3
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we query records that have NO matching foreign key rows in a child table (an Anti-Join)?"
-    A standard INNER JOIN discards rows with no matches.
-    Using `LEFT JOIN Orders ON Customers.id = Orders.customerId` preserves all customer rows and fills missing order columns with NULL.
-    Filtering with `WHERE Orders.id IS NULL` isolates exactly the customers who have never placed an order.
-  brute_force: >-
-    Using `WHERE id NOT IN (SELECT customerId FROM Orders)`. While readable, if `Orders.customerId` contains even a single `NULL` value,
-    SQL three-valued logic causes `NOT IN (..., NULL)` to evaluate to `UNKNOWN` for every row, returning 0 rows!
+  problem_it_solves: "You look for customers who have never ordered anything. So you need the rows of one table that have **no** matching row in another table. This is called an **anti join**."
+  brute_force: |-
+    Use `WHERE id NOT IN (SELECT customerId FROM Orders)`. This looks correct. But if only one `customerId` in `Orders` is `NULL`, the query returns no rows at all.
+
+    The reason: the comparison with `NULL` is unknown, so the database can't say that the id is not in the list.
   brute_force_complexity: O(C * O) unindexed subquery scan and prone to NULL poison bugs.
-  key_insight: >-
-    `LEFT JOIN ... WHERE child.id IS NULL` is immune to NULL value pitfalls in the foreign key column.
-    The database engine executes a Hash or Merge Anti-Join in O(C + O) linear time, immediately returning orphan parent records.
+  key_insight: |-
+    A `LEFT JOIN` keeps all customers. If a customer has no order, the columns of `Orders` are `NULL`. So keep only the rows with `Orders.id IS NULL`.
+
+    `Orders.id` is a primary key and never `NULL` in a real order. So `NULL` can only mean that there is no order.
   real_world: >-
     LeetCode 183 (Customers Who Never Order), identifying inactive users for re-engagement emails, and finding unassigned tickets.
 
 statement:
   clean: |
-    Write a SQL query to find all customers never order from the `Customers` table.
-    
-    Table schemas:
+    Find all customers who have no orders (customers never order).
+
     ```sql
     CREATE TABLE Customers (
       id INTEGER PRIMARY KEY,
       name TEXT
     );
-    
+
     CREATE TABLE Orders (
       id INTEGER PRIMARY KEY,
       customerId INTEGER
     );
     ```
-    
-    Return the result table with a single column: `Customers`.
+
+    `customerId` is the id of the customer who placed the order.
+
+    Return the names of these customers in one column with the name `Customers`.
   oa_story: |
     **E-Commerce Marketing Operations — Churn & Inactivity Audit**
     
@@ -49,7 +48,7 @@ statement:
   examples:
     - input: "Customers: [(1, 'Joe'), (2, 'Henry'), (3, 'Sam'), (4, 'Max')]; Orders: [(1, 3), (2, 1)]"
       output: "Customers: Henry, Max"
-      explanation: "Joe and Sam placed orders (3 and 1). Henry and Max have no corresponding orders."
+      explanation: "Order 1 belongs to customer 3 (Sam), and order 2 belongs to customer 1 (Joe). So Henry and Max have no orders."
   constraints:
     - "Customers table contains between 0 and 10^5 rows"
     - "Orders table contains between 0 and 10^5 rows"
@@ -200,9 +199,9 @@ drills:
     hint: "Use `WHERE NOT EXISTS (SELECT 1 FROM Orders o WHERE o.customerId = c.id)`."
 
 hints:
-  - "Perform a `LEFT JOIN` from `Customers c` to `Orders o` on `c.id = o.customerId`."
-  - "If a customer has no orders, all columns from `Orders` will be `NULL` in the result row."
-  - "Add `WHERE o.id IS NULL` and alias the column as `Customers`."
+  - "Which join keeps a customer who has no order?"
+  - "After `LEFT JOIN Orders o ON c.id = o.customerId`, what is in the columns of `Orders` for a customer without an order?"
+  - "Add `WHERE o.id IS NULL` and return `c.name AS Customers`."
 
 solution:
   code: |
@@ -211,11 +210,11 @@ solution:
     LEFT JOIN Orders o ON c.id = o.customerId
     WHERE o.id IS NULL;
   explanation: |
-    1. `FROM Customers c LEFT JOIN Orders o ON c.id = o.customerId`: keeps every customer row.
-       For customers with matching orders, order columns are populated; for customers with no orders,
-       order columns are set to `NULL`.
-    2. `WHERE o.id IS NULL`: filters out all rows where an order was found, leaving only customers with zero orders.
-    3. `SELECT c.name AS Customers`: projects the requested column name.
+    The `LEFT JOIN` returns every customer. Joe and Sam get the data of their orders. For Henry and Max, all columns of `Orders` are `NULL`.
+
+    `WHERE o.id IS NULL` keeps only Henry and Max.
+
+    `NOT EXISTS` would also be correct. Only `NOT IN` is dangerous if the list can contain `NULL`.
   time: O(C + O) using hash anti-join
   space: O(O) for in-memory hash table of Orders
 

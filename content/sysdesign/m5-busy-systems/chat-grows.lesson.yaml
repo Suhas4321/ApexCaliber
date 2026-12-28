@@ -1,8 +1,8 @@
 id: sysdesign-m5-chat-grows
 track: sysdesign
 module: sysdesign-m5
-title: 'Chat, part 2: Asha and Ravi are on different servers'
-summary: One server can't hold all open lines, so keep a list of who is connected where. Let one place number the messages of each chat.
+title: 'Chat, part 2: users on different servers'
+summary: One server can't hold all open connections, so store which user is connected to which server. For each chat, only one place creates the message numbers.
 tier: B
 level: beginner
 position: 6
@@ -20,141 +20,248 @@ sources:
     url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/whatsapp
   - title: Redis documentation, "Redis Pub/Sub" (looked up 23 Dec 2026)
     url: https://redis.io/docs/latest/develop/pubsub/
-question: "Your chat has 10 million phones online, and each one keeps a line open. One server can hold maybe 100,000 lines. Asha's line is on server 1 and Ravi's is on server 57, so how does her message reach him?"
+question: Your chat has 10 million phones online, and each one keeps a connection open. One server can hold about 100,000 connections. Asha is connected to server 1 and Ravi to server 57, so how does her message reach him?
 idea:
   text: |-
-    10 million lines ÷ 100,000 for each server = **100 servers**. So most people you write to are on another server.
+    10,000,000 connections ÷ 100,000 per server = **100 servers**. So most of your contacts are connected to a different server.
 
-    Two things are needed:
+    You need two things:
 
-    - A **list of who is where**: "Ravi is on server 57". When a phone connects, its server writes this down.
-    - A way for servers to **pass messages** to each other.
+    - A **connection table**: "Ravi is on server 57". When a phone connects, its server saves this entry.
+    - A way for the servers to **forward messages** to each other.
 
-    Server 1 stores the message as before. Then it looks up Ravi, and passes the message to server 57. That server has the line and sends it to his phone.
+    Server 1 stores the message as before. Then it searches for Ravi in the connection table and forwards the message to server 57. This server has the connection and sends the message to his phone.
   figure:
     kind: system
-    alt: "Asha is connected to server 1, Ravi to server 57. A shared list says who is where. Server 1 passes the message to server 57."
-    caption: Each phone has a line to only one server
+    alt: Asha is connected to server 1, Ravi to server 57. A shared list says who is where. Server 1 passes the message to server 57.
+    caption: Each phone is connected to only one server
     parts:
-      - {id: asha, type: phone, label: Asha, at: [1, 1]}
-      - {id: s1, type: server, label: Server 1, at: [2, 1]}
-      - {id: who, type: cache, label: Who is where, tag: 'ravi: 57', at: [2, 2]}
-      - {id: s57, type: server, label: Server 57, at: [3, 1]}
-      - {id: ravi, type: phone, label: Ravi, at: [4, 1]}
+      - id: asha
+        type: phone
+        label: Asha
+        at:
+          - 1
+          - 1
+      - id: s1
+        type: server
+        label: Server 1
+        at:
+          - 2
+          - 1
+      - id: who
+        type: cache
+        label: Connections
+        tag: 'ravi: 57'
+        at:
+          - 2
+          - 2
+      - id: s57
+        type: server
+        label: Server 57
+        at:
+          - 3
+          - 1
+      - id: ravi
+        type: phone
+        label: Ravi
+        at:
+          - 4
+          - 1
     links:
-      - {from: asha, to: s1}
-      - {from: s1, to: who}
-      - {from: s1, to: s57}
-      - {from: s57, to: ravi}
+      - from: asha
+        to: s1
+      - from: s1
+        to: who
+      - from: s1
+        to: s57
+      - from: s57
+        to: ravi
 analogy:
-  text: A big hotel has a phone desk on each floor. To reach a guest, your desk looks into the guest book, finds the floor and calls the desk there.
-  breaks: Hotel guests stay for days. Phones change their line many times a day, so the book is often a bit wrong, and the design must live with that.
+  text: A large hotel has a telephone desk on each floor. To reach a guest, your desk looks in the guest book, finds the floor and calls the desk there.
+  breaks: Hotel guests stay for days. Phones reconnect many times per day, so the table often contains old entries, and the design must handle this.
 example:
   text: |-
-    **What if the list is wrong?** Ravi went into a tunnel, and his entry is old. Server 57 has no line for him, so the message goes nowhere.
+    **What if the entry is old?** Ravi is in a tunnel, but the table still says server 57. This server has no connection to him, so it can't deliver the message.
 
-    That is fine, because it is **stored**. When he comes back, his phone asks for everything after its last number, as in part 1.
+    This is no problem, because the message is **stored**. When he is online again, his phone asks for everything after its last number, as in part 1.
 
-    **Who gives the numbers?** Asha and Ravi write at the same moment, on two servers. If both servers count, both say "number 8". So **one place** must count for each chat, for example the part of the database that keeps this chat.
+    **Which server creates the numbers?** Asha and Ravi write at the same moment, on two servers. If both servers count, both create "number 8". So for each chat, only **one place** may count, for example the database that stores this chat.
 
-    Different chats don't need a common order. So the chats can be split over many machines by chat number.
+    Different chats don't need a common order. So you can divide the chats between many databases by their chat number (sharding).
   figure:
     kind: table
-    alt: "Chat 12 is on database A, next number 8. Chat 13 is on database B, next number 301. Chat 14 is on database A, next number 2."
-    caption: One counting place for each chat, but not one for all chats
+    alt: Chat 12 is on database A, next number 8. Chat 13 is on database B, next number 301. Chat 14 is on database A, next number 2.
+    caption: Each chat has one place that counts, but different chats can use different places
     tables:
-      - title: Chats, split by chat number
-        columns: [chat, lives on, next number]
+      - title: Chats, divided by chat number
+        columns:
+          - chat
+          - stored in
+          - next number
         rows:
-          - {cells: [12, database A, 8]}
-          - {cells: [13, database B, 301]}
-          - {cells: [14, database A, 2]}
+          - cells:
+              - 12
+              - database A
+              - 8
+          - cells:
+              - 13
+              - database B
+              - 301
+          - cells:
+              - 14
+              - database A
+              - 2
 visual:
-  intro: Follow one message across two servers. At the end, server 57 stops, and you see why storing first is so important.
+  intro: Follow one message across two servers. At the end, server 57 fails, and you see why storing first is so important.
   figure:
     kind: system
-    alt: "Asha sends to server 1. It is stored with number 8. Server 1 looks up Ravi, passes the message to server 57, which sends it to him. Then server 57 stops, and Ravi connects to server 1 and asks for what he missed."
+    alt: Asha sends to server 1. It is stored with number 8. Server 1 looks up Ravi, passes the message to server 57, which sends it to him. Then server 57 stops, and Ravi connects to server 1 and asks for what he missed.
     caption: From server to server
     parts:
-      - {id: asha, type: phone, label: Asha, at: [1, 1]}
-      - {id: s1, type: server, label: Server 1, at: [2, 1]}
-      - {id: db, type: database, label: Chat 12, tag: 1 to 7, at: [3, 1]}
-      - {id: who, type: cache, label: Who is where, tag: 'ravi: 57', at: [3, 2]}
-      - {id: s57, type: server, label: Server 57, at: [2, 3]}
-      - {id: ravi, type: phone, label: Ravi, at: [1, 3]}
+      - id: asha
+        type: phone
+        label: Asha
+        at:
+          - 1
+          - 1
+      - id: s1
+        type: server
+        label: Server 1
+        at:
+          - 2
+          - 1
+      - id: db
+        type: database
+        label: Chat 12
+        tag: 1 to 7
+        at:
+          - 3
+          - 1
+      - id: who
+        type: cache
+        label: Connections
+        tag: 'ravi: 57'
+        at:
+          - 3
+          - 2
+      - id: s57
+        type: server
+        label: Server 57
+        at:
+          - 2
+          - 3
+      - id: ravi
+        type: phone
+        label: Ravi
+        at:
+          - 1
+          - 3
     links:
-      - {from: asha, to: s1}
-      - {from: s1, to: db}
-      - {from: s1, to: who}
-      - {from: s1, to: s57}
-      - {from: s57, to: ravi}
-      - {from: ravi, to: s1, later: true}
+      - from: asha
+        to: s1
+      - from: s1
+        to: db
+      - from: s1
+        to: who
+      - from: s1
+        to: s57
+      - from: s57
+        to: ravi
+      - from: ravi
+        to: s1
+        later: true
     steps:
-      - say: "Asha writes. Her line goes to server 1."
-        moves: [{from: asha, to: s1, carry: hello}]
-      - say: "The database of chat 12 stores it and gives it number 8."
-        moves: [{from: s1, to: db, carry: store}]
-        set: {db: {tag: 1 to 8}}
-      - say: "Where is Ravi? On server 57."
-        moves: [{from: s1, to: who, carry: 'ravi?'}]
-      - say: "Server 1 passes the message on, and server 57 sends it to him."
-        moves: [{from: s1, to: s57, carry: '8'}, {from: s57, to: ravi, carry: '8'}]
-        set: {ravi: {tag: has 8}}
-      - say: "Server 57 stops. All its lines are gone."
-        set: {s57: {state: down}}
-      - say: "Ravi's phone connects again, now to server 1, and asks for what he missed."
-        moves: [{from: ravi, to: s1, carry: I have 8}]
-        set: {who: {tag: 'ravi: 1'}}
+      - say: Asha writes a message. She is connected to server 1.
+        moves:
+          - from: asha
+            to: s1
+            carry: hello
+      - say: The database of chat 12 stores it and gives it the number 8.
+        moves:
+          - from: s1
+            to: db
+            carry: store
+        set:
+          db:
+            tag: 1 to 8
+      - say: 'Server 1 asks the connection table: Ravi is on server 57.'
+        moves:
+          - from: s1
+            to: who
+            carry: ravi?
+      - say: Server 1 forwards the message, and server 57 sends it to Ravi's phone.
+        moves:
+          - from: s1
+            to: s57
+            carry: '8'
+          - from: s57
+            to: ravi
+            carry: '8'
+        set:
+          ravi:
+            tag: has 8
+      - say: Server 57 fails. All its connections are lost.
+        set:
+          s57:
+            state: down
+      - say: Ravi's phone connects again, now to server 1, and asks for what he missed.
+        moves:
+          - from: ravi
+            to: s1
+            carry: I have 8
+        set:
+          who:
+            tag: 'ravi: 1'
   predict:
-    - prompt: "Server 57 stops, and 100,000 phones lose their line in the same second. What is the danger?"
+    - prompt: Server 57 fails, and 100,000 phones lose their connection in the same second. What is the danger?
       choices:
         - Their messages are deleted
-        - All phones connect again at the same moment and overload the other servers
+        - All phones reconnect at the same moment and overload the other servers
         - Nothing
       answer: 1
-      reveal: "So each phone waits a random short time before it connects again. 100,000 phones over 30 seconds are about 3,300 a second, and not all at once."
-    - prompt: "A group has 500 members on 80 servers. One message comes. What should server 1 do?"
+      reveal: So each phone waits for a random time before it reconnects (**jitter**). If 100,000 phones reconnect within 30 seconds, this is about 100,000 ÷ 30 = 3,300 per second instead of all at once.
+    - prompt: A group has 500 members on 80 servers. A new message arrives. What should server 1 do?
       choices:
         - Send 500 single messages to other servers
-        - Pass it once to each of the 80 servers
-        - Pass it to all servers
+        - Forward it once to each of the 80 servers
+        - Forward it to all servers
       answer: 1
-      reveal: "Each server knows its own members and sends it to them. 80 messages between servers are fewer than 500."
+      reveal: Each server knows its own members and sends the message to them. 80 messages between servers are much fewer than 500.
 real_life:
   use: |-
-    - **Spot it:** the thing you want to reach has an open line to exactly one machine. Chats, games, live location.
-    - **Think first:** which things need an order? Messages inside one chat do. Two different chats don't.
-    - **Trap:** one counter for all chats in the world. It is slow, and nobody needs it.
+    - **How to recognize it:** the user that you want to reach is connected to exactly one server. Chats, games, live location.
+    - **Think first:** which messages need an order? The messages inside one chat do. Messages of two different chats don't.
+    - **Common mistake:** one counter for all chats in the world. It is slow, and nobody needs it.
   story:
     label: illustrative
     text: |-
-      A team put a load balancer in front of two chat servers. Half of all messages didn't arrive live. Asha and Ravi had to be on the same server by luck.
+      A team put a load balancer in front of two chat servers. After that, half of all messages didn't arrive live. It worked only if both users happened to be on the same server.
 
-      They saw it only in the test with two servers. With one server on a laptop, everything had worked.
-engineer_note: 'Say: "Each phone has a line to one server, and a shared list says which. Messages are numbered by one place for each chat, and stored before they are passed on."'
+      The team noticed it only in a test with two servers. With one server on a laptop, everything had worked.
+engineer_note: 'Say: "Each phone is connected to one server, and a shared table stores which one. Each chat has one place that numbers its messages, and they are stored before they are forwarded."'
 checks:
-  - prompt: "The list says that Ravi is on server 57, but his phone has just lost its line. Is the message lost?"
+  - prompt: The table says that Ravi is on server 57, but his phone has just lost its connection. Is the message lost?
     choices:
       - 'Yes'
-      - No, it is stored, and his phone asks for it when it is back
+      - No, it is stored, and his phone asks for it when it is online again
       - Only if it was long
     answer: 1
-    explanation: "Passing it on is only the quick way. The stored message with its number is the safe way."
-  - prompt: "Why must one place give the numbers of a chat?"
+    explanation: Forwarding is only the fast way. The stored message with its number is the safe way.
+  - prompt: Why must only one place create the numbers of a chat?
     choices:
       - It is cheaper
       - Two places could give the same number to two messages
       - Phones can't count
     answer: 1
-    explanation: "Then the order would be unclear, and \"everything after 7\" would miss one of them. For another chat, another place can count."
+    explanation: Then the order would be unclear, and "everything after 7" could miss a message. For a different chat, a different place can count.
 deck:
   - level: tradeoff
-    question: "Your chat has 10 million people online. How does a message find the right server?"
-    weak: "I put a load balancer in front and add servers."
-    s15: "Each phone has an open line to one server. A shared list says who is on which server. My server stores the message, looks up the other person and passes it to their server."
+    question: Your chat has 10 million people online. How does a message find the right server?
+    weak: I put a load balancer in front and add servers.
+    s15: Each phone has an open line to one server. A shared list says who is on which server. My server stores the message, looks up the other person and passes it to their server.
     s45: One server holds a limited number of open lines, let's say 100,000. For 10 million phones I need about 100 servers, plus some spare. When a phone connects, its server writes "Ravi is on 57" into a shared list, with an end time that is renewed while the line lives. Asha's server stores the message in the database of this chat, which gives the next number. Then it looks up Ravi and passes the message to server 57. If the list is wrong or 57 stops, nothing is lost, because the message is stored, and Ravi's phone asks for everything after its last number. Chats are split over many databases by chat number. Order is kept inside one chat only, and that is all people need.
     followup:
-      question: "Asha's server could also publish to a channel. How is that different?"
+      question: Asha's server could also publish to a channel. How is that different?
       answer: Then each server listens to a channel for each person on it, for example with Redis Pub/Sub. My server publishes to Ravi's channel and doesn't need to know where he is. It is simpler, but nothing is kept. If nobody listens at that moment, the message is gone from the channel. So storing first is still needed.
 resources:
   - title: ByteDistrict, "Scaling WebSockets with Redis Pub/Sub"
@@ -167,8 +274,8 @@ worked_scenario:
   domain: a chat with two servers
   story:
     label: illustrative
-    text: Asha is on server 1 and Ravi is on server 57. She writes, and he gets it live. Then he loses his line, she writes again, and he comes back on server 1.
-  goal: Pass messages between servers, and lose nothing when someone is offline.
+    text: Asha is on server 1 and Ravi is on server 57. She writes, and he gets the message live. Then he loses his connection, she writes again, and he reconnects to server 1.
+  goal: Forward messages between servers, and lose nothing when a user is offline.
   code: |-
     stored = []
     where = {}
@@ -202,13 +309,13 @@ worked_scenario:
         return log, before, screens["ravi"]
   walkthrough:
     - line: 6
-      note: "The shared list: who is where."
+      note: 'The connection table: which user is on which server.'
     - line: 8
-      note: "When a phone connects, it gets everything that it doesn't have yet."
+      note: When a phone connects, it gets all messages that it doesn't have yet.
     - line: 15
-      note: "Always first: store it."
+      note: Always store the message first.
     - line: 17
-      note: "Nobody has a line to this person. The message waits in the store."
+      note: This user has no connection now. The message stays in `stored` until the user reconnects.
 practice_scenario:
   domain: a radio for taxi drivers
   story:
@@ -223,24 +330,40 @@ practice_scenario:
     A driver who isn't in `listens` is offline and needs no station.
   function:
     name: stations
-    params: [group, listens]
+    params:
+      - group
+      - listens
   starter: |-
     def stations(group, listens):
         return [listens.get(driver) for driver in group]
   tests:
     - name: two drivers at one station need it once
-      args: [[a, b, c], {a: north, b: north, c: south}]
-      expected: [north, south]
+      args:
+        - - a
+          - b
+          - c
+        - a: north
+          b: north
+          c: south
+      expected:
+        - north
+        - south
     - name: offline drivers are left out
-      args: [[a, d], {a: north}]
-      expected: [north]
+      args:
+        - - a
+          - d
+        - a: north
+      expected:
+        - north
     - name: nobody is online
-      args: [[d], {a: north}]
+      args:
+        - - d
+        - a: north
       expected: []
   hints:
-    - A set keeps each station only once.
-    - Check `if driver in listens` first.
-    - sorted(...) makes a sorted list from a set.
+    - A set stores each station only once.
+    - First check `if driver in listens`.
+    - '`sorted(...)` creates a sorted list from a set.'
   solution: |-
     def stations(group, listens):
         needed = {listens[d] for d in group if d in listens}

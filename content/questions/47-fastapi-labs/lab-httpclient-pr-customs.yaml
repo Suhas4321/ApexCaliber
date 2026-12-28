@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch two outbound HTTP client defects in a logistics customs PR: allocating an unclosed AsyncClient on every request, and disabling timeouts with timeout=None."
-  brute_force: "Checking only that one GET /customs/clear/SHP-1 returns 200 when the customs server is fast."
+  problem_it_solves: "Find two errors: each request creates a new HTTP client that is never closed, and there is no time limit."
+  brute_force: "Send one request while the customs server is fast. Then the status is 200, and you see nothing of the open connections."
   brute_force_complexity: "Leaks one open client pool per request and hangs indefinitely when the customs server stalls."
-  key_insight: "Create one shared httpx.AsyncClient with an explicit timeout (0.25s) via make_client(timeout=0.25) instead of opening an unclosed client with timeout=None inside every request."
+  key_insight: "Create one client for the whole file with make_client(timeout=0.25), and use it for all requests. If the time is over, answer with 504."
   real_world: "Logistics customs-clearance APIs making frequent outbound calls to external border gateways."
 statement:
-  clean: |-
-    An AI-assisted pull request calls an external customs gateway on every shipment clearance check (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    Before a parcel can leave the country, a service asks the customs gateway, the server of the customs office (an invented example). An AI wrote this pull request. Read the changed lines, mark the risky ones, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: a customs clearance endpoint leaked connection pools on every call and hung workers whenever the customs gateway stalled.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /customs/clear/SHP-1 (called 3 times)'
     output: '200 OK {"shipment_id": "SHP-1", "cleared": true} (/_stats: clients_created == 1)'
-    explanation: Reusing one shared client keeps clients_created at 1 across all requests and bounds slow replies with 504.
+    explanation: "All three requests use the same client, so `clients_created` is 1."
   constraints:
-  - "Three clearance checks in a row reuse one shared HTTP client (/_stats shows clients_created == 1)"
-  - "A slow customs gateway response times out cleanly and answers 504 instead of hanging"
-  - "Fast clearance checks return 200 with shipment_id and cleared: true"
+  - "Three requests one after the other use the same HTTP client (/_stats shows clients_created == 1)"
+  - "If the customs server is too slow, answer with 504 and don't wait any longer"
+  - "If it is fast, answer with 200, the shipment_id and cleared: true"
 constraint_quiz:
   prompt: Why did `/_stats` show `clients_created == 3` after three `GET /customs/clear/...` requests?
   options:
@@ -83,9 +83,9 @@ starter_code: |
       resp = await client.get(f"https://customs.example/{shipment_id}", params=params)
       return {"shipment_id": shipment_id, **resp.json()}
 hints:
-- "Check `/_stats` after three requests and test `slow=true` against the constraints."
-- "Read the HTTPX Async Support and Timeouts entries in the Docs tab."
-- "Create one shared `CLIENT = make_client(timeout=0.25)` at module level instead of calling `make_client(timeout=None)` inside `clear_shipment`, and catch `httpx.TimeoutException` to raise `HTTPException(504)`."
+  - "Send three requests and look at /_stats. Then try slow=true."
+  - "Read about Async Support and Timeouts of HTTPX in the Docs tab."
+  - "Write CLIENT = make_client(timeout=0.25) at the top level of the file. Don't call make_client(timeout=None) inside clear_shipment. Catch httpx.TimeoutException and raise HTTPException(504)."
 solution:
   code: |
     import asyncio
@@ -131,7 +131,8 @@ solution:
         except httpx.TimeoutException as exc:
             raise HTTPException(504, detail="customs timeout") from exc
         return {"shipment_id": shipment_id, **resp.json()}
-  explanation: "Sharing one `CLIENT` built with `timeout=0.25` keeps `clients_created` at `1` across requests and translates `httpx.TimeoutException` into HTTP `504`."
+  explanation: |
+    Each new client opened new connections and never closed them. With many requests, the server has no free connections anymore. Now there is one `CLIENT` for all requests, so `clients_created` stays `1`. With `timeout=0.25`, a slow answer leads to a `504` and not to endless waiting.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed two HTTPX client bugs in the customs PR: moved `make_client` to module level so one shared client serves all requests instead of leaking a new unclosed client per call, and replaced `timeout=None` with `timeout=0.25` mapping `TimeoutException` to 504."

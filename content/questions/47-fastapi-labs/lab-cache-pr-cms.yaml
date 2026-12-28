@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three cache-aside defects in a SaaS CMS PR: missing tenant scope in Redis keys, caching 404 misses permanently, and missing invalidation after writes."
-  brute_force: "Testing only single-tenant GET calls on existing articles."
+  problem_it_solves: "Find three errors: the key doesn't contain the company, \"doesn't exist\" is stored forever, and the copy is not deleted after a change."
+  brute_force: "Test only with one company and with articles that exist and don't change. Then every answer looks right."
   brute_force_complexity: "Leaks private articles between tenants, traps newly created articles behind cached 404s, and serves stale titles after updates."
-  key_insight: "Prefix keys by `x_tenant`, return `404` without storing negative sentinels, and call `await r.delete(key)` right after SQL updates."
+  key_insight: "Put the company into the key. If an article doesn't exist, answer with 404 and store nothing. After each change in the database, delete the copy with await r.delete(key)."
   real_world: "Multi-tenant SaaS knowledge bases and CMS publishing pipelines."
 statement:
-  clean: |-
-    An AI-assisted pull request adds Redis caching to a multi-tenant SaaS CMS service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A SaaS CMS is a rented system for writing articles, and many companies use the same one (an invented example). An AI wrote a pull request that adds caching: copies of the articles are stored in Redis. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: customers reported newly published help articles returning `404`, edited titles failing to update, and one workspace briefly seeing another workspace's private article.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /articles/a-1 as tenant_a then GET /articles/a-1 as tenant_b'
     output: 'tenant_a -> 200; tenant_b -> 404 (not tenant_a data)'
-    explanation: Tenant-scoped Redis keys prevent cross-tenant cache hits.
+    explanation: "Both companies ask for `a-1`, but only `tenant_a` has this article. With the company in the key, `tenant_b` gets 404 and not the article of `tenant_a`."
   constraints:
-  - "Caching an article for one tenant never exposes it to another tenant"
-  - "Publishing a new article via PUT succeeds immediately on subsequent GET even if that ID returned 404 earlier"
-  - "Updating an existing article immediately reflects the new title on follow-up GETs"
+  - "If an article is stored as a copy for one company, another company never gets it"
+  - "A new article can be read immediately after the PUT, even if the same ID got 404 before"
+  - "After the title of an article was changed, the next GET returns the new title"
 constraint_quiz:
   prompt: Why did `tenant_b` receive `tenant_a`'s article title when calling `GET /articles/a-1`?
   options:
@@ -93,9 +93,9 @@ starter_code: |
       await r.delete(f"art:stale:{aid}")
       return {"id": aid, "title": body.title}
 hints:
-- "Test cross-tenant reads, missing read followed by PUT creation, and updating an already-cached article title."
-- "Check three aspects of cache safety: key isolation between tenants, whether missing rows belong in the cache, and what happens to stale entries on writes; read the Docs tab."
-- "Change `key` to `f\"art:{x_tenant}:{aid}\"`, remove caching of `\"MISSING\"` on `404`, and call `await r.delete(f\"art:{x_tenant}:{aid}\")` at the end of `put_article`."
+  - "Try three things: two companies read the same article ID, somebody reads a missing article that is created afterwards, and somebody changes the title of an article that already has a copy."
+  - "Ask three questions about the cache. Does each company have its own keys? Should a missing row be stored? What happens to the copy after a change? Read the Docs tab."
+  - "Change the key to art:{x_tenant}:{aid}. Remove the line that stores \"MISSING\" for a 404. At the end of put_article, call await r.delete with the same key."
 solution:
   code: |
     import json
@@ -143,7 +143,8 @@ solution:
         )
         await r.delete(f"art:{x_tenant}:{aid}")
         return {"id": aid, "title": body.title}
-  explanation: "Scoping the key to `x_tenant`, removing 404 sentinel caching, and invalidating via `r.delete` on `PUT` resolves all three cache bugs."
+  explanation: |
+    Without the company in the key, one company got the article of another one. The stored `"MISSING"` stayed in Redis, so a new article still got `404`. And after a change, the old copy was still used. The new key, no copy for `404`, and `r.delete` after each `PUT` correct all three.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three cache-aside bugs in the CMS PR: added `x_tenant` to the Redis key to prevent cross-tenant leaks, removed negative caching of `404` misses so newly published articles resolve immediately, and added `r.delete` invalidation to `PUT /articles/{aid}`."

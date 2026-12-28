@@ -1,44 +1,51 @@
 id: dbms-m3-writes
 track: dbms
 module: dbms-m3
-title: "INSERT, UPDATE, DELETE and upserts"
-summary: INSERT adds rows, UPDATE changes them and DELETE removes them, and RETURNING hands back what changed. INSERT ... ON CONFLICT makes an import safe to run twice, and DELETE, TRUNCATE and DROP remove different amounts.
+title: INSERT, UPDATE, DELETE and upsert
+summary: Add rows, change them and delete them. With an upsert, you add a row, or change it if it already exists. So you can run the same import twice.
 tier: B
 level: beginner
 fast_track: true
 position: 1
 minutes: 7
-prereqs: [dbms-m1-aggregates]
-as_of: "2026-12"
+prereqs:
+  - dbms-m1-aggregates
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "INSERT" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-insert.html
-- title: 'PostgreSQL docs, "Data Manipulation" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/dml.html
-- title: 'PostgreSQL docs, "TRUNCATE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-truncate.html
-- title: 'SQLite docs, "RETURNING" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_returning.html
-- title: 'PostgreSQL docs, "Updating Data" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/dml-update.html
-- title: 'PostgreSQL docs, "DELETE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-delete.html
-- title: 'SQLite docs, "SQL As Understood By SQLite" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang.html
-
-question: "Your stock import crashes halfway, because one book code in the file already exists in the table. How can the same file run twice and still leave exactly the right stock counts?"
-
+  - title: PostgreSQL docs, "INSERT" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-insert.html
+  - title: PostgreSQL docs, "Data Manipulation" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/dml.html
+  - title: PostgreSQL docs, "TRUNCATE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-truncate.html
+  - title: SQLite docs, "RETURNING" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_returning.html
+  - title: PostgreSQL docs, "Updating Data" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/dml-update.html
+  - title: PostgreSQL docs, "DELETE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-delete.html
+  - title: SQLite docs, "SQL As Understood By SQLite" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang.html
+question: Your import of new books stops in the middle, because one book number already exists in the table. You want to run the same file again. How do you write the import so that the stock is correct even after two runs?
 idea:
   text: |-
-    Three commands change data. `INSERT` adds rows, `UPDATE` changes rows, and `DELETE` removes rows. `UPDATE` and `DELETE` act on **every row** unless you add a `WHERE`.
+    Three commands change the rows of a table:
 
-    Add `RETURNING` and the database hands back the rows it just changed. That saves a second query. PostgreSQL and recent SQLite both support it.
+    - `INSERT` adds rows.
+    - `UPDATE` changes rows.
+    - `DELETE` removes rows.
 
-    An **upsert** is "insert, or update if it already exists". Write `INSERT ... ON CONFLICT (key) DO UPDATE` to change the existing row, or `DO NOTHING` to skip it, and give the key a `UNIQUE` or primary-key rule.
+    `UPDATE` and `DELETE` need a `WHERE`. Without it, they change or delete **every row** of the table.
+
+    With `RETURNING`, the database returns the changed rows, so you don't need another `SELECT`.
+
+    An **upsert** (from "update" and "insert") adds a row, or changes it if it already exists: `INSERT ... ON CONFLICT (sku) DO UPDATE ...`.
+
+    With `DO NOTHING`, the existing row stays as it is. The column in `ON CONFLICT` must be unique.
   figure:
     kind: code
     lang: sql
-    alt: "Three SQL statements: INSERT a row and return it, UPDATE a quantity with a WHERE and return it, and DELETE a row and return its key."
+    alt: 'Three SQL statements: INSERT a row and return it, UPDATE a quantity with a WHERE and return it, and DELETE a row and return its key.'
     code: |-
       INSERT INTO inventory (sku, title, qty)
       VALUES ('B3', 'Ulysses', 2)
@@ -49,147 +56,184 @@ idea:
 
       DELETE FROM inventory
       WHERE sku = 'B3' RETURNING sku;
-
 analogy:
   text: |-
-    Think of the library's card catalogue. Adding a card, correcting a card and pulling a card out are three different jobs.
+    A library has one card per book. Writing a new card, correcting a card and removing a card are three different jobs.
 
-    An upsert is the librarian saying: "If this book already has a card, update it. Otherwise write a new one."
-  breaks: A librarian looks at the card by eye. The database finds the existing row only through a key that is guaranteed unique.
-
+    An upsert is this rule: "If there is already a card for this book, change it. If not, write a new one."
+  breaks: A librarian recognizes a book by looking at it. A database only compares the unique column, for example the book number.
 example:
   text: |-
-    Stock is B1 Dune with 2 copies, B2 Emma with 5 and B3 Ulysses with 2. The import brings B1 with 10 more copies and a new book B4.
+    In the table, B1 (Dune) has 2 copies, B2 (Emma) has 5, and B3 (Ulysses) has 2. The file contains 10 more copies of B1 and the new book B4 with 4 copies.
 
-    `ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty` adds 10 to B1, so it becomes 12. B4 has no conflict, so it is inserted. `excluded` means the row you tried to insert.
+    The import uses `ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty`. `inventory.qty` is the old number in the table. `excluded.qty` is the number from the row that you wanted to insert.
+
+    - B1 already exists: 2 + 10 = 12.
+    - B4 doesn't exist, so it is added with 4.
+
+    **Be careful with a second run.** This import would add the 10 again: 12 + 10 = 22. If the file must be safe to run twice, it should contain the total (12), and the upsert should set it: `SET qty = excluded.qty`.
   figure:
     kind: table
-    alt: "Stock before and after an upsert import. B1 Dune goes from 2 to 12 copies, B2 and B3 are unchanged, and B4 Hamlet with 4 copies is added."
-    caption: "The conflict on B1 updates it. B4 has no conflict, so it is inserted."
-    step: "INSERT ... ON CONFLICT (sku) DO UPDATE"
+    alt: Stock before and after an upsert import. B1 Dune goes from 2 to 12 copies, B2 and B3 are unchanged, and B4 Hamlet with 4 copies is added.
+    caption: B1 already exists, so it is updated. B4 is new, so it is inserted.
+    step: INSERT ... ON CONFLICT (sku) DO UPDATE
     tables:
-    - title: "inventory before"
-      columns: [sku, title, qty]
-      rows:
-      - cells: [B1, Dune, 2]
-      - cells: [B2, Emma, 5]
-      - cells: [B3, Ulysses, 2]
-    - title: "inventory after"
-      columns: [sku, title, qty]
-      highlight: [qty]
-      rows:
-      - cells: [B1, Dune, 12]
-        note: qty 2 to 12
-      - cells: [B2, Emma, 5]
-      - cells: [B3, Ulysses, 2]
-      - cells: [B4, Hamlet, 4]
-        state: added
-        note: new row
-
+      - title: inventory before
+        columns:
+          - sku
+          - title
+          - qty
+        rows:
+          - cells:
+              - B1
+              - Dune
+              - 2
+          - cells:
+              - B2
+              - Emma
+              - 5
+          - cells:
+              - B3
+              - Ulysses
+              - 2
+      - title: inventory after
+        columns:
+          - sku
+          - title
+          - qty
+        highlight:
+          - qty
+        rows:
+          - cells:
+              - B1
+              - Dune
+              - 12
+            note: qty 2 to 12
+          - cells:
+              - B2
+              - Emma
+              - 5
+          - cells:
+              - B3
+              - Ulysses
+              - 2
+          - cells:
+              - B4
+              - Hamlet
+              - 4
+            state: added
+            note: new row
 visual:
-  intro: "Three commands remove data, and they remove very different amounts."
+  intro: Several commands remove data, but they don't remove the same things.
   figure:
     kind: table
-    alt: "Three commands compared: DELETE with WHERE removes chosen rows and keeps the table; TRUNCATE removes every row and keeps the table; DROP TABLE removes the table itself."
-    caption: "SQLite has no TRUNCATE, so it is not run in the SQLite runner. DELETE ran in SQLite on 11 Dec 2026."
+    alt: 'Three commands compared: DELETE with WHERE removes chosen rows and keeps the table; TRUNCATE removes every row and keeps the table; DROP TABLE removes the table itself.'
+    caption: '`DELETE` removes rows, and `DROP TABLE` removes the table too. SQLite has no `TRUNCATE`.'
     tables:
-    - title: "What each command removes"
-      columns: [command, removes, table kept]
-      highlight: [removes]
-      rows:
-      - cells: ["DELETE ... WHERE", "only the chosen rows", "yes"]
-      - cells: ["DELETE (no WHERE)", "every row, one by one", "yes"]
-      - cells: ["TRUNCATE", "every row, in one step", "yes"]
-      - cells: ["DROP TABLE", "the table itself", "no"]
+      - title: What each command removes
+        columns:
+          - command
+          - removes
+          - table still there
+        highlight:
+          - removes
+        rows:
+          - cells:
+              - DELETE ... WHERE
+              - only the chosen rows
+              - 'yes'
+          - cells:
+              - DELETE (no WHERE)
+              - every row, one by one
+              - 'yes'
+          - cells:
+              - TRUNCATE
+              - every row, in one step
+              - 'yes'
+          - cells:
+              - DROP TABLE
+              - the table itself
+              - 'no'
   predict:
-  - prompt: "B1 has `qty = 2`. You run `INSERT ... VALUES ('B1', 'Dune', 10) ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty`. What is B1's qty afterwards?"
-    choices:
-    - "10"
-    - "12"
-    - "2"
-    answer: 1
-    reveal: "The conflict turns the insert into an update. `inventory.qty` is the old 2, and `excluded.qty` is the 10 you tried to insert, so the result is 12."
-  - prompt: "A table has 4 rows. You run `UPDATE inventory SET qty = 0` with no WHERE. How many rows change?"
-    choices:
-    - "0"
-    - "1"
-    - "4"
-    answer: 2
-    reveal: "Without a `WHERE`, an `UPDATE` hits every row. Run a `SELECT` with the same `WHERE` first, and wrap risky changes in a transaction."
-
+    - prompt: B1 has `qty = 2`. You run `INSERT ... VALUES ('B1', 'Dune', 10) ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty`. What is the `qty` of B1 now?
+      choices:
+        - '10'
+        - '12'
+        - '2'
+      answer: 1
+      reveal: B1 already exists, so the row is updated. The old number is 2, and the number that you wanted to insert is 10. So the result is 2 + 10 = 12.
+    - prompt: A table has 4 rows. You run `UPDATE inventory SET qty = 0` without a WHERE. How many rows change?
+      choices:
+        - '0'
+        - '1'
+        - '4'
+      answer: 2
+      reveal: Without WHERE, the UPDATE changes every row, so all 4. Before you change data, run a SELECT with the same WHERE and look at the rows.
 real_life:
   use: |-
-    Use **`ON CONFLICT`** for repeatable imports and "create or update" endpoints. Use **`RETURNING`** so an API can reply with the saved row. Keep `TRUNCATE` and `DROP` for whole tables.
-
-    Do not build an upsert by running a `SELECT` and then an `INSERT` or `UPDATE` in code. Two requests can run the check at the same moment, and both will insert.
+    - Use **`ON CONFLICT`** for imports and for "create or update".
+    - Use **`RETURNING`** if your API must return the saved row.
+    - Don't write a `SELECT` first and then an `INSERT` in your code. Two requests can both see that the row is missing, and then both insert it.
   story:
     label: illustrative
     text: |-
-      A club app imported its member list every night. When one row failed, the whole import stopped and was run again by hand.
+      Every night, a club imported its list of members. If one member already existed, the whole import stopped, and somebody had to repair it by hand.
 
-      Writing the import as an upsert let it run twice without harm, and a repeated row simply updated itself.
-
-engineer_note: Say "I make imports safe to rerun with INSERT ON CONFLICT, return the saved row with RETURNING, and I never UPDATE or DELETE without a WHERE that I have first run as a SELECT."
-
+      The team changed it to an upsert. A member who already exists is now updated, and the import can run again at any time.
+engineer_note: Use `INSERT` with `ON CONFLICT` for imports, and test if a second run gives the same result. Before each `UPDATE` or `DELETE`, run a `SELECT` with the same `WHERE`.
 checks:
-- prompt: "You meant to delete one cancelled order and ran `DELETE FROM orders;` with no WHERE. What happens?"
-  choices:
-  - "The database asks which row you meant"
-  - "Every row in `orders` is deleted"
-  - "Nothing, because DELETE needs a WHERE"
-  answer: 1
-  explanation: A WHERE feels required, so the last choice is tempting. But `DELETE` without it is valid and removes every row. Test the WHERE with a `SELECT` first.
-- prompt: "A nightly import must be safe to run twice and must update stock for books that already exist. Which fits best?"
-  choices:
-  - "Plain `INSERT`, and ignore the errors"
-  - "`SELECT` each row first, then `INSERT` or `UPDATE` in code"
-  - "`INSERT ... ON CONFLICT (sku) DO UPDATE`"
-  answer: 2
-  explanation: Ignoring errors skips the updates. The check-then-write version is tempting, but two runs can both pass the check before either writes. The upsert does it in one atomic statement.
-
+  - prompt: You want to delete one cancelled order and run `DELETE FROM orders;` without WHERE. What happens?
+    choices:
+      - The database asks which row you mean
+      - Every row in `orders` is deleted
+      - Nothing, because DELETE needs a WHERE
+    answer: 1
+    explanation: A DELETE without WHERE is allowed and deletes every row. So test your WHERE with a SELECT first.
+  - prompt: An import runs every night. It must be possible to run it twice, and it must update the stock of books that already exist. What fits best?
+    choices:
+      - A simple `INSERT`, and ignore the errors
+      - First a `SELECT` for each row, then `INSERT` or `UPDATE` in the code
+      - '`INSERT ... ON CONFLICT (sku) DO UPDATE`'
+    answer: 2
+    explanation: If you ignore the errors, the existing books are never updated. With SELECT first, two runs at the same time can both see that the row is missing. The upsert does everything in one command.
 deck:
-- level: core
-  question: What is an upsert and how do you write one?
-  weak: Update or insert.
-  s15: "An upsert inserts a row, or updates the existing one if the key already exists. Write `INSERT ... ON CONFLICT (key) DO UPDATE SET ...`, or `DO NOTHING` to skip duplicates."
-  s45: |-
-    `INSERT ... ON CONFLICT (sku)` names the column with a `UNIQUE` or primary-key rule. If the new row would break that rule, the database runs the `DO UPDATE` branch on the existing row instead, where `excluded` is the row you tried to insert. `DO NOTHING` skips it. Because it is one statement, it is safe when two requests arrive together.
-  followup:
-    question: Why is SELECT then INSERT unsafe for the same job?
-    answer: Two requests can both see "not found" and both insert. A unique rule with an upsert lets the database settle it.
-- level: tradeoff
-  question: What is the difference between DELETE, TRUNCATE and DROP?
-  weak: They all delete things.
-  s15: "`DELETE` removes the rows you choose with `WHERE`. `TRUNCATE` empties the whole table in one step. `DROP TABLE` removes the table itself."
-  s45: |-
-    `DELETE ... WHERE` removes selected rows and can be filtered. `DELETE` with no `WHERE` removes every row, one by one. `TRUNCATE` empties a whole table in one step, with no `WHERE`. PostgreSQL has it and SQLite does not. `DROP TABLE` removes the table, its rows and its structure. Use the smallest command that does the job.
-  followup:
-    question: How do you stop a mistaken DELETE from being permanent?
-    answer: Run it inside a transaction and check the row count before you commit. If it is wrong, roll back.
-
+  - level: core
+    question: What is an upsert and how do you write one?
+    weak: Update or insert.
+    s15: An upsert inserts a row, or updates the existing one if the key already exists. Write `INSERT ... ON CONFLICT (key) DO UPDATE SET ...`, or `DO NOTHING` to skip duplicates.
+    s45: '`INSERT ... ON CONFLICT (sku)` names the column with a `UNIQUE` or primary-key rule. If the new row would break that rule, the database runs the `DO UPDATE` branch on the existing row instead, where `excluded` is the row you tried to insert. `DO NOTHING` skips it. Because it is one statement, it is safe when two requests arrive together.'
+    followup:
+      question: Why is SELECT then INSERT unsafe for the same job?
+      answer: Two requests can both see "not found" and both insert. A unique rule with an upsert lets the database settle it.
+  - level: tradeoff
+    question: What is the difference between DELETE, TRUNCATE and DROP?
+    weak: They all delete things.
+    s15: '`DELETE` removes the rows you choose with `WHERE`. `TRUNCATE` empties the whole table in one step. `DROP TABLE` removes the table itself.'
+    s45: '`DELETE ... WHERE` removes selected rows and can be filtered. `DELETE` with no `WHERE` removes every row, one by one. `TRUNCATE` empties a whole table in one step, with no `WHERE`. PostgreSQL has it and SQLite does not. `DROP TABLE` removes the table, its rows and its structure. Use the smallest command that does the job.'
+    followup:
+      question: How do you stop a mistaken DELETE from being permanent?
+      answer: Run it inside a transaction and check the row count before you commit. If it is wrong, roll back.
 resources:
-- title: 'PostgreSQL docs, "INSERT" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-insert.html
-  kind: docs
-  level: beginner
-  minutes: 10
-- title: 'PostgreSQL docs, "Data Manipulation" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/dml.html
-  kind: docs
-  level: beginner
-  minutes: 10
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "INSERT" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-insert.html
+    kind: docs
+    level: beginner
+    minutes: 10
+  - title: PostgreSQL docs, "Data Manipulation" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/dml.html
+    kind: docs
+    level: beginner
+    minutes: 10
 format: v3.1
 worked_scenario:
   domain: bookshop stock
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. Stock is B1 Dune with 2 copies, B2 Emma with 5 and B3 Ulysses with 2.
+      The example from above: B1 has 2 copies, B2 has 5 and B3 has 2. The file contains 10 more copies of B1 and the new book B4 with 4 copies.
 
-      The import file brings 10 more copies of B1 and a new book, B4 Hamlet with 4. The program runs it as an upsert, then asks what a second run would do.
-  goal: "Upsert the import, then see which file and upsert give the same stock when run twice."
+      The program runs the upsert once and then twice. It compares two versions: adding the number and setting the total.
+  goal: Import books with an upsert. Then find out which version still gives the correct stock after two runs.
   code: |-
     import sqlite3
 
@@ -224,33 +268,38 @@ worked_scenario:
         wiped = db.execute("UPDATE inventory SET qty = 0").rowcount
         return [after, twice, sold, wiped]
   walkthrough:
-  - line: 8
-    note: "ON CONFLICT (sku) names the primary key. A row whose sku already exists runs the DO UPDATE branch instead of failing."
-  - line: 9
-    note: "This is the lesson's upsert: the old qty plus `excluded.qty`, the 10 from the file."
-  - line: 22
-    note: "One run: B1 goes from 2 to 12, B4 is inserted with 4, and B2 and B3 are untouched."
-  - line: 26
-    note: "No run crashes, but adding counts the 10 again: B1 ends at 22. A file of totals with `SET qty = excluded.qty` gives 12 on every run."
-  - line: 29
-    note: "RETURNING hands back the changed row, B1 with 11, so no second SELECT is needed."
-  - line: 31
-    note: "With no WHERE, the UPDATE changes every row: all 4."
+    - line: 8
+      note: ON CONFLICT names the unique column. If this sku already exists, DO UPDATE changes the row, and there is no error.
+    - line: 9
+      note: 'This version adds: the old number in the table plus the number from the file.'
+    - line: 22
+      note: After one run, B1 has 2 + 10 = 12 copies, and B4 is new with 4. B2 and B3 don't change.
+    - line: 26
+      note: Adding twice gives 22 copies of B1, which is wrong. The version that sets the total gives 12 after every run.
+    - line: 29
+      note: 'RETURNING returns the changed row: B1 now has 11 copies. You don''t need another SELECT.'
+    - line: 31
+      note: This UPDATE has no WHERE, so it changes all 4 rows.
 practice_scenario:
   domain: cafe loyalty cards
   story:
     label: illustrative
     text: |-
-      A cafe gives one point per visit. The till sends a list of card ids at closing time, and a card it has never seen should start with its first point.
+      In a café, customers get one point for each visit. In the evening, the cash register sends a list with the card numbers of the day. A new card should start with 1 point.
 
-      Today regular customers get no points at all.
+      At the moment, customers with an existing card get no points.
   task: |-
-    Fix the SQL in `add_visits(cards, visits)`. Each card is `[card, points]`, and `visits` is a list of card ids, one per visit, possibly repeated.
+    Correct the SQL in `add_visits(cards, visits)`. Each card is `[card, points]`. `visits` is a list of card numbers, one per visit, and a number can appear several times.
 
-    Each visit adds 1 point to its card. A card that isn't in `cards` yet is added with its visits as points. Return every card as `[card, points]`, sorted by card.
+    - Each visit adds 1 point to its card.
+    - If a card doesn't exist yet, it is added, and its first visit gives it 1 point.
+
+    Return all cards as `[card, points]`, sorted by the card number.
   function:
     name: add_visits
-    params: [cards, visits]
+    params:
+      - cards
+      - visits
   starter: |-
     import sqlite3
 
@@ -266,21 +315,46 @@ practice_scenario:
                           " ORDER BY card")
         return [list(row) for row in rows]
   tests:
-  - name: "a known card gains a point"
-    args: [[["C1", 3]], ["C1"]]
-    expected: [["C1", 4]]
-  - name: "a new card starts with 1"
-    args: [[["C1", 3]], ["C2"]]
-    expected: [["C1", 3], ["C2", 1]]
-  - name: "repeat visits all count"
-    args: [[], ["C1", "C1", "C2"]]
-    expected: [["C1", 2], ["C2", 1]]
-  - name: "no visits changes nothing"
-    args: [[["C1", 3]], []]
-    expected: [["C1", 3]]
+    - name: a known card gains a point
+      args:
+        - - - C1
+            - 3
+        - - C1
+      expected:
+        - - C1
+          - 4
+    - name: a new card starts with 1
+      args:
+        - - - C1
+            - 3
+        - - C2
+      expected:
+        - - C1
+          - 3
+        - - C2
+          - 1
+    - name: repeat visits all count
+      args:
+        - []
+        - - C1
+          - C1
+          - C2
+      expected:
+        - - C1
+          - 2
+        - - C2
+          - 1
+    - name: no visits changes nothing
+      args:
+        - - - C1
+            - 3
+        - []
+      expected:
+        - - C1
+          - 3
   hints:
-  - "`DO NOTHING` skips the row when the card already exists, so a regular's visit is lost."
-  - "Use `DO UPDATE SET points = cards.points + excluded.points`. `excluded` is the row you tried to insert."
+    - With `DO NOTHING`, an existing card stays as it is, so the visit is lost.
+    - Use `DO UPDATE SET points = cards.points + excluded.points`. `excluded` is the row that you wanted to insert.
   solution: |-
     import sqlite3
 

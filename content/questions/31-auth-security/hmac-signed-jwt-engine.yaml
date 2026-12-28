@@ -8,30 +8,35 @@ archived:
   redirect_lesson: backend-m6-sessions-and-tokens
   since: "2026-12-13"
 concept:
-  problem_it_solves: How can distributed microservices verify client authentication and role permissions without making a
-    database query on every HTTP request? JSON Web Tokens (JWT) enable stateless authentication. The server encodes user claims
-    into base64 JSON and appends an HMAC-SHA256 digital signature computed with a shared secret. Any service holding the secret
-    can verify the signature and check expiration in microseconds without database lookups.
-  brute_force: Storing session tokens in a central database and issuing SQL queries on every single API request, bottlenecking
-    database IOPS.
+  problem_it_solves: "Many servers work together, and each one must know who sent a request. If all of them ask one database, it gets a lot of work. With a signed token, each server that knows the secret key can check the request itself, without a query."
+  brute_force: "Store every login in a database, and ask it for each request. This works, but the database gets one more query for every request."
   brute_force_complexity: O(1) database queries per request that exhaust connection pools under heavy load.
-  key_insight: A signed token consists of `base64_payload.hmac_signature`. Verifying recomputes the HMAC using constant-time
-    comparison (`hmac.compare_digest`), guarding against timing attacks and tampering.
+  key_insight: |-
+    The token has two parts: `base64_payload.hmac_signature`. To check it, calculate the signature again and compare. If someone changed the data, the signature doesn't fit anymore.
+
+    Compare with `hmac.compare_digest` and not with `==`. `==` can stop at the first different character, so it takes a little less time for a wrong start. An attacker could measure this. `compare_digest` avoids this difference.
   real_world: OAuth 2.0 Bearer tokens, GitHub webhook verification, and microservice service-to-service JWT authentication.
 statement:
-  clean: "Implement an HMAC-SHA256 stateless token signer and verifier:\n`sign_and_verify_token(action: str, payload_or_token:\
-    \ any, secret: str, current_time: int) -> dict`.\n\nActions:\n1. `\"SIGN\"`:\n   - `payload_or_token` is a dictionary\
-    \ (e.g. `{\"sub\": \"u1\", \"role\": \"admin\", \"exp\": 1700000100}`).\n   - Serialize payload to JSON with sorted keys\
-    \ and compact separators: `json.dumps(payload, separators=(\",\", \":\"), sort_keys=True)`.\n   - Base64-encode the JSON\
-    \ using URL-safe base64, stripping trailing padding (`=`): `b64_payload`.\n   - Compute HMAC-SHA256 signature using `secret`:\
-    \ `hmac.new(secret.encode(), b64_payload.encode(), hashlib.sha256).hexdigest()`.\n   - Return token format: `f\"{b64_payload}.{sig}\"\
-    `.\n   - Output: `{\"token\": token, \"success\": True}`.\n2. `\"VERIFY\"`:\n   - `payload_or_token` is a token string\
-    \ `b64_payload.sig`.\n   - If not exactly two dot-separated parts: return `{\"valid\": False, \"error\": \"malformed_token\"\
-    }`.\n   - Recompute expected HMAC-SHA256 signature from `b64_payload` and `secret`.\n   - Use `hmac.compare_digest(sig,\
-    \ expected_sig)`. If mismatch: return `{\"valid\": False, \"error\": \"invalid_signature\"}`.\n   - Decode URL-safe base64\
-    \ payload and parse JSON (adding back padding if necessary).\n   - Check expiration: if `\"exp\"` in payload and `current_time\
-    \ > payload[\"exp\"]`:\n     return `{\"valid\": False, \"error\": \"token_expired\"}`.\n   - If signature and expiration\
-    \ valid: return `{\"valid\": True, \"payload\": payload}`."
+  clean: |
+    A server gives a user a **token**, a text with data such as the ID and the role. The user sends it with every request. But the user could change the text, for example from `viewer` to `admin`. So the server adds a **signature**: a value that is calculated from the text and a secret key. Without the key, nobody can calculate the right signature for a changed text.
+
+    Build this **stateless token signer** ("stateless" means that the server doesn't store the token):
+    `sign_and_verify_token(action: str, payload_or_token: any, secret: str, current_time: int) -> dict`.
+
+    **If `action` is `"SIGN"`**, `payload_or_token` is a dict, for example `{"sub": "u1", "role": "admin", "exp": 1700000100}`. `exp` is the time when the token expires.
+
+    1. Convert the dict to JSON: `json.dumps(payload, separators=(",", ":"), sort_keys=True)`. The keys are sorted, so the same data always gives the same text.
+    2. Encode it as URL-safe Base64 (a form that uses only characters that are allowed in a URL). Remove all `=` at the end. This is `b64_payload`.
+    3. Calculate the signature: `hmac.new(secret.encode(), b64_payload.encode(), hashlib.sha256).hexdigest()`.
+    4. Return `{"token": f"{b64_payload}.{sig}", "success": True}`.
+
+    **If `action` is `"VERIFY"`**, `payload_or_token` is a token.
+
+    1. Split it at the dot. If there are not exactly two parts, return `{"valid": False, "error": "malformed_token"}`.
+    2. Calculate the signature again from `b64_payload` and `secret`. Compare it with `hmac.compare_digest(sig, expected_sig)`. If they are different, return `{"valid": False, "error": "invalid_signature"}`.
+    3. Decode the Base64 text (add the missing `=` first) and read the JSON.
+    4. If the payload contains `exp` and `current_time > payload["exp"]`, return `{"valid": False, "error": "token_expired"}`.
+    5. If everything is correct, return `{"valid": True, "payload": payload}`.
   oa_story: '**PayLoop Merchant Auth — Token Tampering Vulnerability**
 
 
@@ -51,11 +56,11 @@ statement:
       = 1700000000'
     output: '{"token": "eyJleHAiOjE3MDAwMDAxMDAsInJvbGUiOiJhZG1pbiIsInN1YiI6InVfOTkifQ.d0c24c2d33454477c7f766e4a64fbbbc64cb3e390c5040ffb344754580bfb9f5",
       "success": True}'
-    explanation: Generates URL-safe base64 payload joined with HMAC-SHA256 signature hex.
+    explanation: "The dict is converted to Base64. After the dot follows the signature, 64 characters."
   - input: action = "VERIFY", payload_or_token = "eyJleHAiOjE3MDAwMDAxMDAsInJvbGUiOiJhZG1pbiIsInN1YiI6InVfOTkifQ.d0c24c2d33454477c7f766e4a64fbbbc64cb3e390c5040ffb344754580bfb9f5",
       secret = "sec_key", current_time = 1700000050
     output: '{"valid": True, "payload": {"exp": 1700000100, "role": "admin", "sub": "u_99"}}'
-    explanation: Signature matches and current_time (1700000050) <= exp (1700000100), token valid.
+    explanation: "The signature fits. It is 1700000050 now, and the token is valid until 1700000100, so the function returns the data."
   constraints:
   - secret is non-empty string
   - current_time >= 0
@@ -208,31 +213,21 @@ drills:
     \ and now > exp\n"
   hint: Compare now > exp.
 hints:
-- Use `base64.urlsafe_b64encode` and strip trailing `=` for URL-safe transmission.
-- In VERIFY, split on `.` to extract `b64_payload` and `sig`, recompute expected HMAC, and use `hmac.compare_digest`.
-- '| # Pseudocode Blueprint
-
-  | if action == "SIGN":
-
-  |     b64 = b64encode(dumps(payload)).rstrip("=")
-
-  |     sig = hmac_sha256(secret, b64)
-
-  |     return f"{b64}.{sig}"
-
-  | elif action == "VERIFY":
-
-  |     parts = token.split(".")
-
-  |     if len(parts) != 2: return malformed
-
-  |     if not compare_digest(sig, hmac_sha256(secret, b64)): return invalid_sig
-
-  |     payload = loads(b64decode(b64))
-
-  |     if current_time > payload.exp: return expired
-
-  |     return valid, payload'
+  - "Use `base64.urlsafe_b64encode(...)`, and remove the `=` at the end with `.rstrip(\"=\")`."
+  - "For `\"VERIFY\"`, check the signature before you decode the data. To decode, the length must be divisible by 4 again: add `\"=\" * (-len(b64) % 4)`."
+  - |-
+    ```text
+    SIGN:
+        b64 = base64 of the JSON, without "=" at the end
+        sig = HMAC-SHA256 of b64 with the secret
+        return b64 + "." + sig
+    VERIFY:
+        split at ".": not two parts -> malformed_token
+        calculate the signature again: different -> invalid_signature
+        decode the JSON
+        current_time > exp -> token_expired
+        return the payload
+    ```
 solution:
   code: "import base64\nimport hashlib\nimport hmac\nimport json\n\nclass Solution:\n    def sign_and_verify_token(self, action:\
     \ str, payload_or_token: any, secret: str, current_time: int) -> dict:\n        if action == \"SIGN\":\n            payload_json\
@@ -248,9 +243,12 @@ solution:
     \ Exception:\n                return {\"valid\": False, \"error\": \"corrupted_payload\"}\n\n            exp = payload.get(\"\
     exp\")\n            if exp is not None and current_time > exp:\n                return {\"valid\": False, \"error\": \"\
     token_expired\"}\n\n            return {\"valid\": True, \"payload\": payload}\n"
-  explanation: Signing bundles JSON payload data into URL-safe base64 and binds it with an HMAC-SHA256 signature. Verification
-    recalculates the signature and compares it in constant time with `hmac.compare_digest` to prevent timing attacks, followed
-    by checking the expiration timestamp.
+  explanation: |
+    To sign, the code converts the data to Base64 and calculates an HMAC from it. An **HMAC** is a value of fixed length that depends on the text and on the secret key. If one character of the text changes, the value is completely different.
+
+    To verify, the code calculates the HMAC again and compares both values. Only then does it read the data and check the time.
+
+    Base64 is not encryption: everybody can read the data in the token. So never put a password into it. The signature only shows that nobody changed the data.
   time: O(M) where M is payload JSON length
   space: O(M) for encoded token string
 pitch_script: '**(Clarify)** "We need to build a stateless authentication token engine that issues HMAC-SHA256 signed tokens

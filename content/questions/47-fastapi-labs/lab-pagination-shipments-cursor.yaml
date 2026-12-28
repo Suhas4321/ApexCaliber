@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Implement bounded keyset cursor pagination over (created_at, id) using a FastAPI dependency and SQLite so pages never skip tied timestamps or allow unbounded limits."
-  brute_force: "Using unbounded limit and OFFSET without a cursor or tie-breaker."
+  problem_it_solves: "Divide a long list into pages, so that no entry is missing and none appears twice, even if several have the same time."
+  brute_force: "Use OFFSET to skip the entries of the earlier pages. The database has to read all skipped rows, and if a new entry is added in the meantime, the pages move."
   brute_force_complexity: "Scans discarded rows on deep pages, fails on timestamp ties, and lets large limits dump the whole table."
-  key_insight: "Validate limit (1..50) and paired cursor fields in a dependency, then query WHERE (created_at, id) > (:after_ts, :after_id) ORDER BY created_at, id LIMIT :limit + 1."
+  key_insight: "Continue with WHERE (created_at, id) > (:after_ts, :after_id), sorted by created_at and id. The ID decides if two times are the same. Load one row more than needed: if it exists, there is another page."
   real_world: "Logistics shipment tracking feeds where thousands of events share timestamps and callers scroll forward cleanly."
 statement:
-  clean: |-
-    A logistics shipments service (illustrative) stores shipments in SQLite with an index on `(created_at, id)` where several shipments share the same timestamp. Fill in the `core` slot to implement the pagination dependency and `GET /shipments` route so page sizes stay bounded, optional status filtering works, and cursor paging returns every row in stable order without skips or duplicates.
+  clean: |
+    A logistics service has a long list of shipments (an invented example) and sends it page by page. Several shipments can have the same time. With cursor paging, the client sends the last entry that it has seen, and the server continues after it. In the `core` slot, write the function for the parameters and the route `GET /shipments`. The page size has a maximum, the list can be filtered by status, and every entry appears exactly once. The table has an index on `(created_at, id)`.
   oa_story: |-
     Illustrative scenario: a logistics dashboard paginated shipments by `created_at` alone and skipped rows whenever multiple carriers logged updates in the same second.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /shipments?limit=2'
     output: '200 OK {"items": [...2 items...], "next_cursor": {"after_ts": "2026-01-10", "after_id": 2}}'
-    explanation: Returns the first two shipments ordered by (created_at, id) and a composite cursor for page 2.
+    explanation: "These are the first two shipments. The second one has the time `2026-01-10` and the ID 2, so this is the cursor for the next page."
   - input: 'GET /shipments?limit=2&after_ts=2026-01-10&after_id=2'
     output: '200 OK {"items": [...next 2 items starting at id=3 with same timestamp...], "next_cursor": {...}}'
-    explanation: Keyset comparison (created_at, id) > (after_ts, after_id) keeps tied timestamps in order.
+    explanation: "The next shipment has the same time, but the ID 3. The pair (2026-01-10, 3) is greater than (2026-01-10, 2), so it isn't skipped."
   constraints:
-  - "limit defaults to 2 and is bounded between 1 and 50 (out-of-range values answer 422)"
-  - "Passing only one of after_ts or after_id answers 422"
-  - "Items are ordered by (created_at, id), never skipping tied timestamps, and an optional status query filter narrows results"
-  - "next_cursor holds {after_ts, after_id} of the last returned item when more rows exist, or null on the final page"
+  - "limit is 2 by default and must be between 1 and 50. For other values, answer with 422"
+  - "If only one of after_ts and after_id is sent, answer with 422"
+  - "The entries are sorted by (created_at, id). None is skipped, even if several have the same time. With the parameter status, only entries with this status are returned"
+  - "If there are more entries, next_cursor contains {after_ts, after_id} of the last returned one. On the last page, it is null"
 constraint_quiz:
   prompt: Why must the SQL filter compare `(created_at, id) > (:after_ts, :after_id)` instead of `created_at > :after_ts`?
   options:
@@ -61,9 +61,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about how to validate that `after_ts` and `after_id` are either both provided or both `None`, and how `limit + 1` detects whether another page exists."
-- "Bound the page size with the validation helpers FastAPI gives query parameters, and compare the pair (created_at, id) as a whole when continuing after a cursor; see the Docs tab on Query validations."
-- "Build `CursorParams` with `limit`, `after_ts`, `after_id`, and `status` (raising `HTTPException(422)` if `(after_ts is None) != (after_id is None)`), then query `labdb.SessionLocal()` ordered by `created_at, id` with `LIMIT :lim` (`limit + 1`) and return `{items, next_cursor}`."
+  - "The parameters after_ts and after_id belong together: both are sent, or none of them. And why does it help to load limit + 1 rows?"
+  - "FastAPI can check the smallest and largest page size for you. Compare created_at and id together as a pair. Read about Query validations in the Docs tab."
+  - "Write CursorParams with limit, after_ts, after_id and status. Raise HTTPException(422) if only one of after_ts and after_id is there. Load limit + 1 rows, sorted by created_at and id, and return items and next_cursor."
 solution:
   code: |
     from fastapi import Depends, FastAPI, HTTPException, Query
@@ -105,7 +105,8 @@ solution:
         nxt = {"after_ts": items[-1]["created_at"], "after_id": items[-1]["id"]} if has_more and items else None
         return {"items": items, "next_cursor": nxt}
     # TODO-END core
-  explanation: "`CursorParams` bounds `limit` via `Query(ge=1, le=50)` and rejects partial cursors with `422`, while the keyset `WHERE (created_at, id) > ... ORDER BY created_at, id LIMIT :lim` fetches `limit + 1` rows to compute `next_cursor` cleanly."
+  explanation: |
+    `Query(ge=1, le=50)` limits the page size. A pair is compared like words in a dictionary: first the time, and if it is the same, the ID. So the page after `(2026-01-10, 2)` starts with ID 3, although it has the same time. If the extra row exists, the last returned entry becomes `next_cursor`. If not, `next_cursor` is `null`.
   time: O(1)
   space: O(limit)
 pitch_script: "I implemented `CursorParams` as a FastAPI dependency to cap `limit` at 50 and enforce paired `(after_ts, after_id)` cursors, then queried SQLite with `(created_at, id) > (:after_ts, :after_id) ORDER BY created_at, id LIMIT limit + 1` so tied timestamps never skip and no extra `COUNT(*)` is needed."

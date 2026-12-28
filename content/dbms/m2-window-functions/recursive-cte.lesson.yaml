@@ -1,60 +1,85 @@
 id: dbms-m2-recursive-cte
 track: dbms
 module: dbms-m2
-title: "Recursive WITH: org charts and reply threads"
-summary: A recursive CTE starts from anchor rows, then repeatedly joins the previous step's rows to the table until no new rows appear. It walks trees of any depth, such as managers and reply threads, in one query.
+title: 'WITH RECURSIVE: follow a chain of any length'
+summary: Employees have managers, and comments have replies, on any number of levels. A recursive query finds level after level until there are no more rows.
 tier: B
 level: advanced
 position: 6
 minutes: 7
-prereqs: [dbms-m1-subqueries-ctes]
+prereqs:
+  - dbms-m1-subqueries-ctes
 sources:
-- title: 'PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-with.html
-- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-select.html
-
-question: "A comment can have replies, and replies can have replies, to any depth. An ordinary join goes exactly one level down. How can one query follow the chain until it ends?"
-
+  - title: PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-with.html
+  - title: PostgreSQL docs, "SELECT" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-select.html
+question: A comment can have replies, and each reply can have replies too. Nobody knows how many levels there are. A normal join goes only one level down, so how can one query find all of them?
 idea:
   text: |-
-    A **recursive CTE** is a `WITH RECURSIVE` query that refers to itself. It has two parts joined by `UNION ALL`.
+    A **recursive CTE** is a `WITH RECURSIVE` query that uses its own result. It has two parts, and `UNION ALL` connects them:
 
-    The **anchor** runs once and gives the starting rows, such as the boss with no manager. The **recursive step** joins the rows from the previous round to the table to find the next level. It repeats until a round returns no rows.
+    - The **anchor** runs once and returns the first rows, for example the person without a manager.
+    - The **recursive step** runs again and again. Each time, it takes the rows from the round before and finds the next level.
 
-    So the query follows a chain of any length, using only a short piece of SQL.
+    It stops when a round finds no new rows. So the query works for any number of levels.
   figure:
     kind: table
-    alt: "An employees table with id, name and manager_id. Asha has NULL manager. Ben and Cara report to Asha. Dina and Eli report to Ben. Faye reports to Dina."
-    caption: "Each row points at its manager by id. Asha is the top, with no manager."
+    alt: An employees table with id, name and manager_id. Asha has NULL manager. Ben and Cara report to Asha. Dina and Eli report to Ben. Faye reports to Dina.
+    caption: '`manager_id` contains the id of the manager. Asha has no manager, so she is at the top.'
     tables:
-    - title: "employees"
-      columns: [id, name, manager_id]
-      highlight: [manager_id]
-      rows:
-      - cells: [1, Asha, null]
-      - cells: [2, Ben, 1]
-      - cells: [3, Cara, 1]
-      - cells: [4, Dina, 2]
-      - cells: [5, Eli, 2]
-      - cells: [6, Faye, 4]
-
+      - title: employees
+        columns:
+          - id
+          - name
+          - manager_id
+        highlight:
+          - manager_id
+        rows:
+          - cells:
+              - 1
+              - Asha
+              - null
+          - cells:
+              - 2
+              - Ben
+              - 1
+          - cells:
+              - 3
+              - Cara
+              - 1
+          - cells:
+              - 4
+              - Dina
+              - 2
+          - cells:
+              - 5
+              - Eli
+              - 2
+          - cells:
+              - 6
+              - Faye
+              - 4
 analogy:
   text: |-
-    Ask "who is your manager?", then ask that person the same question, and keep going until someone has no manager.
+    You ask a person who their manager is. Then you ask this manager the same question, and so on, until somebody has no manager.
 
-    The anchor is the first person you ask. The recursive step is asking again.
-  breaks: A person stops when they reach the top. A query only stops when no new rows appear, so a loop in the data (A reports to B, B reports to A) can run forever.
-
+    The first person is the anchor. Asking again is the recursive step.
+  breaks: You would notice that you are asking the same people again. SQL doesn't notice it. If A reports to B, and B reports to A, a query with `UNION ALL` never ends.
 example:
   text: |-
-    The query below starts at Asha at depth 0. Each round finds the people who report to the previous round and adds 1 to the depth. It returns all six people: Asha 0, Ben and Cara 1, Dina and Eli 2, and Faye 3.
+    The query starts with Asha at depth 0. Each round finds the people who report to the people from the round before:
 
-    Walking **up** works the same way. Start at Faye and keep joining to the manager row. That returns Faye, Dina, Ben and Asha.
+    - Round 1: Ben and Cara, depth 1
+    - Round 2: Dina and Eli, depth 2
+    - Round 3: Faye, depth 3
+    - Round 4: nobody, so the query stops
+
+    You can also go **up**. Start with Faye, and in each round find the manager: Faye, Dina, Ben, Asha.
   figure:
     kind: code
     lang: sql
-    alt: "A recursive SQL query that starts from the employee with no manager at depth 0 and repeatedly joins employees to the previous round to add one to the depth."
+    alt: A recursive SQL query that starts from the employee with no manager at depth 0 and repeatedly joins employees to the previous round to add one to the depth.
     code: |-
       WITH RECURSIVE chain(id, name, depth) AS (
         SELECT id, name, 0
@@ -66,117 +91,125 @@ example:
         JOIN chain c ON e.manager_id = c.id
       )
       SELECT id, name, depth FROM chain;
-
 visual:
-  intro: The org chart as a tree. Each line is one step of the recursion, going one level down.
+  intro: The same people as a tree. Each round of the query goes one level down.
   figure:
     kind: flow
-    alt: "A tree of six people. Asha is at the top and manages Ben and Cara. Ben manages Dina and Eli. Dina manages Faye."
-    caption: "Asha is depth 0, Ben and Cara are depth 1, Dina and Eli are depth 2, and Faye is depth 3."
+    alt: A tree of six people. Asha is at the top and manages Ben and Cara. Ben manages Dina and Eli. Dina manages Faye.
+    caption: 'Depth 0: Asha. Depth 1: Ben and Cara. Depth 2: Dina and Eli. Depth 3: Faye.'
     motion: draw
     nodes:
-    - {id: asha, label: Asha, sub: depth 0, accent: true}
-    - {id: ben, label: Ben, sub: depth 1}
-    - {id: cara, label: Cara, sub: depth 1}
-    - {id: dina, label: Dina, sub: depth 2}
-    - {id: eli, label: Eli, sub: depth 2}
-    - {id: faye, label: Faye, sub: depth 3}
+      - id: asha
+        label: Asha
+        sub: depth 0
+        accent: true
+      - id: ben
+        label: Ben
+        sub: depth 1
+      - id: cara
+        label: Cara
+        sub: depth 1
+      - id: dina
+        label: Dina
+        sub: depth 2
+      - id: eli
+        label: Eli
+        sub: depth 2
+      - id: faye
+        label: Faye
+        sub: depth 3
     edges:
-    - {from: asha, to: ben}
-    - {from: asha, to: cara}
-    - {from: ben, to: dina}
-    - {from: ben, to: eli}
-    - {from: dina, to: faye}
+      - from: asha
+        to: ben
+      - from: asha
+        to: cara
+      - from: ben
+        to: dina
+      - from: ben
+        to: eli
+      - from: dina
+        to: faye
   predict:
-  - prompt: "You start at Faye and keep joining to the manager (Faye, then Dina, then Ben, then Asha). How many rows does that walk-up query return?"
-    choices:
-    - "3"
-    - "4"
-    - "6"
-    answer: 1
-    reveal: "One row for Faye, then one for each manager above her: Dina, Ben and Asha. That makes 4. The walk stops because Asha has no manager, so the next round is empty."
-  - prompt: "What makes a recursive CTE stop?"
-    choices:
-    - "It runs out of new rows to join"
-    - "It stops after 10 rounds, always"
-    - "It never stops without a LIMIT"
-    answer: 0
-    reveal: "Each round joins the previous round's rows to the table. When a round finds nothing, the query ends. A loop in the data keeps finding rows, so it needs a guard."
-
+    - prompt: 'You start with Faye and go up to the manager in each round: Faye, Dina, Ben, Asha. How many rows does this query return?'
+      choices:
+        - '3'
+        - '4'
+        - '6'
+      answer: 1
+      reveal: 'There is one row for Faye and one for each manager above her: Dina, Ben and Asha. So 1 + 3 = 4. Asha has no manager, so the next round finds nothing, and the query stops.'
+    - prompt: When does a recursive query stop?
+      choices:
+        - When a round finds no new rows
+        - Always after 10 rounds
+        - Never, unless you write a LIMIT
+      answer: 0
+      reveal: Each round uses the rows of the round before. If a round finds no new rows, the query ends. A circle in the data always finds rows again, so you need a limit for this case.
 real_life:
   use: |-
-    Use **`WITH RECURSIVE`** for trees of any depth: org charts, category trees, folder trees and reply threads. Add a depth column if you want to show indentation.
+    Use `WITH RECURSIVE` for data with an unknown number of levels: managers, categories, folders or replies. A column for the depth helps you to show the levels.
 
-    Guard against loops by limiting depth, or by using `UNION` instead of `UNION ALL` where your database allows it. For a fixed two or three levels, plain joins are simpler.
+    - Protect the query against circles in the data, for example with a maximum depth.
+    - If there are always only two or three levels, normal joins are simpler.
   story:
     label: illustrative
     text: |-
-      A forum showed comment threads, but replies deeper than two levels disappeared. The query used two joins, so it only went two levels down.
+      A forum showed comments with their replies, but replies below the second level were missing. The query used two joins, so it could go only two levels down.
 
-      A recursive CTE followed every reply, whatever the depth.
-
-engineer_note: Say "an anchor picks the start rows, the recursive step joins the previous round to the table, and it stops when a round is empty. I watch out for cycles in the data."
-
-# VERIFY: UNION ALL recursion can run forever if the data has a cycle; UNION discards duplicate rows and can stop it; PostgreSQL docs, queries-with ("Recursive Queries")
+      The team replaced it with a recursive query, and all levels were shown.
+engineer_note: The anchor returns the first rows, and the recursive step finds the next level from the rows of the round before. It stops when a round finds nothing, so a circle in the data is dangerous.
 checks:
-- prompt: "Your data has a loop: Ana reports to Raj, and Raj reports to Ana. What happens when you walk it with `UNION ALL`?"
-  choices:
-  - It stops after one loop
-  - It keeps finding the same rows, so it can run until you stop it
-  - The database rejects the query immediately
-  answer: 1
-  explanation: It is tempting to think the database detects loops. The recursive step just keeps finding rows, so it never gets an empty round. Limit the depth, or track visited ids.
-- prompt: "You want every reply under a comment, at any depth. Which fits best?"
-  choices:
-  - Three self-joins, one per level
-  - "`GROUP BY parent_id`"
-  - A recursive CTE
-  answer: 2
-  explanation: Self-joins are tempting, but each one covers exactly one level, so deeper replies are missed. `GROUP BY` collapses rows. A recursive CTE follows the chain to the end.
-
+  - prompt: 'Your data contains a circle: Ana reports to Raj, and Raj reports to Ana. What happens with a recursive query that uses `UNION ALL`?'
+    choices:
+      - It stops after one circle
+      - It finds the same rows again and again, until somebody stops it
+      - The database refuses the query immediately
+    answer: 1
+    explanation: The database doesn't look for circles by itself. Each round finds a row again, so there is never an empty round. Use a maximum depth, or remember which ids you have already visited.
+  - prompt: You want all replies to a comment, on every level. What fits best?
+    choices:
+      - Three self joins, one per level
+      - '`GROUP BY parent_id`'
+      - A recursive CTE
+    answer: 2
+    explanation: A self join goes exactly one level down, so with three of them you miss deeper replies. A recursive query continues until there are no more replies.
 deck:
-- level: core
-  question: How does a recursive CTE work?
-  weak: It calls itself.
-  s15: "It has an anchor query for the starting rows and a recursive query that joins the previous round to the table, combined with `UNION ALL`. It repeats until a round returns no rows."
-  s45: |-
-    The anchor runs once and produces the first set of rows. The recursive part then runs on the rows from the previous round, joined to the table, and its output is added to the result. This repeats until a round produces no rows. A depth column that adds 1 each round gives the level of each row. The final `SELECT` reads all the rows collected.
-  followup:
-    question: How do you stop a recursive CTE from looping forever?
-    answer: Limit the depth, for example `WHERE depth < 20`, or keep the ids already visited. In some databases, `UNION` instead of `UNION ALL` removes duplicate rows and can end the loop.
-- level: tradeoff
-  question: When is a recursive CTE better than adding a path column to the table?
-  weak: Always use a recursive CTE.
-  s15: "A recursive CTE needs no extra stored data and always follows the current parent links. A stored path is faster to read but you must keep it correct on every move."
-  s45: |-
-    A recursive CTE reads the live `manager_id` links, so the answer is always right. The cost is repeated joins, one per level. A stored path or a closure table makes reads cheap, but every move of a node has to update those extra columns or rows. For small or medium trees the CTE is usually enough. Measure before adding stored paths.
-  followup:
-    question: How would you show the tree indented?
-    answer: Select a `depth` column from the CTE and repeat spaces `depth` times before the name in the application or with a string function.
-
+  - level: core
+    question: How does a recursive CTE work?
+    weak: It calls itself.
+    s15: It has an anchor query for the starting rows and a recursive query that joins the previous round to the table, combined with `UNION ALL`. It repeats until a round returns no rows.
+    s45: The anchor runs once and produces the first set of rows. The recursive part then runs on the rows from the previous round, joined to the table, and its output is added to the result. This repeats until a round produces no rows. A depth column that adds 1 each round gives the level of each row. The final `SELECT` reads all the rows collected.
+    followup:
+      question: How do you stop a recursive CTE from looping forever?
+      answer: Limit the depth, for example `WHERE depth < 20`, or keep the ids already visited. In some databases, `UNION` instead of `UNION ALL` removes duplicate rows and can end the loop.
+  - level: tradeoff
+    question: When is a recursive CTE better than adding a path column to the table?
+    weak: Always use a recursive CTE.
+    s15: A recursive CTE needs no extra stored data and always follows the current parent links. A stored path is faster to read but you must keep it correct on every move.
+    s45: A recursive CTE reads the live `manager_id` links, so the answer is always right. The cost is repeated joins, one per level. A stored path or a closure table makes reads cheap, but every move of a node has to update those extra columns or rows. For small or medium trees the CTE is usually enough. Measure before adding stored paths.
+    followup:
+      question: How would you show the tree indented?
+      answer: Select a `depth` column from the CTE and repeat spaces `depth` times before the name in the application or with a string function.
 resources:
-- title: 'PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-with.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-select.html
-  kind: docs
-  level: builder
-  minutes: 15
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-with.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: PostgreSQL docs, "SELECT" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-select.html
+    kind: docs
+    level: builder
+    minutes: 15
 format: v3.1
 worked_scenario:
   domain: company org chart
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. Asha has no manager, and Ben and Cara report to her. Dina and Eli report to Ben, and Faye reports to Dina.
+      The example from above. Ben and Cara report to Asha, Dina and Eli report to Ben, and Faye reports to Dina.
 
-      The program walks down from Asha with a depth for each person, then walks up from Faye.
-  goal: "Walk the org chart down from the top with a depth, then walk up from Faye to the top."
+      The program goes down from Asha and shows the depth of each person. Then it goes up from Faye.
+  goal: Go down from the person at the top and show the depth. Then go up from Faye to the top.
   code: |-
     import sqlite3
 
@@ -210,27 +243,30 @@ worked_scenario:
             " SELECT name FROM path ORDER BY step")
         return [[list(r) for r in down], [r[0] for r in up]]
   walkthrough:
-  - line: 18
-    note: "The anchor runs once and picks the start: the person with no manager, Asha, at depth 0."
-  - line: 21
-    note: "The recursive step joins rows already found to the table: Ben and Cara under Asha, then Dina and Eli, then Faye, each one deeper."
-  - line: 22
-    note: "When the join finds no one new, the recursion stops. All six people come back with their depth."
-  - line: 29
-    note: "Walking up swaps the join: each round finds the manager of the previous row. From Faye that gives Dina, Ben and Asha."
+    - line: 18
+      note: 'The anchor runs once. It finds the person without a manager: Asha, with the depth 0.'
+    - line: 21
+      note: 'The recursive step finds the people who report to the last round: Ben and Cara, then Dina and Eli, then Faye.'
+    - line: 22
+      note: If a round finds nobody, the query stops. All six people are in the result.
+    - line: 29
+      note: 'Here the join is the other way round: each round finds the manager. From Faye, these are Dina, Ben and Asha.'
 practice_scenario:
   domain: forum replies
   story:
     label: illustrative
-    text: |-
-      A forum shows a comment and every reply under it, however deep the thread goes. The current query shows every top-level thread instead of the one the reader opened.
+    text: A forum shows a comment with all replies below it, on every level. But the current query shows all threads of the forum and not only the one that the reader has opened.
   task: |-
-    Fix the SQL in `thread(comments, root)`. Each comment is `[id, parent_id]`; a top-level comment has `parent_id` `None`. Ids are unique, and replies never loop back.
+    Correct the SQL in `thread(comments, root)`. Each comment is `[id, parent_id]`.
 
-    Return `[id, depth]` for the comment `root` (depth 0) and every reply below it, ordered by depth and then id. If `root` doesn't exist, return an empty list.
+    If a comment isn't a reply, its `parent_id` is `None`. Every id is different, and there are no circles.
+
+    Return `[id, depth]` for the comment `root` (depth 0) and for every reply below it. Sort by the depth and then by the id. If `root` doesn't exist, return an empty list.
   function:
     name: thread
-    params: [comments, root]
+    params:
+      - comments
+      - root
   starter: |-
     import sqlite3
 
@@ -247,21 +283,69 @@ practice_scenario:
                " SELECT id, depth FROM t ORDER BY depth, id")
         return [list(row) for row in db.execute(sql)]
   tests:
-  - name: "a reply and its own replies"
-    args: [[[1, null], [2, 1], [3, 2], [4, 2], [5, null], [6, 5]], 2]
-    expected: [[2, 0], [3, 1], [4, 1]]
-  - name: "a whole thread, three levels deep"
-    args: [[[1, null], [2, 1], [3, 2], [4, 3], [5, null]], 1]
-    expected: [[1, 0], [2, 1], [3, 2], [4, 3]]
-  - name: "a comment with no replies"
-    args: [[[1, null], [2, 1]], 2]
-    expected: [[2, 0]]
-  - name: "a comment that doesn't exist"
-    args: [[[1, null]], 9]
-    expected: []
+    - name: a reply and its own replies
+      args:
+        - - - 1
+            - null
+          - - 2
+            - 1
+          - - 3
+            - 2
+          - - 4
+            - 2
+          - - 5
+            - null
+          - - 6
+            - 5
+        - 2
+      expected:
+        - - 2
+          - 0
+        - - 3
+          - 1
+        - - 4
+          - 1
+    - name: a whole thread, three levels deep
+      args:
+        - - - 1
+            - null
+          - - 2
+            - 1
+          - - 3
+            - 2
+          - - 4
+            - 3
+          - - 5
+            - null
+        - 1
+      expected:
+        - - 1
+          - 0
+        - - 2
+          - 1
+        - - 3
+          - 2
+        - - 4
+          - 3
+    - name: a comment with no replies
+      args:
+        - - - 1
+            - null
+          - - 2
+            - 1
+        - 2
+      expected:
+        - - 2
+          - 0
+    - name: a comment that doesn't exist
+      args:
+        - - - 1
+            - null
+        - 9
+      expected: []
   hints:
-  - "The anchor decides where the walk starts. `parent_id IS NULL` starts at every top-level comment."
-  - "Start at the opened comment with `WHERE id = ?` and pass `root` as the parameter."
+    - The anchor decides where the query starts. `parent_id IS NULL` starts with every comment that isn't a reply.
+    - 'Start with the opened comment: `WHERE id = ?`, and pass `root` as the value.'
   solution: |-
     import sqlite3
 

@@ -4,21 +4,23 @@ citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Supporting reliable `undo()` and `redo()` in a text editor, Chess move history, or transaction log is brittle if operations mutate state directly without recording inverse deltas. The Command pattern encapsulates every edit as an object owning both `execute()` and `undo()`.'
-  brute_force: Saving full document string snapshots on every single keystroke (O(N * L) memory bloat) or hardcoding reverse logic in giant switch statements.
+  problem_it_solves: "How does an editor undo and redo changes? It stores each change as an object that can do the change and also reverse it. This is the command pattern."
+  brute_force: "Store a copy of the whole text after every change. This works, but a long text with many changes needs a lot of memory."
   brute_force_complexity: O(N * L) memory blowup on large documents and broken redo stacks after new edits.
-  key_insight: Push each executed Command onto `undo_stack`, clear `redo_stack` whenever a fresh edit executes, move popped commands between `undo_stack` and `redo_stack`, and call `.undo()` / `.execute()`.
+  key_insight: "Store only the change. To undo an append, you need the length of the added text. To undo a delete, you need the deleted characters. Every new change empties `redo_stack`, because the undone commands belong to an older text."
   real_world: Collaborative document undo/redo, Chess game move replay (`MoveCommand`), and database/UI transaction queues.
 statement:
   clean: |
-    Implement a Command-Pattern text editor supporting `append`, `delete`, `undo`, and `redo`:
-    `execute_commands(self, commands: list[dict]) -> dict`.
+    Write `execute_commands(self, commands: list[dict]) -> dict`. It simulates a text editor with undo and redo. Use the **command pattern**: each change is an object with the methods `execute()` and `undo()`.
 
-    Commands:
-    - `{"op": "append", "text": str}`: appends `text` to the end of the document, pushes command to `undo_stack`, and clears `redo_stack`.
-    - `{"op": "delete", "count": int}`: deletes up to `min(count, len(doc))` trailing characters, saves the exact deleted substring inside the Command so `undo()` restores it, pushes to `undo_stack`, and clears `redo_stack`. (No-op if `count <= 0` or `doc` empty.)
-    - `{"op": "undo"}`: if `undo_stack` non-empty, pops top command, calls `.undo()`, and pushes it onto `redo_stack`.
-    - `{"op": "redo"}`: if `redo_stack` non-empty, pops top command, calls `.execute()`, and pushes it back onto `undo_stack`.
+    You need two **stacks** (lists from which you always take the last value first): `undo_stack` and `redo_stack`. The text is empty at the start.
+
+    - `{"op": "append", "text": str}` adds `text` at the end. The command goes on `undo_stack`, and `redo_stack` is emptied.
+    - `{"op": "delete", "count": int}` deletes the last `count` characters, or all of them if the text is shorter. The command stores the deleted characters, so that `undo()` can put them back. It goes on `undo_stack`, and `redo_stack` is emptied. If `count <= 0` or the text is empty, nothing happens.
+    - `{"op": "undo"}` takes the last command from `undo_stack`, calls `undo()`, and puts it on `redo_stack`.
+    - `{"op": "redo"}` takes the last command from `redo_stack`, calls `execute()`, and puts it back on `undo_stack`.
+
+    Undo and redo do nothing if their stack is empty.
 
     Return `{"content": doc_text, "undo_depth": len(undo_stack), "redo_depth": len(redo_stack)}`.
   oa_story: |
@@ -34,7 +36,7 @@ statement:
   examples:
   - input: 'commands = [{"op": "append", "text": "hello "}, {"op": "append", "text": "world"}, {"op": "delete", "count": 5}, {"op": "undo"}, {"op": "undo"}]'
     output: '{"content": "hello ", "undo_depth": 1, "redo_depth": 2}'
-    explanation: Deletes "world", undoes delete ("hello world"), undoes append ("hello ").
+    explanation: "After two appends, the text is \"hello world\". Delete removes \"world\". The first undo puts it back, and the second undo removes the append of \"world\". Now 1 command can be undone and 2 can be redone."
   constraints:
   - 0 <= len(commands) <= 100
 constraint_quiz:
@@ -191,9 +193,9 @@ drills:
             return len(stack) > 0
   hint: Guard `.pop()` with `if stack:`.
 hints:
-- Build `AppendCommand` and `DeleteCommand` each owning `execute(doc)` and `undo(doc)`.
-- Save `self._deleted = doc[-n:]` inside `DeleteCommand.execute()` so `undo()` appends `self._deleted` back cleanly.
-- Clear `redo_stack.clear()` after any fresh `append` or `delete` command executes.
+  - "Which data does each command need to go back? Think about append and delete separately."
+  - "Write the classes `AppendCommand` and `DeleteCommand`. Both have `execute(doc)` and `undo(doc)`, and both return the new text."
+  - "In `DeleteCommand.execute`, store the deleted characters in `self._deleted` before you cut the text. `undo` returns `doc + self._deleted`. After every new append or delete, call `redo_stack.clear()`."
 solution:
   code: |
     class AppendCommand:
@@ -253,7 +255,12 @@ solution:
                 "undo_depth": len(undo_stack),
                 "redo_depth": len(redo_stack),
             }
-  explanation: Encapsulates forward and inverse string deltas inside `AppendCommand` and `DeleteCommand` managed by undo/redo stacks.
+  explanation: |
+    `AppendCommand` stores the added text, so `undo` knows how many characters it has to remove. `DeleteCommand` stores the deleted characters in `self._deleted`, and `undo` adds them again.
+
+    Undo and redo only move a command from one stack to the other and call one of its two methods.
+
+    After a new change, `redo_stack.clear()` removes the undone commands, because they no longer fit the text.
   time: O(N * K) over N commands with edit lengths K
   space: O(N * K) storing delta strings only rather than full document clones
 pitch_script: |

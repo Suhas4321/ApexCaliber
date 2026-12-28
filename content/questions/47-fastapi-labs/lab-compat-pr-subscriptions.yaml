@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three rolling-compatibility defects in a SaaS subscriptions PR: enforcing extra='forbid' on a model clients echo back from server responses, dropping legacy plan alias support, and omitting a default on a newly added field."
-  brute_force: "Testing only a fresh v2 client submitting minimal hand-written fields."
+  problem_it_solves: "Find three errors that break existing clients: extra fields are forbidden, the old name of a field isn't accepted anymore, and a new field has no default."
+  brute_force: "Test only with a new client that sends exactly the fields of the current version."
   brute_force_complexity: "Breaks echoed quote/snapshot payloads carrying newer response keys, rejects un-upgraded v1 plan keys, and fails legacy requests omitting currency."
-  key_insight: "Replace `extra='forbid'` with `ConfigDict(extra='ignore', populate_by_name=True)`, pair `plan_code` with `AliasChoices('plan_code', 'plan')`, and give `currency` default `'USD'`."
+  key_insight: "Ignore unknown fields with extra='ignore'. Accept the plan under both names with AliasChoices('plan_code', 'plan'). Give currency the default 'USD', so that clients that don't know this field still work."
   real_world: "Multi-tenant SaaS subscription portals where clients fetch plan state and send edited snapshots back."
 statement:
-  clean: |-
-    An AI-assisted pull request implements subscription snapshot fetch and renewal endpoints for a SaaS billing portal (illustrative). Clients read current snapshot data and echo it back when renewing. Read the code, spot the risky contract settings, and patch the file so all checks pass.
+  clean: |
+    In a SaaS billing portal (an invented example), customers manage their subscriptions. A client first reads a subscription with `GET`. To renew it, the client sends the same data back; developers say they echo it back. An AI wrote a pull request for both routes. Read the code, find the risky settings of the model, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: once upgraded canary nodes emitted an extra metadata key on snapshot responses, older clients and echoed customer renewals started failing with `422`.
   trigger_keywords:
@@ -20,14 +20,14 @@ statement:
   examples:
   - input: 'GET /subscriptions/sub-1 then POST /subscriptions/renew with the returned payload'
     output: '200 OK {"sub_id": "sub-1", "plan_code": "team", "seats": 5, "currency": "USD"}'
-    explanation: Echoed server responses containing newer fields must renew without 422 rejections.
+    explanation: "The answer of the `GET` contains fields that the model for the renewal doesn't know. They are ignored, so the renewal works."
   - input: 'POST /subscriptions/renew {"sub_id": "sub-2", "plan": "starter", "seats": 3}'
     output: '200 OK {"sub_id": "sub-2", "plan_code": "starter", "seats": 3, "currency": "USD"}'
-    explanation: Legacy v1 payloads omitting currency and using old key names stay valid.
+    explanation: "This old client uses the name `plan` and doesn't send a currency. It still gets 200, and the currency is `USD`."
   constraints:
-  - "Clients fetching a subscription snapshot carrying extra server fields and posting that payload back to renew succeed cleanly"
-  - "Legacy v1 clients sending the older plan field name continue succeeding"
-  - "Callers omitting currency succeed cleanly with default USD while seats <= 0 still reject with 422"
+  - "A client reads a subscription, gets extra fields from the server, and sends everything back. The renewal works"
+  - "Old clients that send the field plan (version 1) still work"
+  - "If currency is missing, it is USD. If seats is 0 or less, the answer is still 422"
 constraint_quiz:
   prompt: Why did posting the `GET /subscriptions/sub-1` JSON response straight back to `POST /subscriptions/renew` fail with `422`?
   options:
@@ -81,9 +81,9 @@ starter_code: |
           "currency": body.currency,
       }
 hints:
-- "Try a client that sends back exactly what `GET` returned, and one written for the first version of the API."
-- "Look at how the model treats fields it does not expect, fields that arrive under another name, and fields that are missing; see the Docs tab."
-- "Change `ConfigDict(extra='forbid')` to `ConfigDict(extra='ignore', populate_by_name=True)`, define `plan_code: str = Field(min_length=1, validation_alias=AliasChoices('plan_code', 'plan'))`, and default `currency: str = Field(default='USD', min_length=3)`."
+  - "Try a client that sends back exactly what GET returned, and a client that was written for the first version of this API."
+  - "What does the model do with a field that it doesn't know, with a field that has another name, and with a field that is missing? See the Docs tab."
+  - "Change extra='forbid' to extra='ignore' and add populate_by_name=True. Give plan_code the validation_alias AliasChoices('plan_code', 'plan'). Give currency the default 'USD'."
 solution:
   code: |
     from fastapi import FastAPI
@@ -122,7 +122,8 @@ solution:
             "seats": body.seats,
             "currency": body.currency,
         }
-  explanation: "Switching `extra='forbid'` to `extra='ignore'`, adding `AliasChoices('plan_code', 'plan')`, and defaulting `currency='USD'` preserves backward and forward compatibility for both legacy callers and echoed responses."
+  explanation: |
+    The server itself sends extra fields in its answer. With `extra='forbid'`, it refused them when the client sent them back. `extra='ignore'` skips them. `AliasChoices` also accepts the old name `plan`, and `currency` is `'USD'` if it is missing. So old and new clients both work.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed three schema compatibility defects in the SaaS subscriptions PR: switched `extra='forbid'` to `extra='ignore'` so echoed response fields succeed, added `AliasChoices('plan_code', 'plan')` for legacy callers, and gave `currency` a `'USD'` default."

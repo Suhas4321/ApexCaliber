@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Manage opaque Redis-backed admin sessions via hardened cookies without leaking tokens or leaving revoked/expired cookies valid."
-  brute_force: "Returning session IDs in JSON or setting plain cookies without HttpOnly/SameSite/Max-Age and without Redis expiry or server-side deletion."
+  problem_it_solves: "Remember who is logged in, without giving the ID to scripts or attackers, and end the login reliably."
+  brute_force: "Send the ID in the JSON, set a cookie without flags, and don't store a lifetime. A script can then read the ID, and it works forever."
   brute_force_complexity: "Exposes session tokens to script theft, allows old cookies to survive logout, and leaks sessions forever in Redis."
-  key_insight: "Generate opaque tokens via `secrets.token_urlsafe(32)`, persist in Redis with `ex=SESSION_TTL`, harden `Set-Cookie`, and delete Redis keys on logout."
+  key_insight: "Create the ID with secrets.token_urlsafe(32), so nobody can guess it. Store it in Redis with ex=SESSION_TTL. Set the cookie with HttpOnly, Secure, SameSite and Max-Age. For the logout, delete the key in Redis."
   real_world: "Multi-tenant SaaS admin consoles requiring instant server-side logout and strict cookie hardening."
 statement:
-  clean: |-
-    A SaaS admin console (illustrative) authenticates users against an opaque Redis session store. Fill in the `core` slot to implement login, authenticated profile lookup, and logout so cookies stay hardened, session IDs never leak in response bodies, and expired or logged-out sessions return `401`.
+  clean: |
+    A SaaS admin console is a web page on which administrators manage a rented app (an invented example). After the login, the server stores a session: a random ID in Redis with the name of the user. The browser gets this ID in a cookie. In the `core` slot, write the login, the route `GET /me` for the user's own profile, and the logout. The cookie must be protected, the ID must never be in the JSON, and after the logout or after the time is over, the answer is `401`.
   oa_story: |-
     Illustrative incident: a SaaS admin panel passed session IDs in login JSON and left browser cookies readable by scripts, letting stolen session cookies remain usable even after admins clicked Sign Out.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /login {"username": "admin_ada", "password": "vault-pw"} (with X-Forwarded-Proto: https)'
     output: '200 OK {"username": "admin_ada"} + Set-Cookie session_id=...; HttpOnly; Max-Age=1800; Path=/; SameSite=lax; Secure'
-    explanation: Issues an unguessable opaque cookie without exposing the token inside JSON.
+    explanation: "The ID is only in the cookie, and the JSON contains only the name."
   - input: 'POST /logout followed by GET /me reusing the cookie'
     output: '204 No Content on logout; 401 Unauthorized on GET /me'
-    explanation: Deleting the Redis key on logout immediately invalidates any replayed cookie.
+    explanation: "The logout deleted the session in Redis. The same cookie is sent again, but Redis doesn't know the ID anymore, so the answer is 401."
   constraints:
-  - "Invalid credentials on POST /login return 401 without creating a session"
-  - "Successful POST /login sets cookie flags HttpOnly, SameSite=lax, Max-Age=1800 (and Secure when cookie_is_secure(request) is True) while keeping session_id/token absent from the JSON body"
-  - "GET /me returns 200 with username while the Redis session is active and returns 401 if unauthenticated, expired past 1800s, or logged out"
-  - "POST /logout deletes the session from Redis, clears the cookie, and returns 204"
+  - "If the name or the password is wrong, POST /login answers with 401 and creates no session"
+  - "A correct POST /login sets a cookie with HttpOnly, SameSite=lax and Max-Age=1800, and with Secure if cookie_is_secure(request) is True. The session ID is not in the JSON"
+  - "GET /me answers with 200 and the username while the session exists in Redis. It answers with 401 without a login, after 1800 seconds, or after the logout"
+  - "POST /logout deletes the session in Redis, removes the cookie, and answers with 204"
 constraint_quiz:
   prompt: Why must `POST /logout` delete the session key in Redis in addition to clearing the cookie on the response?
   options:
@@ -74,9 +74,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Test three paths: bad credentials (401), hardened cookie flags on login without token leaks in JSON, and reusing a cookie after logout or 1800s expiry."
-- "Server-side sessions must bind a time-to-live at creation, harden cookie attributes against scripts and cross-site requests, and delete server state on logout; see the Response Cookies & Redis Sessions entries in the Docs tab."
-- "Generate `sid = secrets.token_urlsafe(32)`, call `await r.set(f\"sess:{sid}\", body.username, ex=SESSION_TTL)` and `response.set_cookie(\"session_id\", sid, httponly=True, secure=cookie_is_secure(request), samesite=\"lax\", max_age=SESSION_TTL)`, and call `await r.delete(...)` + `response.delete_cookie(\"session_id\")` in `/logout`."
+  - "Test three ways: a wrong password (401), the flags of the cookie after the login, and the same cookie after the logout or after 1800 seconds."
+  - "The server gives the session a lifetime when it creates it, and deletes it at the logout. The flags protect the cookie from scripts and from other websites. Read about Response Cookies and Redis Sessions in the Docs tab."
+  - "Use sid = secrets.token_urlsafe(32) and await r.set(f\"sess:{sid}\", body.username, ex=SESSION_TTL). Call response.set_cookie(\"session_id\", sid, httponly=True, secure=cookie_is_secure(request), samesite=\"lax\", max_age=SESSION_TTL). In /logout, delete the key in Redis and call response.delete_cookie(\"session_id\")."
 solution:
   code: |
     import secrets
@@ -131,7 +131,8 @@ solution:
             await r.delete(f"sess:{session_id}")
         response.delete_cookie("session_id")
     # TODO-END core
-  explanation: "Issuing high-entropy opaque IDs with `ex=1800` in Redis, setting `HttpOnly`/`Secure`/`SameSite=lax`/`Max-Age`, and deleting Redis state on logout stops token leaks and enforces real expiration/revocation."
+  explanation: |
+    The ID is random and contains no data, so it is useless without Redis. `ex=1800` deletes the session after 30 minutes. The flags protect the cookie: JavaScript can't read it (`HttpOnly`), it is sent only over HTTPS (`Secure`), and most requests from other websites don't get it (`SameSite=lax`). At the logout, the session is deleted in Redis, so a copy of the cookie doesn't work anymore.
   time: O(1)
   space: O(1)
 pitch_script: "I built opaque Redis sessions using `secrets.token_urlsafe(32)` stored with `ex=1800`, set `HttpOnly`, `Secure` (under HTTPS proxy headers), `SameSite=lax`, and `Max-Age=1800` without returning tokens in JSON, and deleted Redis keys on `/logout` so logged-out cookies fail immediately with `401`."

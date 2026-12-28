@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Manage per-request SQLAlchemy sessions cleanly across CRUD and batch endpoints without DetachedInstanceError, partial commits, or leaked dirty state."
-  brute_force: "Opening a global session or calling db.commit() on every item inside a batch loop."
+  problem_it_solves: "Give each request its own session, and save several rows together or not at all."
+  brute_force: "Use one session for all requests, or call db.commit() after each appointment of a batch. If the third one is wrong, the first two are already saved."
   brute_force_complexity: "Persists half-written batches on error and wastes queries refreshing expired attributes."
-  key_insight: "Yield a fresh Session per request with rollback on exception and close in finally, use one commit boundary for batch writes, and serialize plain dicts before closing."
+  key_insight: "The function with yield creates a session for each request, reverts the changes if there is an error, and always closes it. For a batch, add all appointments first and call commit() once at the end. Convert the rows to dicts before the session is closed."
   real_world: "Healthcare appointment scheduling APIs creating, updating, and cancelling clinic bookings atomically."
 statement:
-  clean: |-
-    A healthcare clinic service (illustrative) stores appointments in SQLite via SQLAlchemy ORM (`Appointment`). Fill in the `core` slot to provide a per-request session helper and endpoints for creating, reading, batch-booking, and deleting appointments so errors never leave half-written batches or dirty sessions behind.
+  clean: |
+    A clinic stores its appointments in SQLite with SQLAlchemy (an invented example, with the model `Appointment`). A session is the object that collects your changes and sends them to the database. In the `core` slot, write the function that gives each request its own session, and the routes for creating, reading, batch-booking (saving several appointments with one request) and deleting. If one appointment of a batch is wrong, none of them may be saved.
   oa_story: |-
     Illustrative scenario: a clinic intake form booked multiple family appointments in one request, yet committed each row inside a loop and crashed with `DetachedInstanceError` when returning records.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /appointments {"patient": "Asha", "slot": "09:30"}'
     output: '201 Created {"id": 1, "patient": "Asha", "slot": "09:30"}'
-    explanation: Creates and commits one appointment, returning plain JSON cleanly.
+    explanation: "The appointment is saved and gets the ID 1. The answer is a normal dict."
   - input: 'POST /appointments/batch [{"patient": "Asha", "slot": "10:00"}, {"patient": "Ravi", "slot": "bad"}]'
     output: '400 Bad Request (database retains 0 new rows)'
-    explanation: Rejecting any item in the batch rolls back the entire transaction atomically.
+    explanation: "Ravi's appointment is wrong. So Asha's appointment isn't saved either, and there are 0 new rows."
   constraints:
-  - "POST /appointments returns 201 with id, patient, and slot without raising DetachedInstanceError"
-  - "GET /appointments/{id} returns 200 for existing appointments and 404 when missing"
-  - "POST /appointments/batch commits all items in one transaction, or saves zero rows if any item has slot == 'bad' (400)"
-  - "DELETE /appointments/{id} returns 204 when removed or 404 when missing"
+  - "POST /appointments answers with 201 and id, patient and slot, without a DetachedInstanceError"
+  - "GET /appointments/{id} answers with 200 for an existing appointment and with 404 for a missing one"
+  - "POST /appointments/batch saves all appointments in one transaction. If one has slot == 'bad', it saves none and answers with 400"
+  - "DELETE /appointments/{id} answers with 204 after deleting, or with 404 if the appointment is missing"
 constraint_quiz:
   prompt: Why must `POST /appointments/batch` call `db.commit()` once after the `for` loop instead of after each `db.add(row)`?
   options:
@@ -98,9 +98,9 @@ starter_code: |
           db.delete(row)
           db.commit()
 hints:
-- "Think about how many `Session` objects each request needs and where `db.commit()` belongs in the batch endpoint."
-- "A generator dependency lets code before the yield open the session and code after it run when the request ends, success or error; the Docs tab on SQLAlchemy Session Basics shows the pattern."
-- "Build plain dicts (`{'id': r.id, 'patient': r.patient, 'slot': r.slot}`) after `db.commit()` (using `db.flush()` or reading while `db` is still open), raise `HTTPException(400)` before committing if any batch item has `slot == 'bad'`, and use `db.get(Appointment, aid)` for GET/DELETE."
+  - "How many sessions does one request need? And where must db.commit() be for a batch?"
+  - "In a function with yield, the code before yield runs before the route, and the code after it runs at the end, also after an error. Read about Session Basics of SQLAlchemy in the Docs tab."
+  - "Create the dict {'id': r.id, 'patient': r.patient, 'slot': r.slot} while the session is still open. In the batch, raise HTTPException(400) before the commit if one slot is 'bad'. Use db.get(Appointment, aid) for reading and deleting."
 solution:
   code: |
     from fastapi import Depends, FastAPI, HTTPException
@@ -179,7 +179,8 @@ solution:
                 raise HTTPException(404, detail="not found")
             db.delete(row)
             db.commit()
-  explanation: "`get_db` isolates one `Session` per request with `rollback` on exception and `close` in `finally`, `batch_appts` commits once after staging all items, and plain dicts are serialized before the session closes."
+  explanation: |
+    `get_db` creates a new session for each request. After an error, `rollback()` reverts the changes, and `close()` always runs. The batch calls `commit()` only once at the end, so all appointments are saved together or none. The rows are converted to dicts early, because a closed session can't load their data anymore. SQLAlchemy would then raise a `DetachedInstanceError`.
   time: O(N)
   space: O(N)
 pitch_script: "I scoped one SQLAlchemy `Session` per request in `get_db` with `rollback()` on exception and `close()` in `finally`, kept `POST /appointments/batch` to one atomic `commit()` outside the loop, and serialized plain dicts before exit so `expire_on_commit` never causes `DetachedInstanceError`."

@@ -4,27 +4,57 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: How can an engineering platform track sensitive salary adjustments without relying on application-level
-    code that might be bypassed? Database triggers execute automatically inside the DBMS engine whenever an UPDATE fires,
-    recording OLD and NEW values to an append-only audit table. Concurrently, SQL Views provide aggregated or security-filtered
-    lenses over underlying tables without altering physical storage.
-  brute_force: Relying on developers to write manual audit log insertions in application backend handlers.
+  problem_it_solves: |-
+    A company wants to record every change of a salary, also if somebody changes it directly in the database. For this, there is a **trigger**: an action that the database runs automatically after a change.
+
+    It also wants to see the average salary per department. For this, there is a **view**: a stored query that you can use like a table.
+  brute_force: "Write each change into a log in the code of the app. If somebody changes the salary directly in the database, the log knows nothing about it."
   brute_force_complexity: Vulnerable to bypass via direct DB connections and human oversight.
-  key_insight: Database triggers run atomically within the transaction context of the UPDATE. Querying summary views alongside
-    audit tables verifies that updates reflect in aggregations while preserving immutable audit logs.
+  key_insight: |-
+    The trigger runs in the same transaction as the `UPDATE`. So there is never a change without an entry in the log. `OLD` is the row before the change, and `NEW` is the row after it.
+
+    The view calculates its result again each time. So it always shows the current average.
   real_world: SOX financial audit compliance, employee compensation tracking, and healthcare data access auditing.
 statement:
-  clean: "Write a SQL query to inspect a database view and audit trigger log after an employee salary update.\n\nDatabase\
-    \ Objects (configured in schema):\n```sql\nCREATE TABLE Employees (\n    id INTEGER PRIMARY KEY,\n    name TEXT,\n   \
-    \ department TEXT,\n    salary INTEGER\n);\n\nCREATE TABLE SalaryAuditLog (\n    log_id INTEGER PRIMARY KEY AUTOINCREMENT,\n\
-    \    emp_id INTEGER,\n    old_salary INTEGER,\n    new_salary INTEGER\n);\n\nCREATE TRIGGER trg_salary_update AFTER UPDATE\
-    \ OF salary ON Employees\nBEGIN\n    INSERT INTO SalaryAuditLog (emp_id, old_salary, new_salary)\n    VALUES (OLD.id,\
-    \ OLD.salary, NEW.salary);\nEND;\n\nCREATE VIEW DepartmentSalarySummary AS\nSELECT department, COUNT(*) AS emp_count,\
-    \ AVG(salary) AS avg_salary\nFROM Employees\nGROUP BY department;\n```\n\nTask:\nQuery the `DepartmentSalarySummary` view\
-    \ joined with `Employees` and `SalaryAuditLog` to inspect the updated department metrics and the audit log entry.\n\n\
-    Return columns:\n- `department`: from `DepartmentSalarySummary`\n- `emp_count`: from `DepartmentSalarySummary`\n- `avg_salary`:\
-    \ `ROUND(v.avg_salary, 2)` from `DepartmentSalarySummary`\n- `emp_id`: from `SalaryAuditLog`\n- `old_salary`: from `SalaryAuditLog`\n\
-    - `new_salary`: from `SalaryAuditLog`\n\nOrder by `department` ascending, then `log_id` ascending."
+  clean: |
+    Query a database view and audit trigger log after a salary was changed. An audit log is a table that records who or what was changed. These objects already exist:
+
+    ```sql
+    CREATE TABLE Employees (
+        id INTEGER PRIMARY KEY,
+        name TEXT,
+        department TEXT,
+        salary INTEGER
+    );
+
+    CREATE TABLE SalaryAuditLog (
+        log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        emp_id INTEGER,
+        old_salary INTEGER,
+        new_salary INTEGER
+    );
+
+    CREATE TRIGGER trg_salary_update AFTER UPDATE OF salary ON Employees
+    BEGIN
+        INSERT INTO SalaryAuditLog (emp_id, old_salary, new_salary)
+        VALUES (OLD.id, OLD.salary, NEW.salary);
+    END;
+
+    CREATE VIEW DepartmentSalarySummary AS
+    SELECT department, COUNT(*) AS emp_count, AVG(salary) AS avg_salary
+    FROM Employees
+    GROUP BY department;
+    ```
+
+    Return one row for each entry in the log, together with the numbers of the department. For this, join the view `DepartmentSalarySummary`, `Employees` and `SalaryAuditLog`.
+
+    Columns:
+
+    - `department` and `emp_count` from the view
+    - `avg_salary` from the view, rounded to 2 decimal places
+    - `emp_id`, `old_salary` and `new_salary` from `SalaryAuditLog`
+
+    Sort by `department` and then by `log_id`.
   oa_story: '**PayLoop Payroll Compliance — Automated Audit Trail**
 
 
@@ -41,7 +71,7 @@ statement:
   examples:
   - input: 'Employees updated: Aarav from 80000 to 90000 in Engineering'
     output: '[(''Engineering'', 2, 105000.0, 1, 80000, 90000)]'
-    explanation: Audit trigger logged old salary 80000 and new salary 90000; view shows updated average salary 105000.
+    explanation: "The trigger has stored the old salary 80000 and the new one 90000. The view calculates the average with the new salary: 105000."
   constraints:
   - Trigger executes automatically on salary updates
   - DepartmentSalarySummary updates dynamically
@@ -165,28 +195,19 @@ drills:
     '
   hint: Join through Employees.
 hints:
-- Select from `DepartmentSalarySummary v`.
-- Join `Employees e ON v.department = e.department` and `SalaryAuditLog l ON e.id = l.emp_id`.
-- '| # Pseudocode Blueprint
-
-  | SELECT v.department, v.emp_count, ROUND(v.avg_salary, 2) AS avg_salary,
-
-  |        l.emp_id, l.old_salary, l.new_salary
-
-  | FROM DepartmentSalarySummary v
-
-  | JOIN Employees e ON v.department = e.department
-
-  | JOIN SalaryAuditLog l ON e.id = l.emp_id
-
-  | ORDER BY v.department, l.log_id;'
+  - "The log contains only the id of the employee. Which table tells you the department?"
+  - "`FROM DepartmentSalarySummary v JOIN Employees e ON v.department = e.department JOIN SalaryAuditLog l ON e.id = l.emp_id`"
+  - "Return `v.department, v.emp_count, ROUND(v.avg_salary, 2) AS avg_salary, l.emp_id, l.old_salary, l.new_salary` and sort by `v.department, l.log_id`."
 solution:
   code: "SELECT\n    v.department,\n    v.emp_count,\n    ROUND(v.avg_salary, 2) AS avg_salary,\n    l.emp_id,\n    l.old_salary,\n\
     \    l.new_salary\nFROM DepartmentSalarySummary v\nJOIN Employees e ON v.department = e.department\nJOIN SalaryAuditLog\
     \ l ON e.id = l.emp_id\nORDER BY v.department, l.log_id;\n"
-  explanation: The trigger automatically records previous and updated salary values into `SalaryAuditLog` during the UPDATE
-    statement. Joining the view with the audit log confirms that the view dynamically computes the updated department average
-    while the audit table stores an immutable log of the modification.
+  explanation: |
+    - The log contains the id of the employee whose salary was changed.
+    - `Employees` tells us the department of this employee.
+    - The view contains the number of people and the average salary of this department.
+
+    The trigger has written the entry automatically during the `UPDATE`. The view runs its query again when you read it, so the average already contains the new salary.
   time: O(E + L) join over filtered employees
   space: O(1) memory overhead
 pitch_script: '**(Clarify)** "We need to query a dynamic summary view joined with an audit log table populated by an internal

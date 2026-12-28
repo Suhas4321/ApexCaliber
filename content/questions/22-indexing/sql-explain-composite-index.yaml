@@ -4,24 +4,43 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: 'How do database administrators inspect whether a query uses an index or visits all rows?
-    SQLite EXPLAIN QUERY PLAN reports an access strategy such as SCAN or SEARCH and names an index when one is used.
-    SEARCH means only a subset of table rows is visited; SCAN can also use an index when traversing all rows.
-    Composite index usefulness depends on the leading columns and the query shape.'
-  brute_force: Guessing index usage and blindly adding single-column indexes, multiplying write overhead without improving
-    query speed.
+  problem_it_solves: |-
+    You have two indexes and a slow query. Does the database use one of them, and which one? You don't have to guess: the database can show you its plan.
+
+    In SQLite, the command is `EXPLAIN QUERY PLAN`. `SEARCH` means that it goes directly to the matching rows. `SCAN` means that it goes through all rows.
+  brute_force: "Add one index after the other and hope that the query becomes faster. Every index makes writing slower, and you still don't know if it is used."
   brute_force_complexity: Unnecessary index write amplification and slow query execution.
-  key_insight: Running `EXPLAIN QUERY PLAN` outputs the exact access path. A composite index `(user_id, status, created_at)`
-    supports an efficient indexed search when equality filters match `user_id` and `status`.
+  key_insight: |-
+    An index on `(user_id, status, created_at)` is sorted by `user_id` first, then by `status`, and then by `created_at`.
+
+    The query has a fixed value for the first two columns. So all matching rows are next to each other in the index and already sorted by `created_at`.
   real_world: PostgreSQL `EXPLAIN ANALYZE`, MySQL `EXPLAIN`, and SQLite query performance tuning.
 statement:
-  clean: "Write a SQL query using `EXPLAIN QUERY PLAN` to determine which composite index the SQLite optimizer selects for\
-    \ a filtered, sorted transaction query.\n\nTable schema and indexes:\n```sql\nCREATE TABLE Transactions (\n    id INTEGER\
-    \ PRIMARY KEY,\n    user_id INTEGER,\n    status TEXT,\n    created_at TEXT,\n    amount INTEGER\n);\n\nCREATE INDEX idx_user_status_date\
-    \ ON Transactions (user_id, status, created_at);\nCREATE INDEX idx_date_amount ON Transactions (created_at, amount);\n\
-    ```\n\nTarget Query to Evaluate:\n```sql\nSELECT * FROM Transactions\nWHERE user_id = 42 AND status = 'COMPLETED'\nORDER\
-    \ BY created_at;\n```\n\nTask:\nExecute `EXPLAIN QUERY PLAN` on the target query above to inspect the optimizer's access\
-    \ path.\n\nReturn the query plan result."
+  clean: |
+    You want to know which index SQLite uses for a query. The table and its two indexes:
+
+    ```sql
+    CREATE TABLE Transactions (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER,
+        status TEXT,
+        created_at TEXT,
+        amount INTEGER
+    );
+
+    CREATE INDEX idx_user_status_date ON Transactions (user_id, status, created_at);
+    CREATE INDEX idx_date_amount ON Transactions (created_at, amount);
+    ```
+
+    The query:
+
+    ```sql
+    SELECT * FROM Transactions
+    WHERE user_id = 42 AND status = 'COMPLETED'
+    ORDER BY created_at;
+    ```
+
+    Use `EXPLAIN QUERY PLAN` to return the plan for this query. The query itself isn't executed.
   oa_story: '**UrbanFix Payment History — Slow Query Diagnostic**
 
 
@@ -39,7 +58,7 @@ statement:
   examples:
   - input: 'Target query: SELECT * FROM Transactions WHERE user_id = 42 AND status = ''COMPLETED'' ORDER BY created_at'
     output: 'Plan detail includes SEARCH Transactions USING INDEX idx_user_status_date (user_id=? AND status=?); numeric planner fields may vary.'
-    explanation: Optimizer uses idx_user_status_date using equality filters on leading columns.
+    explanation: "SEARCH means that SQLite goes directly to the matching rows. It uses the index idx_user_status_date, because its first two columns are in the condition."
   constraints:
   - Index idx_user_status_date is present on (user_id, status, created_at)
   - Index idx_date_amount is present on (created_at, amount)
@@ -153,17 +172,9 @@ drills:
     '
   hint: Execute full EXPLAIN QUERY PLAN query.
 hints:
-- Write `EXPLAIN QUERY PLAN` before the `SELECT` query.
-- The query filters `WHERE user_id = 42 AND status = 'COMPLETED'` and orders by `created_at`.
-- '| # Pseudocode Blueprint
-
-  | EXPLAIN QUERY PLAN
-
-  | SELECT * FROM Transactions
-
-  | WHERE user_id = 42 AND status = ''COMPLETED''
-
-  | ORDER BY created_at;'
+  - "There is a command that you write before a query. Then SQLite shows how it would run the query."
+  - "Use the query exactly as it is: the filter on `user_id` and `status`, and the sorting by `created_at`."
+  - "Write `EXPLAIN QUERY PLAN` directly before `SELECT * FROM Transactions ...`."
 solution:
   code: 'EXPLAIN QUERY PLAN
 
@@ -174,9 +185,12 @@ solution:
     ORDER BY created_at;
 
     '
-  explanation: The optimizer selects `idx_user_status_date` because the equality conditions match the first two columns of
-    the composite index (`user_id` and `status`). Since the third column is `created_at`, the index directly satisfies the
-    `ORDER BY created_at` clause without requiring an in-memory temporary sort B-Tree.
+  explanation: |
+    SQLite chooses `idx_user_status_date`. The condition contains a fixed value for its first two columns, `user_id` and `status`. So SQLite can go directly to the matching entries.
+
+    These entries are already sorted by the third column, `created_at`. So SQLite doesn't have to sort them for the `ORDER BY`.
+
+    The other index starts with `created_at`. It doesn't help to find the rows of user 42.
   time: O(1) plan inspection
   space: O(1) memory overhead
 pitch_script: '**(Clarify)** "We need to run `EXPLAIN QUERY PLAN` on a filtered and sorted query to prove whether the optimizer

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Separate inbound, stored, and outbound wallet schemas so secret fields like PIN hashes and internal flags never leak in HTTP responses."
-  brute_force: "Returning the stored wallet dictionary directly from each route handler."
+  problem_it_solves: "Make sure that secret fields are never sent, even if a route returns the complete stored record."
+  brute_force: "Return the stored dict directly. Every field that somebody adds later is then sent to the client too."
   brute_force_complexity: "Exposes pin_hash and internal_flags on every read or create response."
-  key_insight: "Define a secret-free WalletOut schema, attach response_model=WalletOut to both routes, return 201 with Location on creation, and validate negative opening balances with Field(ge=0)."
+  key_insight: "Write the model WalletOut without secret fields, and use response_model=WalletOut for both routes. FastAPI then sends only these fields. Creating a wallet answers with 201 and the header Location. Field(ge=0) refuses a negative balance."
   real_world: "Customer wallet APIs, banking account endpoints, and user profile services where stored records carry credential hashes and risk flags."
 statement:
-  clean: |-
-    A fintech wallet service (illustrative) lets a client open a wallet and look it up again. Fill in the `core` slot: define the models and both routes so a client gets back only what a client should see. The two route decorators are already in the slot, but as written they hand back the stored record untouched.
+  clean: |
+    In a wallet service (an invented example), a client can open a wallet and read it later. The stored record also contains secret fields, for example the hash of the PIN (a value calculated from the PIN). In the `core` slot, write the models and both routes, so that a client gets only what a client should see. The two decorators are already there, but at the moment, they return the stored record with all of its fields.
   oa_story: |-
     Illustrative scenario: a fintech wallet service stored `pin_hash` and `internal_flags` alongside account balances in one record. A new mobile screen called `POST /wallets` and `GET /wallets/{id}` and received secret fields because the handlers returned raw dicts without a `response_model`.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /wallets {"owner": "Asha", "opening_balance": 500, "pin": "4821"}'
     output: '201 Created, Location: /wallets/1, {"id": 1, "owner": "Asha", "balance": 500}'
-    explanation: Secret fields pin, pin_hash, and internal_flags are excluded by WalletOut.
+    explanation: "The client sent a PIN, but the answer contains only the ID, the owner and the balance. `Location` is the address of the new wallet."
   - input: 'POST /wallets {"owner": "Asha", "opening_balance": -5, "pin": "4821"}'
     output: '422 Unprocessable Entity'
-    explanation: Field(ge=0) rejects negative opening balances during request validation.
+    explanation: "−5 is less than 0, and `Field(ge=0)` allows only 0 or more. So FastAPI answers with 422, and your code doesn't run."
   constraints:
-  - "POST /wallets answers 201 and a Location header that points at the new wallet"
-  - "A wallet response shows id, owner and balance; the PIN, its hash and the internal flags never appear in any response"
-  - "A negative opening balance, or a PIN that is not exactly four digits, is refused with 422"
-  - "An unknown wallet id answers 404"
+  - "POST /wallets answers with 201 and the header Location with the address of the new wallet"
+  - "An answer contains id, owner and balance. The PIN, its hash and the internal flags are never in an answer"
+  - "If the first balance is negative, or the PIN doesn't have exactly four digits, answer with 422"
+  - "For an unknown wallet, answer with 404"
 constraint_quiz:
   prompt: Why must `WalletOut` exclude `pin_hash` and `internal_flags` even if you return a `WalletInDB` dict?
   options:
@@ -85,9 +85,9 @@ starter_code: |
       return row
   # TODO-END core
 hints:
-- "Think about what you store and what the client should see. How many different shapes of a wallet do you need?"
-- "Keep one model for the stored record and a smaller one for what you return, and name the return model on the route so FastAPI filters on the way out. The Docs tab lists the route options."
-- "Give the balance and the PIN field limits so bad input is refused before your code runs. Set the Location header through a `Response` parameter, and give the POST route its own status code."
+  - "What do you store, and what should the client see? How many different models do you need for one wallet?"
+  - "Use one model for the stored data and a smaller one for the answer. If you name the smaller one in the decorator, FastAPI removes the other fields. The Docs tab shows the options."
+  - "Give the balance and the PIN limits with Field, so that wrong data is refused before your code runs. Set the header Location with a parameter of the type Response. The POST route needs its own status code."
 solution:
   code: |
     import hashlib
@@ -130,7 +130,8 @@ solution:
             raise HTTPException(404, detail="Wallet not found")
         return row
     # TODO-END core
-  explanation: "`WalletCreate` validates inbound input, `WalletInDB` holds the stored dict including `pin_hash` and `internal_flags`, and `response_model=WalletOut` filters both endpoints before JSON serialization."
+  explanation: |
+    There are three models. `WalletCreate` checks what the client sends. `WalletInDB` contains everything that is stored, also `pin_hash` and `internal_flags`. `WalletOut` contains only the ID, the owner and the balance. With `response_model=WalletOut`, FastAPI removes all other fields before it sends the answer.
   time: O(1)
   space: O(1)
 pitch_script: "I split the wallet schema into `WalletCreate` for input validation, `WalletInDB` for stored credentials, and a secret-free `WalletOut` for responses. Both routes enforce `response_model=WalletOut`, while `POST` sets 201 and the `Location` header through an injected `Response`."

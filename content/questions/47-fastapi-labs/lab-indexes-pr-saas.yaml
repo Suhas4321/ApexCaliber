@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three indexing anti-patterns in a multi-tenant SaaS PR: indexing a low-cardinality boolean column, wrapping an indexed column in lower(), and using a leading wildcard LIKE '%x'."
-  brute_force: "Checking only that GET /users/by-email returns the user row."
+  problem_it_solves: "Find three errors with an index: it is on a column that hardly helps, a function around the column makes it useless, and the search starts with a wildcard."
+  brute_force: "Check only that the right user is found. The answer is right, but the database reads the whole table each time."
   brute_force_complexity: "Forces full table scans across every tenant on both exact email lookup and prefix search."
-  key_insight: "Index (tenant_id, email), normalize email in Python instead of SQL lower(email), and replace LIKE '%x' with prefix range bounds (email >= :lo AND email < :hi)."
+  key_insight: "Create the index on (tenant_id, email). Convert the email to lowercase in Python and not with lower(email) in SQL. For the search, don't use LIKE '%x'. Use a range from the first to the last possible value: email >= :lo AND email < :hi."
   real_world: "Multi-tenant SaaS user directories looking up accounts by tenant and email."
 statement:
-  clean: |-
-    An AI-assisted pull request adds user lookup and search endpoints with an index to a multi-tenant SaaS API (illustrative). Read the diff, flag the risky lines, and patch the file so every query plan and lookup check passes.
+  clean: |
+    An API for many companies (an invented example) gets a user lookup by email, a search and an index. An index is a sorted structure that helps the database find rows without reading the whole table. The query plan shows if the database really uses it. An AI wrote this pull request. Read the changed lines, mark the risky ones, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: a SaaS user directory added an index yet still performed full table scans under load because of how the index and WHERE predicates were written.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /users/by-email?tenant_id=t1&email=Asha@Example.com'
     output: '200 OK [{"id": 1, "tenant_id": "t1", "email": "asha@example.com"}]'
-    explanation: Normalizing email before querying lets SQLite seek using idx_users_tenant_email.
+    explanation: "Python converts the email to `asha@example.com`. The query then compares it with the column directly, so the database can use the index."
   constraints:
-  - "The query plan for exact tenant + email lookup uses a covering index on (tenant_id, email)"
-  - "Both the exact email query and the prefix search query in /_plans execute as index seeks (SEARCH users USING) rather than table scans"
-  - "Case-insensitive exact lookup (Asha@Example.com) and prefix search (prefix=ash) return the matching rows"
+  - "The query for a company and an exact email uses a covering index on (tenant_id, email), so an index that contains all the needed columns"
+  - "Both query plans in /_plans show SEARCH users USING an index, so the database doesn't read the whole table"
+  - "The search for Asha@Example.com finds the user although it has uppercase letters, and prefix=ash finds the emails that start with ash"
 constraint_quiz:
   prompt: Why did `WHERE tenant_id = :tid AND lower(email) = :email` scan instead of seeking an index on `(tenant_id, email)`?
   options:
@@ -80,9 +80,9 @@ starter_code: |
           p2 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {PREFIX_SQL}"), params).fetchall())
       return {"email_seeks": "SEARCH users USING" in p1, "prefix_seeks": "SEARCH users USING" in p2}
 hints:
-- "Check the query plans in `/_plans` and compare the indexed columns and `WHERE` predicates against the constraints."
-- "Read the SQLAlchemy Indexes and Query Plans entries in the Docs tab."
-- "Create `idx_users_tenant_email` on `users (tenant_id, email)`, replace `lower(email) = :email` in `EMAIL_SQL` with `email = :email` (normalizing in Python), and replace `LIKE :pat` in `PREFIX_SQL` with `email >= :lo AND email < :hi` (where `hi` increments the last character of `lo`)."
+  - "Look at the query plans in /_plans. Which columns are in the index, and what does the WHERE part of the query do with them?"
+  - "Read about Indexes and Query Plans in the Docs tab."
+  - "Create idx_users_tenant_email on users (tenant_id, email). In EMAIL_SQL, write email = :email without lower(), and convert the value in Python. In PREFIX_SQL, replace LIKE :pat with email >= :lo AND email < :hi. For hi, take lo and increase its last character by one."
 solution:
   code: |
     from fastapi import FastAPI
@@ -121,7 +121,8 @@ solution:
             p1 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {EMAIL_SQL}"), params).fetchall())
             p2 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {PREFIX_SQL}"), params).fetchall())
         return {"email_seeks": "SEARCH users USING" in p1, "prefix_seeks": "SEARCH users USING" in p2}
-  explanation: "Indexing `(tenant_id, email)`, removing `lower(...)` from the indexed column in SQL, and replacing leading-wildcard `LIKE` with a half-open range (`>= :lo AND < :hi`) turns all lookups into covering index seeks."
+  explanation: |
+    An index on a true/false column divides the table into only two groups, so it hardly helps. An index on `(tenant_id, email)` goes directly to the right row. It is sorted by `email`, not by `lower(email)`, so a function in SQL makes it useless. And for a text that starts with `ash`, the database reads the range from `ash` to `asi`. With `%` at the beginning, it doesn't know where to start.
   time: O(log N)
   space: O(N)
 pitch_script: "I fixed three indexing mistakes in the SaaS PR: replaced the low-cardinality index on `(active)` with `(tenant_id, email)`, removed `lower(email)` from `EMAIL_SQL`, and replaced leading-wildcard `LIKE` with a prefix range `email >= :lo AND email < :hi` so every query executes as a covering index seek."

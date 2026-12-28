@@ -4,26 +4,24 @@ citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: How do backend data ingestion pipelines extract values from deeply nested third-party JSON payloads without
-    crashing on KeyError, IndexError, or TypeError? In production API payloads, intermediate objects are frequently None or
-    missing (e.g. data['user']['billing']['address']['city'] raises KeyError when billing is absent). A safe path resolver
-    navigates dot-delimited paths with default fallback.
-  brute_force: Writing deeply nested try-except KeyError blocks around every dictionary lookup across ETL scripts.
+  problem_it_solves: "You want one value that is deep inside a JSON reply, but some steps on the way may be missing. A function goes down step by step and returns a default value as soon as a step is not possible."
+  brute_force: "Write `data['user']['address']['city']` with `try` and `except` around it. You need this for every single value, and a real mistake in your code may be hidden too."
   brute_force_complexity: Bloated boilerplate code that obscures business transformation logic.
-  key_insight: Tokenizing dot-delimited path expressions and stepping iteratively through dicts and list indices safely returns
-    the default value upon any navigation failure.
+  key_insight: "Use one variable, `current`, for the place that you have reached. Before each step, check the type and if the step exists. So no error can happen, and the same loop works for every path."
   real_world: Lodash _.get in JavaScript, Glom in Python, and Kafka event stream payload transformations.
 statement:
-  clean: "Implement safe nested JSON navigation without KeyError or IndexError:\n`safe_resolve_path(self, data: dict | list,\
-    \ path: str, default: any = None) -> any`.\n\nInputs:\n- `data`: arbitrary nested dictionary or list\n- `path`: dot-delimited\
-    \ path string, supporting dictionary keys and list index numbers (e.g. `'user.profile.address.city'`, `'orders.0.items.1.name'`)\n\
-    - `default`: value returned if any key or index is missing or non-traversable (default `None`)\n\nNavigation Rules:\n\
-    1. If `path` is empty string `''`, return `data`.\n2. Split `path` by `'.'` to extract `tokens`.\n3. Iterate through `tokens`:\n\
-    \   - If current target is a `dict`:\n     - If `token` in `target`: advance `current = target[token]`.\n     - Otherwise:\
-    \ return `default`.\n   - If current target is a `list`:\n     - If `token.isdecimal()`:\n       `idx = int(token)`\n  \
-    \     - If `0 <= idx < len(target)`: advance `current = target[idx]`.\n       - Otherwise: return `default`.\n     - Otherwise:\
-    \ return `default`.\n   - If current target is neither `dict` nor `list` (e.g. `None`, `int`, `str`), and more tokens\
-    \ remain:\n     return `default`.\n4. Return the resolved final value."
+  clean: |
+    Write `safe_resolve_path(self, data: dict | list, path: str, default: any = None) -> any`. It reads one value from **nested JSON** (dictionaries and lists inside each other), and it never raises an error if something is missing.
+
+    `path` contains the steps with a period between them. A step is a key of a dictionary or an index of a list, for example `'user.profile.address.city'` or `'orders.0.items.1.name'`.
+
+    Go through the steps one by one:
+
+    - If you are in a dictionary, the step is a key. Go to its value. If the key doesn't exist, return `default`.
+    - If you are in a list, the step must be an index that contains only digits (`isdecimal()`). Go to this value. If it isn't a number or is too large, return `default`.
+    - If you are at another value, such as `None` or a string, and there are more steps, return `default`.
+
+    After the last step, return the value that you have reached. If `path` is empty, return `data`.
   oa_story: '**PayLoop Merchant Webhook — Polymorphic JSON Telemetry Extractor**
 
 
@@ -35,21 +33,21 @@ statement:
     Hardcoded dict lookups triggered frequent `KeyError: ''merchant''` unhandled exceptions in the ingestion worker. The platform
     team built a safe JSON path resolver to extract fields with fallback defaults. Implement this resolver.'
   trigger_keywords:
-  - safe nested JSON navigation without KeyError
+  - nested JSON
   - safe_resolve_path
-  - tokens
+  - path
   examples:
   - input: 'data = {''user'': {''profile'': {''address'': {''city'': ''Bengaluru''}}}}, path = ''user.profile.address.city'',
       default = ''N/A'''
     output: '''Bengaluru'''
-    explanation: Traverses 4 nested dictionary levels to retrieve city.
+    explanation: "Four steps, and each key exists: user, profile, address, city. The last value is Bengaluru."
   - input: 'data = {''items'': [{''id'': ''item1''}, {''id'': ''item2''}]}, path = ''items.1.id'', default = None'
     output: '''item2'''
-    explanation: Traverses list index 1 and dictionary key id.
+    explanation: "items is a list, so the step 1 is an index and gives the second value. There, the key id has the value item2."
   constraints:
-  - path is a string of dot-separated tokens; on a list, a token that is not a decimal index (such as `-1` or `x`) returns
-    default
-  - default can be any value
+  - "path is a string of dot-separated tokens (the steps, with a period between them)"
+  - "In a list, a step that is not a number with only digits (such as -1 or x) returns default"
+  - "default can be any value"
 constraint_quiz:
   prompt: What should the safe path resolver return if an intermediate value in the path is None?
   options:
@@ -222,9 +220,9 @@ drills:
     \ lst[idx]\n        return default\n"
   hint: Verify token.isdecimal() and bound checks.
 hints:
-- Return data immediately if path is empty.
-- Iterate tokens from path.split('.').
-- Handle isinstance(current, dict) and isinstance(current, list); return default on lookup failure.
+  - "What do you have to check before a step if you are in a dictionary? What if you are in a list?"
+  - "`path.split(\".\")` gives you the steps. `isinstance(current, dict)` and `isinstance(current, list)` tell you where you are."
+  - "In a dictionary: `if token in current`. In a list: `if token.isdecimal()` and `int(token) < len(current)`. In all other cases, `return default`. After the loop, return `current`."
 solution:
   code: "class Solution:\n    def safe_resolve_path(self, data: dict | list, path: str, default: any = None) -> any:\n   \
     \     if not path:\n            return data\n            \n        tokens = path.split(\".\")\n        current = data\n\
@@ -234,8 +232,12 @@ solution:
     \             if 0 <= idx < len(current):\n                        current = current[idx]\n                    else:\n\
     \                        return default\n                else:\n                    return default\n            else:\n\
     \                return default\n                \n        return current\n"
-  explanation: Traverses nested collections iteratively, checking types and bounds at every step to prevent KeyError or IndexError
-    crashes.
+  explanation: |
+    `current` starts with the whole data, and each step replaces it with the value one level deeper.
+
+    In a dictionary, the code checks if the key exists. In a list, it checks if the step is a number and smaller than the length. If a check fails, the function returns `default` immediately.
+
+    A value such as 0 or an empty string is a real value. The code only checks if the step exists, so these values are returned and not replaced.
   time: O(T) where T is the number of tokens in the path
   space: O(T) to store parsed path tokens
 pitch_script: '**(Clarify)** "We need to safely navigate deep nested JSON trees supporting dot-separated dictionary keys and

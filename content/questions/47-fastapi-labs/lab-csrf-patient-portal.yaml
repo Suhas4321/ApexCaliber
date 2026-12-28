@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Protect cookie-authenticated patient appointment mutations with session-bound constant-time CSRF checks and HTTP response security headers."
-  brute_force: "Accepting cookie-authenticated state changes with no CSRF header check or comparing unbound tokens with ==."
+  problem_it_solves: "Make sure that a request really comes from your own page and not from another website that uses the cookie of the user."
+  brute_force: "Accept each request that has the right cookie. Or only compare the token in the cookie with the token in the header: an attacker who can set a cookie can make both the same."
   brute_force_complexity: "Allows third-party forms or injected cookies to mutate patient records silently and omits clickjacking/MIME guards."
-  key_insight: "Verify session cookie (`401`), compare both `csrf_token` cookie and `X-CSRF-Token` header against `SESSIONS[session_id]['csrf']` using `hmac.compare_digest` (`403`), and emit `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` on responses."
+  key_insight: "First check the login and answer with 401 if it is missing. Then compare the CSRF cookie and the header X-CSRF-Token with the value that the server has stored for this login. Use hmac.compare_digest, and answer with 403 if one is different. A middleware adds the two headers to every answer."
   real_world: "Healthcare patient portals blocking forged appointment cancellations and clickjacking frames."
 statement:
-  clean: |-
-    A healthcare patient portal (illustrative) authenticates patients with `session_id` cookies backed by `SESSIONS`. Fill in the `core` slot to guard appointment creation (`POST /appointments`) with session-bound CSRF validation and attach defensive browser security headers to responses.
+  clean: |
+    In a patient portal (an invented example), a cookie called `session_id` shows who is logged in. The browser sends this cookie automatically, even if another website starts the request. An attacker can use this, and the attack is called CSRF. In the `core` slot, protect `POST /appointments` with a CSRF token, a secret value that belongs to the login and that another website can't know. Also add two headers to every answer that protect the browser.
   oa_story: |-
     Illustrative incident: a patient logged into a medical clinic portal opened an external blog page whose hidden form submitted a request to change emergency contacts because the backend relied solely on the browser session cookie.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /appointments with Cookie: session_id=s-pat; csrf_token=csrf-pat-1 and header X-CSRF-Token: csrf-pat-1'
     output: '201 Created with X-Content-Type-Options: nosniff and X-Frame-Options: DENY'
-    explanation: Valid session-bound CSRF header and cookie match succeeds and emits security headers.
+    explanation: "The cookie and the header both contain the token that belongs to the login `s-pat`. So the appointment is created, and the answer has both headers."
   - input: 'POST /appointments with mismatched or unbound forged token pair'
     output: '403 Forbidden'
-    explanation: Tokens not matching the caller's active session entry are rejected cleanly.
+    explanation: "The two tokens are different, or they don't belong to this login. So the answer is 403."
   constraints:
-  - "Missing or unknown session_id cookie returns 401"
-  - "Missing, mismatched, or session-unbound X-CSRF-Token header or csrf_token cookie returns 403"
-  - "Valid POST /appointments returns 201 with appointment data (doctor, slot, patient)"
-  - "Every response includes X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
+  - "If the cookie session_id is missing or unknown, answer with 401"
+  - "If the header X-CSRF-Token or the cookie csrf_token is missing, different, or doesn't belong to this login, answer with 403"
+  - "A correct POST /appointments answers with 201 and the appointment (doctor, slot, patient)"
+  - "Every answer contains X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
 constraint_quiz:
   prompt: Why must `POST /appointments` check `X-CSRF-Token` against `SESSIONS[session_id]["csrf"]` rather than only checking header == cookie?
   options:
@@ -72,9 +72,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check four cases on mutation requests: no session, missing CSRF header, forged matching cookie+header pair unrelated to the session, and valid session-bound match."
-- "Verify both the header and cookie against the caller's server session using constant-time comparison, and attach response framing and MIME headers globally; check the Docs tab."
-- "Add `@app.middleware(\"http\")` setting `resp.headers[\"X-Content-Type-Options\"] = \"nosniff\"` and `resp.headers[\"X-Frame-Options\"] = \"DENY\"`, and in `@app.post(\"/appointments\", status_code=201)` validate `sess = SESSIONS.get(session_id or \"\")` (`401`) plus `hmac.compare_digest(x_csrf_token, sess[\"csrf\"]) and hmac.compare_digest(csrf_token, sess[\"csrf\"])` (`403`)."
+  - "Go through four cases: no login, no CSRF header, a cookie and a header that are equal but don't belong to this login, and the correct token."
+  - "Compare both values with the one in SESSIONS and not only with each other. Set the two headers in a middleware, so that every answer gets them. See the Docs tab."
+  - "Write a middleware that sets X-Content-Type-Options to nosniff and X-Frame-Options to DENY. In POST /appointments (201), read the login with SESSIONS.get(session_id or \"\") and raise 401 if it is missing. Then compare x_csrf_token and csrf_token with sess[\"csrf\"], both with hmac.compare_digest, and raise 403 if one doesn't fit."
 solution:
   code: |
     import hmac
@@ -124,7 +124,8 @@ solution:
         APPOINTMENTS.append(appt)
         return appt
     # TODO-END core
-  explanation: "Comparing both `X-CSRF-Token` and `csrf_token` against `SESSIONS[session_id]['csrf']` in constant time blocks forged and cross-session tokens while middleware enforces framing and MIME security headers."
+  explanation: |
+    Another website can start a request, and the browser adds the cookie. But this website doesn't know the token that the server stored for this login in `SESSIONS`. So its request fails with `403`. `hmac.compare_digest` always needs about the same time, so nobody can guess the token by measuring. `nosniff` stops the browser from guessing the type of a file, and `DENY` stops other pages from showing yours in a frame.
   time: O(1)
   space: O(1)
 pitch_script: "I protected the patient portal by checking both `X-CSRF-Token` and `csrf_token` against the caller's server `SESSIONS[session_id]['csrf']` via `hmac.compare_digest` (`403` on mismatch/unbound) and attaching `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` in HTTP middleware."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three async-job PR flaws in a data export service: running slow rendering synchronously inside POST, returning 200 OK instead of 202 Accepted without Location, and leaving the status resource broken/missing."
-  brute_force: "Checking only that POST /exports returns HTTP 2xx with a body."
+  problem_it_solves: "Find three errors: the slow work runs inside the POST request, the answer has status 200 and no address for the status, and the route for the status doesn't work."
+  brute_force: "Test only that POST /exports answers with a status that starts with 2."
   brute_force_complexity: "Holds HTTP connections open through heavy exports, breaks proxy timeouts, and prevents clients from polling job status cleanly."
-  key_insight: "Persist `pending` job, push onto `PENDING_QUEUE`, return `202` with `Location: /exports/{jid}` immediately, and expose `GET /exports/{jid}`."
+  key_insight: "Save the job with the status pending, put its ID into PENDING_QUEUE, and answer immediately with 202. The header Location tells the client where it can ask for the status: /exports/{jid}. The route GET /exports/{jid} returns this status."
   real_world: "SaaS CSV/archive bulk export services."
 statement:
-  clean: |-
-    An AI-assisted pull request adds bulk CSV export handling to a data export service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A data export service (an invented example) creates large files. An AI wrote a pull request for the bulk CSV export, so for files with very many rows. Creating such a file is slow, so it should happen in the background. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: enterprise bulk exports blocked API pods, answered `200 OK` without a `Location` header, and left polling clients hitting dead endpoints.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /exports {"dataset": "users"} -> GET /exports/exp-1 -> POST /_test/drain -> GET /exports/exp-1'
     output: 'POST returns 202 + Location: /exports/exp-1 (status: pending); GET tracks pending -> done cleanly'
-    explanation: Async queue + 202 + Location keeps exports non-blocking and pollable.
+    explanation: "The job is `pending` at first. `/_test/drain` does the work of the background worker, and after that, the status is `done`."
   constraints:
-  - "POST /exports returns 202 immediately with status 'pending' and a Location header pointing to /exports/{job_id}"
-  - "GET /exports/{job_id} reports 'pending' before drain and 'done' after /_test/drain completes"
-  - "Unknown export jobs return 404 cleanly"
+  - "POST /exports answers immediately with 202, the status 'pending', and the header Location with /exports/{job_id}"
+  - "GET /exports/{job_id} returns 'pending' first. After /_test/drain has done the waiting jobs, it returns 'done'"
+  - "For an unknown job, answer with 404"
 constraint_quiz:
   prompt: Why was running `render_csv(jid)` inside `POST /exports` wrong even when `/exports` returned valid data?
   options:
@@ -84,9 +84,9 @@ starter_code: |
   def get_export(jid: str):
       raise HTTPException(404, detail="status polling disabled")
 hints:
-- "Run each constraint as a request and note which one the diff would break."
-- "Decouple HTTP response creation from job execution using the background queue and expose the status polling route; check the Docs tab."
-- "Change `@app.post(\"/exports\", status_code=202)`, push `jid` to `PENDING_QUEUE` instead of calling `render_csv(jid)` inline, set `response.headers[\"Location\"] = f\"/exports/{jid}\"`, and return `EXPORTS.get(jid)` (raising `404` if missing) in `get_export`."
+  - "Send each rule as a request in your mind, and note which ones this code would break."
+  - "The answer must not wait for the work. Put the job into the queue, and give the client a route where it can ask for the status. See the Docs tab."
+  - "Set status_code=202 in the decorator of POST /exports. Put jid into PENDING_QUEUE and don't call render_csv(jid) there. Set the header Location to /exports/{jid}. In get_export, return the job from EXPORTS, or raise 404 if it is missing."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException, Response
@@ -132,7 +132,8 @@ solution:
         if not job:
             raise HTTPException(404, detail="export job not found")
         return dict(job)
-  explanation: "Returning `202` + `Location` after queueing `jid` to `PENDING_QUEUE` and enabling `GET /exports/{jid}` moves export rendering off the HTTP worker cleanly."
+  explanation: |
+    Before, the client had to wait until the whole file was ready. Now the route only saves the job, puts its ID into `PENDING_QUEUE`, and answers with `202` ("accepted, but not finished"). The header `Location` contains the address for the status, and `GET /exports/{jid}` returns it.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three async-job flaws in the data export PR: replaced synchronous inline `render_csv(jid)` with queueing to `PENDING_QUEUE`, changed status `200` to `202` with `Location: /exports/{jid}`, and implemented `GET /exports/{jid}` status lookup."

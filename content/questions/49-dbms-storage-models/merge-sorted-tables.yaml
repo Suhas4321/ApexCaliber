@@ -4,27 +4,25 @@ citadel_id: sql_dbms
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: A write-heavy store keeps writing small sorted files. After a while a read must check
-    dozens of files, and old values and deleted keys still take space. The store has to combine files
-    into fewer, larger ones without losing the newest value of any key.
-  brute_force: Load every entry of every file into one dictionary, newest file last, then sort the keys.
-    It works, but it needs all the data in memory at once.
+  problem_it_solves: "An LSM tree writes a new sorted file again and again. After some time, there are many files, and old values and deleted keys still need space. So the files are combined into one. This is called **compaction**."
+  brute_force: "Load all entries into a dictionary, first the oldest file and then the newer ones, and sort the keys at the end. This works, but all data must fit in memory at the same time."
   brute_force_complexity: O(N log N) time and O(N) extra memory for N entries.
-  key_insight: Each file is already sorted, so a k-way merge walks all files together in key order and
-    holds only one entry per file. When the same key appears in several files, the newest file's entry
-    is the one that counts.
+  key_insight: |-
+    Each file is already sorted. So go through all of them at the same time and always take the smallest key. For this, only one entry per file must be in memory.
+
+    If the same key is in several files, the entry of the newest file counts, and the others are skipped.
   real_world: Compaction in LSM-tree stores such as Cassandra and RocksDB merges sorted files this way.
 statement:
   clean: |
-    Implement a compaction step for a log-structured store:
-    `merge_sstables(tables: list, drop_tombstones: bool) -> list`.
+    Combine several sorted files of an LSM tree into one. In this task, a file is called a table. Write `merge_sstables(tables, drop_tombstones)`.
 
-    `tables` is a list of sorted tables, **newest first**. Each table is a list of `[key, value]` pairs sorted by key, with no repeated key inside one table. A value of `null` (`None`) marks a deleted key.
+    `tables` is a list of tables, **newest first**. Each table contains pairs `[key, value]`, sorted by the key. Inside one table, each key appears only once. If the value is `None`, the key was deleted. Such an entry is called a tombstone.
 
-    Return one merged table:
-    - sorted by key, with one entry per key;
-    - for a key that appears in several tables, the entry from the newest table is the one kept;
-    - if `drop_tombstones` is `true`, a key whose kept entry is `null` is left out of the result. If it is `false`, that entry stays.
+    Return one sorted table:
+
+    - Each key appears only once.
+    - If a key is in several tables, keep the entry of the newest one.
+    - If `drop_tombstones` is `True`, leave out deleted keys. If it is `False`, keep them with the value `None`.
   oa_story: |
     **Storage team ticket: compact the event store**
 
@@ -39,10 +37,10 @@ statement:
   - input: tables = [[['a', None], ['b', 20], ['d', 4]], [['a', 1], ['b', 2], ['c', 3]]], drop_tombstones
       = True
     output: '[[''b'', 20], [''c'', 3], [''d'', 4]]'
-    explanation: The newest table deletes a and rewrites b. Older c stays, d is new.
+    explanation: "a was deleted in the newest table, so it is left out. b has the newer value 20. c is only in the older table, and d is only in the newer one."
   - input: the same tables, drop_tombstones = False
     output: '[[''a'', None], [''b'', 20], [''c'', 3], [''d'', 4]]'
-    explanation: The deletion marker for a is kept.
+    explanation: "Here the tombstone of a is kept."
   constraints:
   - 0 <= len(tables) <= 20
   - each table has at most 1,000 entries
@@ -176,10 +174,9 @@ tests:
     - 7
 visualize_test: 0
 hints:
-- Handle the case with no tables first.
-- Walk all tables together in key order. When a key shows up again, ignore the later (older) copy.
-- 'One way: tag each entry with its table number, merge with `heapq.merge`, and skip an entry if its key
-  equals the previous key.'
+  - "Which entry of a key counts if it is in several tables? Remember that the newest table comes first."
+  - "Go through all tables at the same time, sorted by the key. For equal keys, the entry of the newest table must come first. Skip all further entries with the same key."
+  - "Give each entry the number of its table: `(key, table number, value)`. `heapq.merge` then returns all entries in the correct order. Skip an entry if its key is the same as the last one."
 solution:
   code: |
     import heapq
@@ -201,9 +198,19 @@ solution:
                     continue
                 merged.append([key, value])
             return merged
-  explanation: Each table is tagged with its age (0 is newest). `heapq.merge` yields entries in key order,
-    and for equal keys the smaller age comes first. The first entry seen for a key is the newest, so later
-    copies are skipped. A deletion marker is dropped only when `drop_tombstones` is true.
+  explanation: |
+    Each entry gets the number of its table, and 0 is the newest one. `heapq.merge` returns the entries sorted by the key and then by this number:
+
+    - (a, 0, None), (a, 1, 1)
+    - (b, 0, 20), (b, 1, 2)
+    - (c, 1, 3)
+    - (d, 0, 4)
+
+    The first entry of each key is the newest one, so it counts. The second one is skipped.
+
+    With `drop_tombstones`, a is left out, but its older entry must still be skipped. So remember the key first, and only then check the value.
+
+    You may leave out tombstones only if no older file exists. If not, an old value there would become visible again.
   time: O(N log k) for N entries and k tables
   space: O(k) working memory plus the output
   brute_force_code: |

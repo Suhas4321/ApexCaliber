@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch replica read defects in a social feed PR: rotating readers violating monotonic reads, ignoring min_pos, and missing leader fallback."
-  brute_force: "Testing a single follower read after full replication without lag or sequential multi-read checks."
+  problem_it_solves: "Find three errors: each request reads from another follower, the position from the client is ignored, and the leader isn't asked if a follower is behind."
+  brute_force: "Wait until all followers have copied everything, and then read once. All three errors need a follower that is behind."
   brute_force_complexity: "Flashes old posts right after publish and jumps backward from newer follower states to stale followers."
-  key_insight: "Route reads to sticky `via='follower', follower='f1'` with `min_position=min_pos` and `fallback='leader'`."
+  key_insight: "Always read from the same follower, f1. Pass on the position with min_position=min_pos. If the follower is behind, use fallback='leader'."
   real_world: "Social media timelines and status feeds served across read replicas."
 statement:
-  clean: |-
-    An AI-assisted pull request wires replicated reads for a social media feed endpoint (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A social media app shows the posts of its users (an invented example). The data is replicated: the leader accepts the changes, and the followers copy them a little later. An AI wrote a pull request that reads from the followers. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: users editing a bio post saw their updated text appear, then disappear on the next refresh, and vanish right after saving.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /posts/maya {"text": "launch"} then GET /posts/maya?min_pos=1 while f1 trails'
     output: 'GET returns node: "leader", stale: false, text: "launch"'
-    explanation: Lagging reads carrying min_pos fall back to leader until followers replay the edit.
+    explanation: "The post has position 1, but `f1` isn't there yet. So the leader answers, and the new post is visible."
   constraints:
-  - "A read carrying min_pos right after a post edit returns the fresh post even while followers lag"
-  - "Consecutive reads without min_pos stay monotonic and never jump backward to an older replica"
-  - "Missing user posts return 404"
+  - "Directly after a change, a GET with min_pos returns the new post, even if the followers are behind"
+  - "Several GET requests without min_pos never return an older version than the one before"
+  - "If a user has no post, answer with 404"
 constraint_quiz:
   prompt: Why did two consecutive `GET /posts/maya` requests jump from position `2` (`v2`) back to position `0` (`draft`)?
   options:
@@ -80,9 +80,9 @@ starter_code: |
           "stale": got["stale"],
       }
 hints:
-- "Run both the immediate post-write check and the repeated-refresh check to see which node answers each read."
-- "Consider why round-robin replica selection breaks monotonic order and what fallback policy is required when a replica is behind a token; see the Docs tab."
-- "Route reads cleanly with `via=\"follower\", follower=\"f1\"`, forward `min_position=min_pos`, and switch fallback to `\"leader\"`."
+  - "Read directly after saving, and then load the page several times. Which server answers each time?"
+  - "Two followers can be at different positions. What does the user see if every request uses another one? And who should answer if a follower is behind? See the Docs tab."
+  - "Use via=\"follower\" and follower=\"f1\", pass on min_position=min_pos, and change fallback to \"leader\"."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -120,7 +120,8 @@ solution:
             "position": got["position"],
             "stale": got["stale"],
         }
-  explanation: "Pinning `via='follower', follower='f1'` ensures monotonic reads, while forwarding `min_position=min_pos` and `fallback='leader'` prevents stale post-write reads."
+  explanation: |
+    One follower can be further behind than the other. If the requests change between them, a post can appear and disappear again. With the same follower each time, the data only becomes newer. Developers call this **monotonic reads**. `min_position` and `fallback='leader'` make sure that users see their own post immediately.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three replication read issues in the social feed PR: replaced `via='auto'` rotation with sticky `follower='f1'` for monotonic reads, wired `min_position=min_pos` instead of `None`, and changed `fallback='none'` to `'leader'` so fresh writes never vanish."

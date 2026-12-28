@@ -4,22 +4,37 @@ citadel_id: sql_dbms
 brick_layer: 3
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: How do financial analytics platforms calculate cumulative annual revenue and month-over-month (MoM) growth
-    rates in a single SQL query? Window functions (`SUM() OVER (...)` and `LAG() OVER (...)`) compute running totals and inspect
-    previous row values across ordered time intervals without self-joins or nested loops.
-  brute_force: Self-joining a sales table with itself on `t1.month = t2.month + 1`, resulting in quadratic O(N^2) complexity.
+  problem_it_solves: "A report should show three things for each month: the revenue, the total since the first month, and the change compared with the month before. For this, each row needs values from other rows."
+  brute_force: "Join the table with itself, so that each month meets all earlier ones. For N months, this creates about N × N / 2 pairs of rows."
   brute_force_complexity: O(N^2) Cartesian join that chokes on time-series data.
-  key_insight: '`LAG(revenue, 1) OVER (ORDER BY month)` accesses the previous month''s revenue in O(1) time during the window
-    scan, enabling direct MoM percentage growth calculation.'
+  key_insight: |-
+    Two window functions are enough:
+
+    - `SUM(revenue) OVER (ORDER BY month)` adds up all revenues up to this month (**running total**).
+    - `LAG(revenue) OVER (ORDER BY month)` returns the revenue of the month before.
+
+    The change in percent is (new - old) × 100 / old. From 10,000 to 12,000: 2,000 × 100 / 10,000 = 20 percent.
   real_world: SaaS Gross Merchandise Value (GMV) dashboards, Stripe financial reports, and e-commerce growth metrics.
 statement:
-  clean: "Write an analytical SQL query to calculate running total and month-over-month (MoM) revenue growth.\n\nTable schema:\n\
-    ```sql\nCREATE TABLE MonthlyRevenue (\n    month TEXT PRIMARY KEY,\n    revenue INTEGER\n);\n```\n\nCompute for each month:\n\
-    - `month`: calendar month string (e.g. `'2026-01'`)\n- `revenue`: revenue for that month\n- `running_total`: cumulative\
-    \ sum of revenue up to and including current month (`SUM(revenue) OVER (ORDER BY month)`)\n- `prev_month_revenue`: revenue\
-    \ from preceding month (`LAG(revenue, 1) OVER (ORDER BY month)`), or `NULL` for the first month\n- `mom_growth_pct`: percentage\
-    \ growth calculated as:\n  `ROUND(((revenue - prev_month_revenue) * 100.0 / prev_month_revenue), 2)`, or `NULL` for the\
-    \ first month\n\nOrder by `month` ascending."
+  clean: |
+    Calculate the running total and month-over-month (MoM) growth of the revenue. Month over month means: compared with the month before.
+
+    ```sql
+    CREATE TABLE MonthlyRevenue (
+        month TEXT PRIMARY KEY,
+        revenue INTEGER
+    );
+    ```
+
+    Return these columns for each month:
+
+    - `month`: such as `'2026-01'`.
+    - `revenue`: the revenue of this month.
+    - `running_total`: the sum of all revenues from the first month up to this one.
+    - `prev_month_revenue`: the revenue of the month before. For the first month, it is `NULL`.
+    - `mom_growth_pct`: the change in percent, rounded to 2 decimal places: `(revenue - prev_month_revenue) * 100.0 / prev_month_revenue`. For the first month, it is `NULL`.
+
+    Sort by `month`.
   oa_story: '**SwiftCart Finance Analytics — Executive Revenue Dashboard**
 
 
@@ -36,7 +51,7 @@ statement:
   examples:
   - input: 'MonthlyRevenue: [(''2026-01'', 10000), (''2026-02'', 12000)]'
     output: '[(''2026-01'', 10000, 10000, None, None), (''2026-02'', 12000, 22000, 10000, 20.0)]'
-    explanation: Month 1 has running total 10000, prev None, MoM None. Month 2 has running total 22000, prev 10000, MoM 20.0%.
+    explanation: "For February, the total is 10000 + 12000 = 22000. The change is (12000 - 10000) × 100 / 10000 = 20 percent. January has no month before it."
   constraints:
   - 1 <= len(MonthlyRevenue) <= 120
   - month format is YYYY-MM
@@ -182,34 +197,19 @@ drills:
     '
   hint: Use 100.0 to prevent integer truncation.
 hints:
-- Use `SUM(revenue) OVER (ORDER BY month)` to calculate the cumulative running total.
-- Use `LAG(revenue, 1) OVER (ORDER BY month)` to look back at the previous month's value.
-- '| # Pseudocode Blueprint
-
-  | SELECT
-
-  |     month,
-
-  |     revenue,
-
-  |     SUM(revenue) OVER (ORDER BY month) AS running_total,
-
-  |     LAG(revenue, 1) OVER (ORDER BY month) AS prev_month_revenue,
-
-  |     ROUND(((revenue - LAG(revenue, 1) OVER (ORDER BY month)) * 100.0 /
-
-  |            LAG(revenue, 1) OVER (ORDER BY month)), 2) AS mom_growth_pct
-
-  | FROM MonthlyRevenue
-
-  | ORDER BY month;'
+  - "For the total, use `SUM(revenue)` as a window function with `ORDER BY month`."
+  - "`LAG(revenue, 1) OVER (ORDER BY month)` returns the revenue of the month before."
+  - "The change is `ROUND((revenue - LAG(...)) * 100.0 / LAG(...), 2)`. Write `100.0` and not `100`, so that SQLite doesn't cut off the decimal places."
 solution:
   code: "SELECT\n    month,\n    revenue,\n    SUM(revenue) OVER (ORDER BY month) AS running_total,\n    LAG(revenue, 1) OVER\
     \ (ORDER BY month) AS prev_month_revenue,\n    ROUND(((revenue - LAG(revenue, 1) OVER (ORDER BY month)) * 100.0 / LAG(revenue,\
     \ 1) OVER (ORDER BY month)), 2) AS mom_growth_pct\nFROM MonthlyRevenue\nORDER BY month;\n"
-  explanation: Window functions evaluate running aggregates in a single sequential pass. `SUM() OVER (ORDER BY month)` aggregates
-    all prior rows to compute cumulative revenue. `LAG(revenue, 1) OVER (ORDER BY month)` retrieves the previous row's value,
-    enabling direct calculation of month-over-month growth with float precision.
+  explanation: |
+    - `SUM(revenue) OVER (ORDER BY month)` adds up all rows from the first month up to the current one.
+    - `LAG(revenue, 1)` returns the value of the row before. For the first month, there is none, so the result is `NULL`.
+    - If you calculate with `NULL`, the result is also `NULL`. So the change in the first month is `NULL` without a special case.
+
+    With `100.0`, SQLite calculates with decimal numbers. With only whole numbers, it would cut off everything after the decimal point.
   time: O(N log N) sorting by month
   space: O(N) for window frame evaluation
 pitch_script: '**(Clarify)** "We need to calculate cumulative running totals and month-over-month revenue growth percentage

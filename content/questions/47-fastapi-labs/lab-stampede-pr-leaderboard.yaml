@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch two stampede bugs in a gaming leaderboard PR: missing single-flight lock on concurrent cold misses and missing TTL jitter causing simultaneous key expiry."
-  brute_force: "Testing only one sequential GET /leaderboards/chess request."
+  problem_it_solves: "Find two errors: if a copy is missing, all requests calculate it at the same time, and all copies expire at the same moment."
+  brute_force: "Send one GET /leaderboards/chess after the other. The errors need many requests at the same moment."
   brute_force_complexity: "Fires 10 duplicate expensive leaderboard loads under bursts and expires every warm game board on the exact same second."
-  key_insight: "Guard misses with `r.set(lock_k, '1', nx=True, ex=10)` so only 1 caller executes `load_board`, and pass `ttl_for(game)` jittered expiry instead of fixed `BASE_TTL`."
+  key_insight: "Use a lock with SET, nx=True and ex=10, so that only one request calls load_board. The others wait for the copy. Use ttl_for(game) as the lifetime and not the fixed BASE_TTL."
   real_world: "Multiplayer gaming leaderboards refreshing high-read rankings without cascading DB overloads."
 statement:
-  clean: |-
-    An AI-assisted pull request caches rankings for a gaming leaderboard service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A gaming leaderboard shows the best players of each game (an invented example). Calculating the rankings is slow, so an AI wrote a pull request that keeps copies in Redis. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: after warming several game boards together, all boards expired on the exact same second while concurrent player refreshes hammered the ranking query ten times per miss.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: '10 concurrent GET /leaderboards/chess requests'
     output: 'All 10 return 200 OK; metrics:loads:chess == 1'
-    explanation: Single-flight locking collapses parallel misses into one ranking computation.
+    explanation: "One request gets the lock and calculates the ranking. The other 9 read the copy, so `metrics:loads:chess` is 1."
   constraints:
-  - "Ten concurrent cold GET /leaderboards/{game} calls trigger only 1 load_board execution"
-  - "Warm leaderboards use staggered TTLs via ttl_for(game) so not all games expire together right after 62s"
-  - "Missing games still return 404 cleanly"
+  - "If 10 requests for the same game arrive and there is no copy, load_board runs only once"
+  - "The lifetimes come from ttl_for(game), so after 62 seconds, not all copies have expired together"
+  - "For a missing game, answer with 404"
 constraint_quiz:
   prompt: "Why did `metrics:loads:chess` equal `10` under `concurrent: 10` in the broken PR?"
   options:
@@ -81,9 +81,9 @@ starter_code: |
       await r.set(cache_k, json.dumps(payload), ex=BASE_TTL)
       return payload
 hints:
-- "Run each constraint against the diff and watch what the cache and the loader do."
-- "Coalesce concurrent misses so only one worker queries the underlying source while others wait and read the populated cache, and vary cache lifetimes with jitter; see the Docs tab."
-- "Wrap misses with a loop acquiring `await r.set(f\"lock:lb:{game}\", \"1\", nx=True, ex=10)` (deleting it in `finally:`) and waiters polling `r.get(cache_k)` after `asyncio.sleep(0)`, and swap `ex=BASE_TTL` for `ex=ttl_for(game)`."
+  - "Go through each rule with this code. What do the cache and the function load_board do?"
+  - "Only one request should calculate the ranking, and the others wait for the copy. And give the copies slightly different lifetimes. See the Docs tab."
+  - "Get the lock with await r.set(f\"lock:lb:{game}\", \"1\", nx=True, ex=10), and delete it in finally. The others read the copy again and again, with asyncio.sleep(0) in between. Replace ex=BASE_TTL with ex=ttl_for(game)."
 solution:
   code: |
     import asyncio
@@ -136,7 +136,8 @@ solution:
             if cached is not None:
                 return json.loads(cached)
         raise HTTPException(503, detail="leaderboard warmup timeout")
-  explanation: "Adding a `SET NX EX` single-flight loop reduces concurrent miss loads from 10 to 1, and passing `ex=ttl_for(game)` avoids herd expiration."
+  explanation: |
+    Ten requests found no copy, so all ten calculated the same ranking. This is called a **cache stampede**. With the lock, only one of them does the work. With `ttl_for(game)`, each copy gets a slightly different lifetime, so the rankings of all games don't have to be calculated again at the same moment.
   time: O(1)
   space: O(1)
 pitch_script: "I caught two cache-stampede flaws in the leaderboard PR: wrapped `load_board` in a `SET NX EX` single-flight lock so 10 concurrent misses fire 1 load instead of 10, and replaced fixed `ex=BASE_TTL` with `ex=ttl_for(game)` so boards stagger expiration cleanly."

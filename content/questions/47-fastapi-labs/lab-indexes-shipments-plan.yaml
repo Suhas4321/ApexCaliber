@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Design a composite covering index on shipments(carrier, status, updated_at) so summary queries run as a covering index scan with no table heap reads or temp sort."
-  brute_force: "Scanning the full shipments table without an index and sorting results in memory."
+  problem_it_solves: "Choose the columns of an index and their order, so that a query needs only the index."
+  brute_force: "Read all rows, keep the right ones, and sort them. With a few rows, this is fast, but the time grows with the table."
   brute_force_complexity: "Reads every row in the table and adds a temporary B-tree sort on every query."
-  key_insight: "Create idx_shipments_csu ON shipments (carrier, status, updated_at) matching equality columns before the ORDER BY column, and select only indexed columns in the summary route."
+  key_insight: "Create the index idx_shipments_csu on (carrier, status, updated_at). First come the columns that are compared with =, and then the column for sorting. The summary selects only columns that are in the index."
   real_world: "Logistics status dashboards querying active shipments by carrier and state ordered by latest update."
 statement:
-  clean: |-
-    A logistics shipments table (illustrative) holds `(id, carrier, status, updated_at, weight_kg)` with no secondary index yet. Fill in the `core` slot to add the right composite index and implement `GET /shipments/summary` and `GET /shipments/lookup` so the summary query resolves straight from the index without visiting the table or sorting.
+  clean: |
+    A logistics company has a shipments table with the columns `(id, carrier, status, updated_at, weight_kg)` (an invented example). It has no index yet, so each search reads the whole table. In the `core` slot, create the right composite index (one index on several columns), and write the routes `GET /shipments/summary` and `GET /shipments/lookup`. The summary must get everything from the index, without reading the table and without sorting.
   oa_story: |-
     Illustrative scenario: a logistics tracking board ran full table scans and temporary sorts on every dashboard refresh because no composite index existed for `(carrier, status, updated_at)`.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /shipments/summary?carrier=fast&status=in_transit'
     output: '200 OK [{"carrier": "fast", "status": "in_transit", "updated_at": "..."}]'
-    explanation: SQLite EXPLAIN QUERY PLAN executes SEARCH shipments USING COVERING INDEX idx_shipments_csu.
+    explanation: "`EXPLAIN QUERY PLAN` shows how SQLite does the search. Here, it uses only the index."
   - input: 'GET /shipments/lookup?carrier=fast&status=in_transit'
     output: '200 OK [{"id": 1, "weight_kg": 12}]'
-    explanation: Non-covering lookup still uses idx_shipments_csu on the leftmost prefix (carrier, status).
+    explanation: "`weight_kg` is not in the index. So SQLite finds the rows with the index and reads the weight from the table."
   constraints:
-  - "The summary query plan uses a covering index (USING COVERING INDEX idx_shipments_csu) with no TEMP B-TREE sort"
-  - "The lookup query plan seeks via idx_shipments_csu on (carrier, status)"
-  - "GET /shipments/summary returns matching {carrier, status, updated_at} rows ordered by updated_at"
-  - "GET /shipments/lookup returns matching {id, weight_kg} rows ordered by id"
+  - "The query plan of the summary shows USING COVERING INDEX idx_shipments_csu, and no TEMP B-TREE (an extra step for sorting)"
+  - "The query plan of the lookup shows that it searches in idx_shipments_csu by (carrier, status)"
+  - "GET /shipments/summary returns the matching rows with {carrier, status, updated_at}, sorted by updated_at"
+  - "GET /shipments/lookup returns the matching rows with {id, weight_kg}, sorted by id"
 constraint_quiz:
   prompt: Why must `updated_at` be placed *last* in `(carrier, status, updated_at)` for `WHERE carrier = ? AND status = ? ORDER BY updated_at`?
   options:
@@ -61,9 +61,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about which columns belong in the index and in what order so `WHERE carrier = ... AND status = ... ORDER BY updated_at` neither touches table pages nor builds a temp sort."
-- "Decide the column order from the filter and the sort, then create the index through the engine; the Docs tab on SQLAlchemy Indexes and DDL shows how."
-- "Create `idx_shipments_csu` on `(carrier, status, updated_at)` at module startup using `labdb.engine.begin()`, query `SELECT carrier, status, updated_at FROM shipments WHERE carrier = :c AND status = :s ORDER BY updated_at` in `/shipments/summary`, and query `SELECT id, weight_kg FROM shipments WHERE carrier = :c AND status = :s ORDER BY id` in `/shipments/lookup`."
+  - "The query is WHERE carrier = ... AND status = ... ORDER BY updated_at. Which columns belong into the index, and in which order?"
+  - "First the columns of the filter, then the column for sorting. Read about Indexes and DDL of SQLAlchemy in the Docs tab. DDL are the SQL commands that create tables and indexes."
+  - "Create idx_shipments_csu on (carrier, status, updated_at) with labdb.engine.begin() when the file is loaded. In the summary, select carrier, status and updated_at, filter by carrier and status, and sort by updated_at. In the lookup, select id and weight_kg with the same filter, and sort by id."
 solution:
   code: |
     from fastapi import FastAPI
@@ -101,7 +101,8 @@ solution:
             rows = s.execute(text(sql), {"c": carrier, "s": status}).mappings().all()
             return [dict(r) for r in rows]
     # TODO-END core
-  explanation: "Creating `idx_shipments_csu` on `(carrier, status, updated_at)` lets `/shipments/summary` run as a covering index scan in `updated_at` order and lets `/shipments/lookup` seek cleanly on the `(carrier, status)` prefix."
+  explanation: |
+    In the index, the rows are sorted by carrier, then by status, then by time. So all rows for `fast` and `in_transit` are next to each other and already sorted by time. The summary needs only these three columns, so the database doesn't read the table. This is a **covering index**. The lookup also needs `weight_kg`, so it finds the rows in the index and then reads them from the table.
   time: O(log N)
   space: O(N)
 pitch_script: "I added `idx_shipments_csu` on `(carrier, status, updated_at)`—putting equality columns before the sort column—so `/shipments/summary` hits `USING COVERING INDEX idx_shipments_csu` with zero table lookups or temp sorts, and `/shipments/lookup` seeks via the leftmost prefix."

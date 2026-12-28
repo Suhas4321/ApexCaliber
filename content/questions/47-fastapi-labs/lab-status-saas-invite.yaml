@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Return accurate HTTP status codes and Location headers across permission checks, resource lookups, duplicate membership conflicts, and input validation."
-  brute_force: "Accepting raw dicts, letting KeyError become 500, or returning 200 with an error message."
+  problem_it_solves: "Tell the client exactly what happened with the right status code."
+  brute_force: "Always answer with 200 and a message, or let a missing company cause a KeyError and a 500. The client then can't know what it has to change."
   brute_force_complexity: "Misleads callers and triggers 5xx alerts on routine domain rejections."
-  key_insight: "Validate email format with Pydantic (422), verify org existence (404), check caller admin role (403), reject existing members (409), and answer 201 with Location on creation."
+  key_insight: "Check in this order: the form of the email (422, done by Pydantic), the company (404), the role of the user (403), and the members (409). If everything is right, answer with 201 and the header Location."
   real_world: "Multi-tenant SaaS team invitation endpoints."
 statement:
-  clean: |-
-    A multi-tenant SaaS team service (illustrative) lets organization admins invite new members by email. Fill in the `core` slot so each invitation attempt returns the proper HTTP status code and header for success, missing orgs, wrong caller roles, duplicate members, and malformed emails.
+  clean: |
+    Companies manage their teams in an app (an invented example). The organization admins, so the administrators of a company, can invite new members by email. In the `core` slot, write this route. Each case needs its own status code: it worked, the company doesn't exist, the user isn't an admin, the person is already a member, or the email is wrong.
   oa_story: |-
     Illustrative scenario: a SaaS onboarding service answered 500 on duplicate invites and 200 on rejected emails, confusing the dashboard client and paging on-call engineers.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /orgs/org-1/invites with X-Actor: asha@acme.example {"email": "ravi@acme.example"}'
     output: '201 Created, Location: /orgs/org-1/invites/1, {"id": 1, "org_id": "org-1", "email": "ravi@acme.example", "role": "member"}'
-    explanation: Valid admin invites create an invitation and expose its Location header.
+    explanation: "Asha is an admin, and Ravi isn't a member yet. So the invitation is created, and `Location` contains its address."
   - input: 'POST /orgs/org-1/invites with X-Actor: asha@acme.example {"email": "asha@acme.example"}'
     output: '409 Conflict'
-    explanation: Inviting an address already in MEMBERS conflicts with current organization state.
+    explanation: "Asha is already a member, so the invitation doesn't fit the stored data: 409, \"Conflict\"."
   constraints:
-  - "An admin inviting a new valid email gets 201 and a Location header pointing to /orgs/{org_id}/invites/{id}"
-  - "Inviting an email already listed in that organization's members is refused with 409"
-  - "A caller whose X-Actor header is not an admin of that organization is refused with 403"
-  - "A malformed email address is rejected with 422; an unknown organization id answers 404"
+  - "If an admin invites a new person with a correct email, answer with 201 and the header Location with /orgs/{org_id}/invites/{id}"
+  - "If the email already belongs to a member of this company, answer with 409"
+  - "If the user in the header X-Actor isn't an admin of this company, answer with 403"
+  - "If the email is wrong, answer with 422. If the company is unknown, answer with 404"
 constraint_quiz:
   prompt: Why should inviting someone who is already a member return `409` instead of `422` or `500`?
   options:
@@ -67,9 +67,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check the order of checks: input format first, then whether the organization exists, whether the caller has the admin role, and whether the email is already in `MEMBERS[org_id]`."
-- "Read the Status Codes and Handling Errors cards in the Docs tab for raising domain errors cleanly and setting headers on creation."
-- "Use a Pydantic schema with `Field(pattern=...)` on `email` for automatic `422`, read `x_actor: str = Header('', alias='X-Actor')`, return `404`/`403`/`409` explicitly, and return `201` with `response.headers['Location']`."
+  - "Think about the order of the checks: first the form of the data, then the company, then the role, then whether the email is already in MEMBERS[org_id]."
+  - "Read about Status Codes and Handling Errors in the Docs tab. There, you also see how to set a header."
+  - "Use a Pydantic model with Field(pattern=...) for the email. Read the user with x_actor: str = Header('', alias='X-Actor'). Raise 404, 403 and 409. If everything is right, answer with 201 and set response.headers['Location']."
 solution:
   code: |
     import itertools
@@ -109,7 +109,8 @@ solution:
         response.headers["Location"] = f"/orgs/{org_id}/invites/{iid}"
         return row
     # TODO-END core
-  explanation: "Pydantic's `Field(pattern=...)` rejects malformed emails with `422`, the handler raises `404`/`403`/`409` explicitly via `HTTPException`, and valid invites return `201` with the `Location` header."
+  explanation: |
+    Pydantic checks the email before your code runs, so a wrong one gets `422` automatically. Then the code checks the company, the role and the members, and each problem has its own code. After a successful invitation, `201` means "created", and `Location` contains the address of the new invitation.
   time: O(1)
   space: O(1)
 pitch_script: "I placed structural email validation on the input model so bad addresses yield 422 before hitting business logic. Inside the handler, I check org existence for 404, admin role for 403, and duplicate membership for 409 before answering 201 with a `Location` header."

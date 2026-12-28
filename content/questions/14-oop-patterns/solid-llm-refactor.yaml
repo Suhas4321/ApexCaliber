@@ -5,44 +5,29 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does adding support for a new LLM provider require modifying 15 different files and risking existing production traffic?"
-    Monolithic code packed with `if provider == 'openai': elif provider == 'anthropic':` violates the Single Responsibility (SRP)
-    and Open/Closed Principles (OCP). Software should be open for extension, but closed for modification.
-  brute_force: >-
-    Writing giant if/elif conditional chains throughout the routing and payload formatting layer.
-    Whenever a new model is introduced, every condition must be found and edited, risking regressions across existing providers.
+  problem_it_solves: "A program supports several AI services with one long chain of `if` and `elif`. Each new service changes old code that already works. With one class per service, you only add something new."
+  brute_force: "Write one function with `if provider == 'openai'`, `elif provider == 'anthropic'` and so on. For each new service, you change this function and can break the services that already work."
   brute_force_complexity: O(P) conditionals per request, but high cyclomatic complexity and brittle code architecture.
-  key_insight: >-
-    Extract provider-specific payload formatting into distinct handler strategy classes adhering to a common interface.
-    Register handlers in an extensible dictionary registry. Adding a new provider requires only writing a new handler class
-    and registering it, without altering any existing routing code.
+  key_insight: "Give all classes the same method, `format(prompt, max_tokens)`, and store one object per service in a dictionary. The loop stays the same forever. A new service is one new class and one new entry."
   real_world: >-
     Multi-provider LLM gateways (Drizz testing framework, Portkey, LiteLLM), multi-cloud storage abstractions,
     and payment gateway integrations (Stripe, Razorpay, PayPal).
 
 statement:
   clean: |
-    Perform a SOLID refactoring on a multi-provider LLM request builder:
-    `execute_provider_pipeline(requests: list[dict]) -> list[dict]`.
-    
-    Each item in `requests` is a dictionary:
-    `{"provider": str, "prompt": str, "max_tokens": int}`.
-    
-    Refactor the formatting logic into individual strategy classes:
-    1. `OpenAIHandler`:
-       Formats payload as:
-       `{"model": "gpt-4o", "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens}`
-    2. `AnthropicHandler`:
-       Formats payload as:
-       `{"model": "claude-3-5", "prompt": prompt, "max_tokens_to_sample": max_tokens}`
-    3. `GeminiHandler`:
-       Formats payload as:
-       `{"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": max_tokens}}`
-    4. In `execute_provider_pipeline`:
-       - Look up the provider's handler from an extensible registry.
-       - If the provider is unsupported, return `{"error": f"Unknown provider: {provider}"}` for that item.
-       - Return the list of formatted payloads.
+    Write `execute_provider_pipeline(requests: list[dict]) -> list[dict]`. It prepares requests for different AI services, and each service needs another format.
+
+    The old code was one long chain of `if`. Do a **SOLID refactoring**: change the structure of the code, but not its results. SOLID is a list of five rules for good classes. Here, you need two of them: each class does one job, and for something new, you add code and don't change old code.
+
+    Each request is a dictionary: `{"provider": str, "prompt": str, "max_tokens": int}`. Write one class per service:
+
+    - `OpenAIHandler` (provider `"openai"`) returns `{"model": "gpt-4o", "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens}`.
+    - `AnthropicHandler` (provider `"anthropic"`) returns `{"model": "claude-3-5", "prompt": prompt, "max_tokens_to_sample": max_tokens}`.
+    - `GeminiHandler` (provider `"gemini"`) returns `{"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": max_tokens}}`.
+
+    Find the right object in a dictionary. For an unknown provider, the result for this request is `{"error": f"Unknown provider: {provider}"}`.
+
+    Return the list of results in the same order.
   oa_story: |
     **Drizz Multi-LLM Testing Gateway — Architecture Overhaul**
     
@@ -55,10 +40,10 @@ statement:
   examples:
     - input: "requests = [{'provider': 'openai', 'prompt': 'hello', 'max_tokens': 100}]"
       output: "[{'model': 'gpt-4o', 'messages': [{'role': 'user', 'content': 'hello'}], 'max_tokens': 100}]"
-      explanation: "OpenAIHandler formats message array and max_tokens parameter."
+      explanation: "The provider is openai, so OpenAIHandler puts the prompt into the list messages."
     - input: "requests = [{'provider': 'unknown', 'prompt': 'test', 'max_tokens': 50}]"
       output: "[{'error': 'Unknown provider: unknown'}]"
-      explanation: "Unknown provider returns structured error dictionary."
+      explanation: "The dictionary has no entry for \"unknown\", so the result is an error text."
   constraints:
     - "requests contains between 0 and 100 items"
     - "max_tokens is a positive integer"
@@ -208,9 +193,9 @@ drills:
     hint: "Check `if key in registry:` before lookup."
 
 hints:
-  - "Create three handler classes: `OpenAIHandler`, `AnthropicHandler`, and `GeminiHandler`."
-  - "Give each class a method `format(prompt: str, max_tokens: int) -> dict`."
-  - "Store instances in a dictionary: `REGISTRY = {'openai': OpenAIHandler(), ...}`."
+  - "Which part of the code is different for each service, and which part is the same for all?"
+  - "Write three classes with the same method, `format(prompt, max_tokens)`. Each one returns its own dictionary."
+  - "Store the objects in `registry = {\"openai\": OpenAIHandler(), ...}`. In the loop, check `if provider in registry`, and call `format`. Otherwise, add the error."
 
 solution:
   code: |
@@ -255,11 +240,11 @@ solution:
                     results.append({"error": f"Unknown provider: {provider}"})
             return results
   explanation: |
-    By refactoring into the Strategy pattern, each provider's formatting rules are cleanly isolated
-    within its own class (Single Responsibility).
-    
-    Adding a new provider like DeepSeek or Mistral simply requires adding `DeepSeekHandler` and registering it
-    in the `registry` dictionary. The core loop in `execute_provider_pipeline` never requires modification (Open/Closed).
+    Each class knows only the format of its own service. This is the rule "one class, one job" (single responsibility).
+
+    The loop finds the object in `registry` and calls `format`. It doesn't know how the formats look.
+
+    For a new service, you write a new class and add one entry. The loop and the other classes stay the same. This is the rule "open for new code, closed for changes" (open/closed).
   time: O(N) where N is number of requests
   space: O(N) for formatted payload dictionaries
 

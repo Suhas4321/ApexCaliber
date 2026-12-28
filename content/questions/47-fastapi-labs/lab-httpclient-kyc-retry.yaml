@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Call an external KYC provider via a shared httpx.AsyncClient with an explicit timeout, retrying transient 503s only on idempotent GETs and never on non-idempotent POSTs."
-  brute_force: "Using unbounded timeouts and retrying every failed HTTP call blindly including POST submissions."
+  problem_it_solves: "Call another company's API with a time limit, and repeat only those calls that are safe to repeat."
+  brute_force: "Wait without a limit and repeat every failed call. If the first POST worked and only its answer was lost, the application is sent twice."
   brute_force_complexity: "Hangs indefinitely when the KYC vendor stalls and triggers duplicate KYC submissions on POST retries."
-  key_insight: "Create one shared httpx.AsyncClient(transport=_transport, timeout=0.25), retry GET /kyc/{uid} once on 503, return 504 on TimeoutException, and never retry POST /kyc/{uid}/submit on 503."
+  key_insight: "Create one httpx.AsyncClient with timeout=0.25 for all requests. A GET only reads, so it can be repeated once. A POST adds something, so it must not be repeated. If the time is over, answer with 504, and if the other company reports an error, with 502."
   real_world: "Fintech wallet onboarding services integrating third-party KYC identity checks over HTTP."
 statement:
-  clean: |-
-    A fintech wallet service (illustrative) checks customer KYC status and submits KYC applications to an external vendor via `_transport`. Fill in the `core` slot to create a shared async HTTP client with a tight timeout, handle transient vendor `503` errors safely per method, and map vendor stalls to `504`.
+  clean: |
+    A wallet service must know the identity of its customers. This check is called KYC (know your customer), and another company does it. The service (an invented example) reads the KYC status there and also sends new applications. Sometimes this company answers with `503` (not available at the moment) or doesn't answer at all. In the `core` slot, create one shared async HTTP client with a short time limit. Then decide for each route if a second attempt is allowed, and answer with `504` if the other company is too slow. For the tests, all calls go through `_transport`.
   oa_story: |-
     Illustrative incident: a wallet onboarding service retried `POST /kyc/submit` after transient vendor errors, creating duplicate KYC review tickets and extra vendor charges.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /wallets/u1/kyc (vendor returns 503 once then 200)'
     output: '200 OK {"user_id": "u1", "kyc": "verified"} (/_stats: get_calls == 2)'
-    explanation: Idempotent GET retries once on 503 and succeeds.
+    explanation: "The first call gets 503 and the second one 200. So there were 2 calls, and the answer is 200."
   - input: 'POST /wallets/u1/kyc/submit (vendor returns 503)'
     output: '502 Bad Gateway (/_stats: post_calls == 1)'
-    explanation: Non-idempotent POST without an idempotency key does not retry and answers 502.
+    explanation: "The call gets 503. A `POST` must not be repeated, so there is only 1 call, and the answer is 502, \"Bad Gateway\"."
   constraints:
-  - "The shared client enforces a short timeout (around 0.25s) so a slow vendor answers 504 instead of hanging"
-  - "GET /wallets/{user_id}/kyc retries once on a transient 503 or timeout and returns 200 when the second attempt succeeds"
-  - "POST /wallets/{user_id}/kyc/submit never retries on 503 (/_stats shows post_calls == 1) and answers 502"
-  - "A concurrent burst keeps the event loop responsive (heartbeat runs)"
+  - "The shared client waits at most about 0.25 seconds. If the other company is too slow, the answer is 504"
+  - "GET /wallets/{user_id}/kyc tries once more after a 503 or if the time is over. If the second attempt works, the answer is 200"
+  - "POST /wallets/{user_id}/kyc/submit never tries again after a 503 (/_stats shows post_calls == 1) and answers with 502"
+  - "With many requests at the same time, the event loop stays free (a small regular task, the heartbeat, still runs)"
 constraint_quiz:
   prompt: Why may `GET /wallets/{user_id}/kyc` retry on a `503`, while `POST /wallets/{user_id}/kyc/submit` (with no idempotency key) must not?
   options:
@@ -90,9 +90,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Which HTTP method is safe to retry on `503` or `TimeoutException`, and which one must fail immediately with `502` or `504`?"
-- "Build one client for the whole module with a short timeout, and decide per HTTP method whether a second attempt is safe; the Docs tab on HTTPX AsyncClient and Timeouts has the options."
-- "Define `CLIENT = httpx.AsyncClient(transport=_transport, timeout=0.25)`. In `GET /wallets/{user_id}/kyc`, retry once if `resp.status_code == 503` or `httpx.TimeoutException` (`slow=true` hits `https://kyc.example/slow`), raising `504` on timeout or `502` on `>= 500`. In `POST /wallets/{user_id}/kyc/submit`, make one call only and map `TimeoutException` -> `504`, `status_code >= 500` -> `502`."
+  - "You may repeat one of the two methods after an error, and the other one must stop immediately. Which one, and why?"
+  - "Create one client for the whole file, with a short time limit. Read about AsyncClient and Timeouts of HTTPX in the Docs tab."
+  - "Use CLIENT = httpx.AsyncClient(transport=_transport, timeout=0.25). In GET /wallets/{user_id}/kyc, repeat once after a 503 or an httpx.TimeoutException. With slow=true, call https://kyc.example/slow. Answer with 504 if the time is over, and with 502 for a status of 500 or more. In the POST route, make only one call."
 solution:
   code: |
     import asyncio
@@ -163,7 +163,8 @@ solution:
             raise HTTPException(502, detail="kyc vendor error")
         return {"user_id": user_id, **resp.json()}
     # TODO-END core
-  explanation: "A single shared `CLIENT` with `timeout=0.25` reuses connections and catches stalls as `504`, `GET` retries once on transient `503`, and non-idempotent `POST` never retries blindly."
+  explanation: |
+    One shared client keeps its connections open and uses them again, so each call is faster. `timeout=0.25` ends a call after 0.25 seconds, and the answer is `504`. `GET` is repeated once, because reading twice changes nothing. `POST` is never repeated, because the other company may already have received it.
   time: O(1)
   space: O(1)
 pitch_script: "I created one shared `httpx.AsyncClient(transport=_transport, timeout=0.25)`, let idempotent `GET /wallets/{user_id}/kyc` retry once on `503` or timeout, kept `POST` strictly single-attempt returning `502` on 5xx, and mapped vendor timeouts to `504`."

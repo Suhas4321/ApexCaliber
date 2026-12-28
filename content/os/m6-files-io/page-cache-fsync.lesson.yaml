@@ -1,148 +1,169 @@
 id: os-m6-page-cache-fsync
 track: os
 module: os-m6
-title: 'The page cache and fsync: when is data really saved?'
-summary: When `write` returns, your data is in memory, not on disk. Here's how databases make a commit survive a power cut, and the 2018 surprise that made PostgreSQL change how it handles errors.
+title: 'Page cache and fsync: when is data really saved?'
+summary: After `write`, the data is only in memory and not on the disk yet. Learn how `fsync` changes this, and how databases protect your data from a power cut.
 tier: B
 level: advanced
 position: 3
 minutes: 7
-prereqs: [os-m6-file-descriptors, os-m5-virtual-memory]
+prereqs:
+  - os-m6-file-descriptors
+  - os-m5-virtual-memory
 sources:
-- title: 'Linux man-pages, fsync(2) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/fsync.2.html
-- title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (2018) (read 18 Dec 2026)'
-  url: https://lwn.net/Articles/752063/
-- title: 'PostgreSQL docs, "19.14. Error Handling" (data_sync_retry) (read 18 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-error-handling.html
-
-question: Your code writes an order to a file, `write` returns success, and you tell the customer "saved". One second later the power fails, and after reboot the order isn't there. Was `write` lying?
-
+  - title: Linux man-pages, fsync(2) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/fsync.2.html
+  - title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018) (read 18 Dec 2026)
+    url: https://lwn.net/Articles/752063/
+  - title: PostgreSQL docs, "19.14. Error Handling" (data_sync_retry) (read 18 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-error-handling.html
+question: Your code writes an order to a file, `write` reports no error, and you tell the customer "saved". One second later, there is a power cut, and after the restart the order is missing. Why?
 idea:
   text: |-
-    Not exactly. `write` copies your bytes into the **page cache**, the kernel's in-memory copy of file data, marks those pages **dirty**, and returns. That takes microseconds.
+    `write` doesn't wait for the disk:
 
-    The kernel writes dirty pages to disk later, in the background, typically within about 30 seconds. Until then the data exists only in RAM, so a power cut or kernel crash loses it.
+    - It copies your data into the **page cache**, a part of memory in which the kernel keeps the contents of files.
+    - It marks these pages as **dirty** (changed, but not on the disk yet) and returns. This takes only microseconds.
+    - Later, usually within about 30 seconds, the kernel writes them to the disk.
 
-    `fsync(fd)` forces the file's dirty data to storage and waits until the device says it's done. Only after `fsync` returns successfully can you call the data durable.
+    If there is a power cut before that, the data is lost, because memory loses its contents without power.
+
+    `fsync(fd)` tells the kernel to write the data to the disk **now** and waits until this is done. Only then is the data **durable** (it survives a power cut).
   figure:
     kind: flow
-    alt: "write puts data into the page cache in RAM and returns. Later, background writeback or an explicit fsync moves it to the disk."
-    caption: "`write` stops at RAM. `fsync` waits for the disk."
+    alt: write puts data into the page cache in RAM and returns. Later, background writeback or an explicit fsync moves it to the disk.
+    caption: write returns when the data is in memory. fsync waits for the disk.
     motion: dot
     nodes:
-    - {id: w, label: write()}
-    - {id: pc, label: Page cache, sub: dirty pages in RAM, accent: true}
-    - {id: f, label: fsync() or later}
-    - {id: disk, label: Disk, sub: survives power cut}
+      - id: w
+        label: write()
+      - id: pc
+        label: Page cache
+        sub: only in memory
+        accent: true
+      - id: f
+        label: fsync() or later
+      - id: disk
+        label: Disk
+        sub: survives power cut
     edges:
-    - {from: w, to: pc, label: returns here}
-    - {from: pc, to: f}
-    - {from: f, to: disk}
-
+      - from: w
+        to: pc
+        label: returns here
+      - from: pc
+        to: f
+      - from: f
+        to: disk
 analogy:
   text: |-
-    You jot a booking in pencil on a notepad, then copy all the bookings into the ledger in ink at the end of the hour. Pencil is fast; ink is permanent.
+    You write orders on a piece of paper and copy them into a book at the end of each hour. If you lose the paper before that, the orders are gone.
 
-    If the notepad is lost before you ink it, those bookings are gone. `fsync` is copying this page into the ledger right now and waiting until the ink is dry.
-  breaks: |-
-    You know which bookings are still in pencil. Programs usually don't, and even `fsync` has a catch: after a failed flush, Linux may drop the dirty pages, so retrying can report success while the data is gone.
-
+    `fsync` means: copy them into the book now, and wait until you have finished.
+  breaks: You know which orders are not in the book yet. A program usually doesn't. And if `fsync` reports an error, you can't simply call it again, because Linux may have dropped the data already.
 example:
   text: |-
-    A database commit can't afford that. So on every commit it appends the change to its **write-ahead log** (WAL) and calls `fsync` on the log before saying "committed".
+    When you save something in a database, it must survive a power cut. So the database does this at each **commit** (the end of a transaction):
 
-    `fsync` costs anywhere from well under a millisecond on fast SSDs to several milliseconds on spinning disks. So databases **batch**: one flush can cover many transactions that committed at the same moment.
+    - It writes the change to the end of a log file, the **write-ahead log** (WAL).
+    - It calls `fsync` for this file.
+    - Only then does it say "saved".
 
+    One `fsync` takes less than 1 millisecond on a fast SSD and several milliseconds on a hard disk. So databases often use one `fsync` for several transactions that arrive at the same time.
 visual:
-  intro: What is safe when the power fails?
+  intro: What is safe if there is a power cut at this moment?
   figure:
     kind: flow
-    alt: "Three moments: after write returns the data is in RAM only and can be lost; after fsync returns it is on disk and safe; for a new file, the directory must also be synced so the name survives."
-    caption: For a new or renamed file, sync the directory too, or the name may be lost.
+    alt: 'Three moments: after write returns the data is in RAM only and can be lost; after fsync returns it is on disk and safe; for a new file, the directory must also be synced so the name survives.'
+    caption: For a new file, also call fsync for the folder. If not, the name of the file can be lost.
     nodes:
-    - {id: a, label: write() done, sub: RAM only, accent: true}
-    - {id: b, label: fsync() done, sub: data on disk}
-    - {id: c, label: fsync(directory), sub: the name is safe}
+      - id: a
+        label: After write()
+        sub: only in memory
+        accent: true
+      - id: b
+        label: After fsync()
+        sub: data is on disk
+      - id: c
+        label: fsync(folder)
+        sub: the name is safe
     edges:
-    - {from: a, to: b}
-    - {from: b, to: c, label: new files}
+      - from: a
+        to: b
+      - from: b
+        to: c
+        label: new files
   predict:
-  - prompt: A program writes a config file, renames it over the old one and exits, without any `fsync`. The power fails 5 seconds later. What can the file look like after reboot?
-    choices:
-    - Always the new version, because the program finished
-    - Possibly the old version, or an empty or partial new one
-    - Always the old version
-    answer: 1
-    reveal: Without `fsync`, neither the new data nor the rename may have reached the disk. The safe pattern is to write a temp file, `fsync` it, rename it over the old one, then `fsync` the directory.
-
+    - prompt: A program writes a new file with settings, renames it so that it replaces the old one, and ends. It doesn't call `fsync`. After 5 seconds, there is a power cut. What can the file contain after the restart?
+      choices:
+        - Always the new version, because the program has ended
+        - Maybe the old version, or a new one that is empty or not complete
+        - Always the old version
+      answer: 1
+      reveal: 'Without `fsync`, neither the new data nor the new name has to be on the disk. The safe way: write a temporary file, call `fsync`, rename it, and call `fsync` for the folder.'
 real_life:
   use: |-
-    Databases, queues like Kafka and anything with a "write-ahead log" live on this rule. Their durability settings, like PostgreSQL's `synchronous_commit` or Redis's `appendfsync`, are really choices about when to call `fsync`, trading speed for how much you can lose.
+    Many systems let you choose when `fsync` is called, for example PostgreSQL with `synchronous_commit` and Redis with `appendfsync`:
+
+    - **After each change:** nothing is lost, but it is slower.
+    - **Less often:** it is faster, but you can lose the last changes in a power cut.
   story:
     label: cited
     text: |-
-      In 2018 PostgreSQL developers found that when a background write to disk failed, Linux could mark the pages clean and drop the data. A later `fsync` could then succeed, so data was lost without any error.
+      In 2018, the developers of PostgreSQL found a problem. If writing to the disk failed in the background, Linux could mark the data as saved and drop it. A later `fsync` then reported no error, although the data was lost.
 
-      PostgreSQL's response was to treat a failed flush as fatal. By default it now crashes and recovers from its WAL rather than retrying a flush it can't trust.
+      Since then, PostgreSQL stops by default after such an error. It then starts again and restores the data from its write-ahead log.
     source:
-      title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (2018) (read 18 Dec 2026)'
+      title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018) (read 18 Dec 2026)
       url: https://lwn.net/Articles/752063/
-
-engineer_note: For data you must not lose, write a temp file, `fsync` it, rename it into place, then `fsync` the directory. For everything else, let your database do it and choose its durability setting on purpose.
-
+engineer_note: If you must not lose a file, write a temporary file, call `fsync`, rename it, and call `fsync` for the folder. In most cases, let a database do this work and choose its setting with care.
 checks:
-- prompt: Why do databases call `fsync` on the log at commit, instead of on every data file?
-  choices:
-  - Appending to one log and flushing it once is far cheaper, and the log is enough to rebuild the data files after a crash
-  - Data files can't be flushed
-  - The log is smaller, so it's the only file that matters
-  answer: 0
-  explanation: The data files matter too, but they can be rebuilt. One sequential append plus one `fsync` per commit, or per batch of commits, is much cheaper than flushing many scattered pages, and crash recovery replays the log.
-
+  - prompt: At a commit, a database calls `fsync` for its log and not for every data file. Why?
+    choices:
+      - One `fsync` for one log is much cheaper, and after a crash the log is enough to restore the data files
+      - '`fsync` doesn''t work for data files'
+      - The log is smaller, so only this file is important
+    answer: 0
+    explanation: Writing to the end of one file and calling `fsync` once is much cheaper than for many places on the disk. After a crash, the database can restore the data files from the log.
 deck:
-- level: core
-  question: What does `fsync` do, and why does it matter?
-  weak: It saves the file.
-  s15: "`write` only copies data into the kernel's page cache. `fsync` forces that file's dirty data and metadata to stable storage and waits for it, so the data survives a crash or power cut."
-  s45: |-
-    Writes are buffered: `write` updates the page cache and returns, and the kernel flushes dirty pages later. That makes writes fast, but anything not yet flushed is lost on power failure or a kernel crash. `fsync` flushes the file's data and metadata and blocks until the storage reports completion; `fdatasync` skips metadata that isn't needed to read the data back. New files also need the directory synced so the name persists. Databases rely on this: they append to a write-ahead log and `fsync` it before acknowledging a commit, often grouping many commits into one flush to keep it cheap.
-  followup:
-    question: What was PostgreSQL's fsync surprise?
-    answer: After a failed writeback, Linux could drop the dirty pages and a retried `fsync` could succeed, losing data silently. PostgreSQL now treats a failed flush as fatal and recovers from its WAL.
-- level: tradeoff
-  question: "`fsync` on every write, or not?"
-  weak: Always fsync to be safe.
-  s15: Fsyncing every write is safest but slowest, limited by the device's flush latency. Batching commits, or fsyncing once a second, is much faster but can lose the last moment of writes in a crash.
-  s45: |-
-    Each `fsync` waits for the device, so its latency caps how many durable writes per second one writer can do. Options trade durability for throughput: flush on every commit, as banking systems should; group commit, where many transactions share one flush and you get the same durability at higher throughput; or flush on a timer, like Redis's `appendfsync everysec`, losing up to about a second of writes on a crash. Replication to another machine is another way to survive a single machine's failure. Pick based on what losing the last second of data would cost.
-  followup:
-    question: Why can a cloud disk make `fsync` slow?
-    answer: Network-attached volumes send each flush over the network to replicated storage, so a flush can take milliseconds. Local NVMe is much faster, which is why databases often care about the storage type.
-
+  - level: core
+    question: What does `fsync` do, and why does it matter?
+    weak: It saves the file.
+    s15: '`write` only copies data into the kernel''s page cache. `fsync` forces that file''s dirty data and metadata to stable storage and waits for it, so the data survives a crash or power cut.'
+    s45: 'Writes are buffered: `write` updates the page cache and returns, and the kernel flushes dirty pages later. That makes writes fast, but anything not yet flushed is lost on power failure or a kernel crash. `fsync` flushes the file''s data and metadata and blocks until the storage reports completion; `fdatasync` skips metadata that isn''t needed to read the data back. New files also need the directory synced so the name persists. Databases rely on this: they append to a write-ahead log and `fsync` it before acknowledging a commit, often grouping many commits into one flush to keep it cheap.'
+    followup:
+      question: What was PostgreSQL's fsync surprise?
+      answer: After a failed writeback, Linux could drop the dirty pages and a retried `fsync` could succeed, losing data silently. PostgreSQL now treats a failed flush as fatal and recovers from its WAL.
+  - level: tradeoff
+    question: '`fsync` on every write, or not?'
+    weak: Always fsync to be safe.
+    s15: Fsyncing every write is safest but slowest, limited by the device's flush latency. Batching commits, or fsyncing once a second, is much faster but can lose the last moment of writes in a crash.
+    s45: 'Each `fsync` waits for the device, so its latency caps how many durable writes per second one writer can do. Options trade durability for throughput: flush on every commit, as banking systems should; group commit, where many transactions share one flush and you get the same durability at higher throughput; or flush on a timer, like Redis''s `appendfsync everysec`, losing up to about a second of writes on a crash. Replication to another machine is another way to survive a single machine''s failure. Pick based on what losing the last second of data would cost.'
+    followup:
+      question: Why can a cloud disk make `fsync` slow?
+      answer: Network-attached volumes send each flush over the network to replicated storage, so a flush can take milliseconds. Local NVMe is much faster, which is why databases often care about the storage type.
 resources:
-- title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (read 18 Dec 2026)'
-  url: https://lwn.net/Articles/752063/
-  kind: article
-  level: advanced
-  minutes: 12
-- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 42 (Crash Consistency) (read 18 Dec 2026)'
-  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-  kind: article
-  level: advanced
-  minutes: 30
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (read 18 Dec 2026)
+    url: https://lwn.net/Articles/752063/
+    kind: article
+    level: advanced
+    minutes: 12
+  - title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 42 (Crash Consistency) (read 18 Dec 2026)'
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+    kind: article
+    level: advanced
+    minutes: 30
 format: v3.1
 worked_scenario:
   domain: saving shop orders
   story:
     label: illustrative
     text: |-
-      This is the lesson's lost order. `write` puts the data in the page cache and returns; the kernel writes dirty pages to disk in the background, here after 30 seconds. `fsync` forces it now.
+      The lost order from above. `write` puts the data into the page cache.
 
-      The program runs three timelines: a power cut 2 seconds after two writes, the same with an `fsync` after the first order, and a power cut at 40 seconds. It is a model of the page cache with one file.
-  goal: Write two orders, cut the power at different moments, and see which orders were really on disk.
+      After 30 seconds, the kernel writes it to the disk by itself. `fsync` does it immediately.
+
+      The program runs three cases: a power cut after 2 seconds, the same with an `fsync` after the first order, and a power cut after 40 seconds. It is a model with one file.
+  goal: Write two orders, cut the power at different times, and see which orders are on the disk.
   code: |-
     FLUSH_AFTER_S = 30
 
@@ -168,74 +189,78 @@ worked_scenario:
         return [run([w1, w2, cut]), run([w1, sync, w2, cut]),
                 run([w1, w2, (40, "power cut", None)])]
   walkthrough:
-  - line: 8
-    note: The kernel writes a dirty page out on its own, but only after a while.
-  - line: 11
-    note: write returns as soon as the bytes are in the page cache. Nothing is on disk yet.
-  - line: 13
-    note: fsync pushes the dirty data to storage and returns only when it is there.
-  - line: 16
-    note: A power cut empties RAM. Whatever was only in the page cache is lost.
-  - line: 22
-    note: 'Cut at 2 s: nothing saved. With fsync: order1 saved. Cut at 40 s: both were written back.'
+    - line: 8
+      note: After 30 seconds, the kernel writes the data to the disk without fsync.
+    - line: 11
+      note: write is finished as soon as the data is in the page cache. Nothing is on the disk yet.
+    - line: 13
+      note: fsync writes the data to the disk and returns when it is there.
+    - line: 16
+      note: A power cut deletes the memory. Everything that was only in the page cache is lost.
+    - line: 22
+      note: 'Cut after 2 seconds: nothing is saved. With fsync: order1 is saved. Cut after 40 seconds: both are saved.'
 practice_scenario:
   domain: database group commit
   story:
     label: illustrative
     text: |-
-      A database calls `fsync` on its log for every commit, and a flush takes 5 ms. Commits that arrive while a flush is being gathered can share it: this is group commit.
+      A database calls `fsync` for its log at each commit, and this takes 5 ms. Several commits that arrive within a short time can share one `fsync`. This is called **group commit**.
 
-      The team's estimate counts one `fsync` per commit.
+      The team's calculation uses one `fsync` for each commit.
   task: |-
-    Write `fsync_count(commit_ms, window_ms)`. `commit_ms` lists commit times in ms, sorted. A flush starts a batch at the first commit not yet covered, and every commit before that time plus `window_ms` joins the same flush.
+    Write `fsync_count(commit_ms, window_ms)`. `commit_ms` contains the times of the commits in milliseconds, sorted.
 
-    Return the number of flushes.
+    - The first commit starts a group at its time `start`.
+    - All commits before `start + window_ms` belong to this group and share one `fsync`.
+    - The next commit after that starts a new group.
+
+    Return the number of `fsync` calls, so the number of groups.
   function:
     name: fsync_count
     params:
-    - commit_ms
-    - window_ms
+      - commit_ms
+      - window_ms
   starter: |-
     def fsync_count(commit_ms, window_ms):
         return len(commit_ms)
   tests:
-  - name: two bursts
-    args:
-    - - 0
-      - 1
-      - 2
-      - 10
-      - 11
-    - 5
-    expected: 2
-  - name: the window end is not included
-    args:
-    - - 0
-      - 5
-    - 5
-    expected: 2
-  - name: one commit
-    args:
-    - - 3
-    - 5
-    expected: 1
-  - name: a steady stream
-    args:
-    - - 0
-      - 2
-      - 4
-      - 6
-      - 8
-    - 5
-    expected: 2
-  - name: nothing to commit
-    args:
-    - []
-    - 5
-    expected: 0
+    - name: two bursts
+      args:
+        - - 0
+          - 1
+          - 2
+          - 10
+          - 11
+        - 5
+      expected: 2
+    - name: the window end is not included
+      args:
+        - - 0
+          - 5
+        - 5
+      expected: 2
+    - name: one commit
+      args:
+        - - 3
+        - 5
+      expected: 1
+    - name: a steady stream
+      args:
+        - - 0
+          - 2
+          - 4
+          - 6
+          - 8
+        - 5
+      expected: 2
+    - name: nothing to commit
+      args:
+        - []
+        - 5
+      expected: 0
   hints:
-  - Remember when the current batch started.
-  - A commit at or after start + window starts a new batch.
+    - Store the time at which the current group has started.
+    - If `t >= start + window_ms`, a new group starts. Count it and set `start` to `t`.
   solution: |-
     def fsync_count(commit_ms, window_ms):
         flushes, start = 0, None

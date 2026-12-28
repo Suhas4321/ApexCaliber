@@ -1,180 +1,205 @@
 id: dbms-m7-mvcc
 track: dbms
 module: dbms-m7
-title: "MVCC: readers do not block writers"
-summary: An update never edits a row in place. It writes a new row version and marks the old one deleted. Each transaction reads the versions committed when its snapshot began, so readers and writers do not wait.
+title: 'MVCC: read and write at the same time'
+summary: An UPDATE doesn't overwrite the old row. PostgreSQL writes a new version and keeps the old one, so a long report can still read it.
 tier: B
 level: builder
 fast_track: true
 position: 3
 minutes: 7
-prereqs: [dbms-m7-wal-recovery]
+prereqs:
+  - dbms-m7-wal-recovery
 sources:
-- title: 'PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/mvcc-intro.html
-- title: 'PostgreSQL docs, "System Columns" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/ddl-system-columns.html
-- title: 'PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/routine-vacuuming.html
-- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/explicit-locking.html
-- title: 'PostgreSQL docs, "Client Connection Defaults" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-client.html
-- title: 'MySQL docs, "InnoDB Multi-Versioning" (read 17 Dec 2026)'
-  url: https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html
-
-question: "A long report is reading the accounts table while customers keep updating balances. The report does not freeze, and the customers do not wait for it. How can both touch the same rows at once?"
-
+  - title: PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/mvcc-intro.html
+  - title: PostgreSQL docs, "System Columns" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/ddl-system-columns.html
+  - title: PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+  - title: PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/explicit-locking.html
+  - title: PostgreSQL docs, "Client Connection Defaults" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-client.html
+  - title: MySQL docs, "InnoDB Multi-Versioning" (read 17 Dec 2026)
+    url: https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html
+question: A long report reads the table with all accounts. At the same time, customers change their balances. Nobody has to wait, although both use the same rows, so how is this possible?
 idea:
   text: |-
-    **MVCC** stands for multi-version concurrency control. The database keeps **several versions** of a row. An `UPDATE` writes a **new version** and leaves the old one in place.
+    PostgreSQL can keep **several versions** of a row. This is called **MVCC** (multi-version concurrency control). An `UPDATE` writes a **new version**, and the old one stays.
 
-    Each version carries two stamps. **xmin** is the transaction that created it, and **xmax** is the transaction that deleted or replaced it. A transaction reads the versions that were **committed when its snapshot was taken**.
+    Each version stores two numbers:
 
-    So a reader sees the old version, a writer creates the new one, and neither waits. The PostgreSQL docs put it as: reading never blocks writing, and writing never blocks reading.
+    - **`xmin`**: the transaction that created it.
+    - **`xmax`**: the transaction that replaced or deleted it. If it is empty, this is the current version.
+
+    When a query starts, it gets a **snapshot**: it sees only what was saved with `COMMIT` before this moment.
+
+    So a report reads the old version, while an `UPDATE` writes the new one. Reading doesn't block writing, and writing doesn't block reading.
   figure:
     kind: table
-    alt: "Two versions of one row: version 1 balance 100 created by transaction 101 and replaced by 102; version 2 balance 70 created by 102. A reader whose snapshot began before 102 committed sees only version 1."
-    caption: "Illustrative transaction numbers. After transaction 102 commits, new snapshots see version 2."
+    alt: 'Two versions of one row: version 1 balance 100 created by transaction 101 and replaced by 102; version 2 balance 70 created by 102. A reader whose snapshot began before 102 committed sees only version 1.'
+    caption: Transaction 102 has replaced the version with 100. An older snapshot still sees 100.
     tables:
-    - title: "accounts, row 'asha'"
-      columns: [balance, xmin, xmax, old snapshot sees]
-      highlight: [xmax]
-      rows:
-      - cells: ["100", "101", "102", "yes"]
-        state: removed
-      - cells: ["70", "102", "empty", "no"]
-        state: added
-
+      - title: accounts, row 'asha'
+        columns:
+          - balance
+          - xmin
+          - xmax
+          - old snapshot sees
+        highlight:
+          - xmax
+        rows:
+          - cells:
+              - '100'
+              - '101'
+              - '102'
+              - 'yes'
+            state: removed
+          - cells:
+              - '70'
+              - '102'
+              - empty
+              - 'no'
+            state: added
 analogy:
   text: |-
-    Imagine dated photocopies of a catalogue page. When a book is moved, the librarian does not erase the old page. They add a new dated page.
+    In a library, a page of the catalogue is never erased. If something changes, there is a new page with the current date, and the old one stays.
 
-    You read the copy from the day you walked in. Staff keep adding newer pages without disturbing your copy.
-  breaks: Photocopies pile up forever on a desk. In PostgreSQL the old versions are cleaned up later by `VACUUM`, which the last lesson of this module covers.
-
+    You read the page that was valid when you arrived. Meanwhile, new pages can be added.
+  breaks: Old pages would stay there forever. PostgreSQL removes old versions later with `VACUUM` (last lesson of this module).
 example:
   text: |-
-    A report starts at transaction 100 and sees Asha's balance as 100. Transaction 102 then updates it to 70 and commits.
+    Asha's balance is 100. A report starts and gets its snapshot. Then transaction 102 changes the balance to 70 and runs `COMMIT`.
 
-    The report still sees 100, because its snapshot began first. A report that starts after the commit sees 70.
+    - The report started before the `COMMIT`, so it still sees **100**.
+    - A new report starts after the `COMMIT`, so it sees **70**.
   figure:
     kind: table
-    alt: "Which balance each reader sees: a snapshot taken before transaction 102 commits sees 100; a snapshot taken after sees 70."
-    caption: "Illustrative. The older version stays until no snapshot can need it."
+    alt: 'Which balance each reader sees: a snapshot taken before transaction 102 commits sees 100; a snapshot taken after sees 70.'
+    caption: What you see depends on when your snapshot was taken.
     tables:
-    - title: "what each snapshot sees"
-      columns: [snapshot taken, sees]
-      highlight: [sees]
-      rows:
-      - cells: ["before 102 commits", "100"]
-      - cells: ["after 102 commits", "70"]
-
+      - title: what each snapshot sees
+        columns:
+          - snapshot taken
+          - sees
+        highlight:
+          - sees
+        rows:
+          - cells:
+              - before 102 commits
+              - '100'
+          - cells:
+              - after 102 commits
+              - '70'
 visual:
-  intro: The row-versions table is the same idea the simulator in the next lesson shows live, with xmin and xmax filling in as steps run.
+  intro: This is what happens to a version. In the next lesson, you can see it live in a simulator.
   figure:
     kind: flow
-    alt: "An update creates a new row version; the old version stays for readers with an older snapshot until vacuum removes it."
-    caption: "Illustrative lifecycle of a row version."
+    alt: An update creates a new row version; the old version stays for readers with an older snapshot until vacuum removes it.
+    caption: Version 1 stays until nobody needs it anymore.
     nodes:
-    - {id: v1, label: Version 1, sub: balance 100}
-    - {id: up, label: UPDATE, sub: by txn 102, accent: true}
-    - {id: v2, label: Version 2, sub: balance 70}
-    - {id: vac, label: VACUUM, sub: removes old copy}
+      - id: v1
+        label: Version 1
+        sub: balance 100
+      - id: up
+        label: UPDATE
+        sub: transaction 102
+        accent: true
+      - id: v2
+        label: Version 2
+        sub: balance 70
+      - id: vac
+        label: VACUUM
+        sub: removes old copy
     edges:
-    - {from: v1, to: up}
-    - {from: up, to: v2}
-    - {from: v2, to: vac, label: when unneeded}
+      - from: v1
+        to: up
+      - from: up
+        to: v2
+      - from: v2
+        to: vac
+        label: not needed
   predict:
-  - prompt: "A reader's snapshot began before transaction 102 committed an update to a row. What does the reader see for that row?"
-    choices:
-    - "The old version, because the update was not committed when its snapshot began"
-    - "The new version, because it is the latest"
-    - "An error"
-    answer: 0
-    reveal: "A snapshot only includes changes committed before it was taken. The reader keeps seeing the old version, even after 102 commits, for as long as its snapshot lasts."
-  - prompt: "An `UPDATE` changes one column of a row. What happens to the old row version?"
-    choices:
-    - "It stays as a dead version until VACUUM removes it"
-    - "It is overwritten immediately"
-    - "It is moved to a backup table"
-    answer: 0
-    reveal: "PostgreSQL writes a whole new row version and marks the old one with an xmax. The old one remains for older snapshots and is cleaned up later by vacuum."
-
+    - prompt: A report gets its snapshot. Then transaction 102 changes a row and runs COMMIT. What does the report see in this row?
+      choices:
+        - The old version, because the change was not saved yet when the snapshot was taken
+        - The new version, because it is the latest one
+        - An error
+      answer: 0
+      reveal: A snapshot contains only what was saved before it was taken. So the report sees the old version, also after the COMMIT of 102.
+    - prompt: An `UPDATE` changes one column of a row. What happens to the old version?
+      choices:
+        - It stays until VACUUM removes it
+        - It is overwritten immediately
+        - It is moved to another table
+      answer: 0
+      reveal: PostgreSQL writes a complete new version and stores the number of the transaction in the `xmax` of the old one. Later, VACUUM removes the old version.
 real_life:
   use: |-
-    MVCC is why a **long report does not freeze your app**, and why a slow `SELECT` does not stop `UPDATE`s. It also explains **table bloat**: dead versions pile up until vacuum removes them.
+    Because of MVCC, a long report doesn't stop your app. But there is a disadvantage: the old versions need space until `VACUUM` removes them.
 
-    You can see the stamps yourself. `SELECT xmin, xmax, * FROM accounts` shows each row's system columns. I did not run this on PostgreSQL here, since SQLite has no such columns.
+    In PostgreSQL, you can see the two numbers: `SELECT xmin, xmax, * FROM accounts`.
   story:
     label: illustrative
     text: |-
-      A nightly export read a big table for twenty minutes. Daytime customers kept writing to it the whole time, with no waits.
+      Every night, an export read a large table for twenty minutes. At the same time, customers changed their data, and nobody had to wait.
 
-      The cost showed up elsewhere: the table grew, because the export's old snapshot kept dead row versions from being cleaned up.
-
-engineer_note: Say "MVCC keeps several row versions stamped with xmin and xmax, and each transaction reads its own snapshot, so readers and writers do not block each other."
-
-# VERIFY: PostgreSQL docs, mvcc-intro: reading never blocks writing and writing never blocks reading; ddl-system-columns: xmin is the inserting transaction ID and xmax the deleting one
+      But the table became larger. As long as the export was running, PostgreSQL had to keep the old versions.
+engineer_note: PostgreSQL keeps several versions of a row, and each query sees the ones from its snapshot. So reading and writing don't block each other.
 checks:
-- prompt: "A transaction updates a row. What does PostgreSQL store?"
-  choices:
-  - "A new row version, with the old one marked deleted by this transaction"
-  - "The same row, edited in place"
-  - "Only the changed column, in a separate table"
-  answer: 0
-  explanation: Editing in place sounds natural, but it would break readers using older snapshots. A new version lets them keep reading the old one.
-- prompt: "What do xmin and xmax record on a row version?"
-  choices:
-  - "xmin is the transaction that created it, xmax the one that deleted or replaced it"
-  - "The smallest and largest values in the row"
-  - "The row's position in the table"
-  answer: 0
-  explanation: The names look like numeric min and max of data. They are transaction IDs that decide which snapshots can see the version.
-
+  - prompt: A transaction changes a row. What does PostgreSQL store?
+    choices:
+      - A new version of the row, and the old one is marked as replaced
+      - The same row with the new value, and the old value is overwritten
+      - Only the changed column, in another table
+    answer: 0
+    explanation: It writes a new version of the row and marks the old one as replaced. So queries with an older snapshot can still read the old one.
+  - prompt: What do `xmin` and `xmax` of a row version mean?
+    choices:
+      - '`xmin` is the transaction that created it, and `xmax` is the one that replaced or deleted it'
+      - The smallest and the largest value of the row
+      - The place of the row in the table
+    answer: 0
+    explanation: They are the numbers of transactions. PostgreSQL uses them to decide which queries can see this version.
 deck:
-- level: core
-  question: What is MVCC and what problem does it solve?
-  weak: A way to handle many users.
-  s15: "Multi-version concurrency control keeps several versions of a row, so readers use a snapshot and never block writers, and writers never block readers."
-  s45: |-
-    An update writes a new row version and marks the old one with the updating transaction as xmax. Each transaction reads the versions committed when its snapshot began, so a long read sees a steady picture while writes continue. The price is that old versions must be cleaned up later by vacuum, and long-open transactions delay that cleanup.
-  followup:
-    question: Do two writers to the same row still wait?
-    answer: Yes. MVCC removes read-write blocking, but two updates to the same row still queue, one after the other.
-- level: why
-  question: Why does MVCC lead to table bloat?
-  weak: It stores too much.
-  s15: "Every update leaves a dead old version behind. Until vacuum removes it, the table and its indexes carry extra data."
-  s45: |-
-    Because updates and deletes never remove the old version at once, dead versions accumulate. Vacuum reclaims them, but only once no running transaction could still need them. A transaction left open for hours holds that line back, so dead rows pile up and the table grows. Short transactions and healthy autovacuum keep bloat in check.
-  followup:
-    question: Is it the same in MySQL InnoDB?
-    answer: InnoDB also keeps old versions for snapshots, but it stores them in undo logs and keeps the latest version in the table. The details differ, so say which engine you mean.
-
+  - level: core
+    question: What is MVCC and what problem does it solve?
+    weak: A way to handle many users.
+    s15: Multi-version concurrency control keeps several versions of a row, so readers use a snapshot and never block writers, and writers never block readers.
+    s45: An update writes a new row version and marks the old one with the updating transaction as xmax. Each transaction reads the versions committed when its snapshot began, so a long read sees a steady picture while writes continue. The price is that old versions must be cleaned up later by vacuum, and long-open transactions delay that cleanup.
+    followup:
+      question: Do two writers to the same row still wait?
+      answer: Yes. MVCC removes read-write blocking, but two updates to the same row still queue, one after the other.
+  - level: why
+    question: Why does MVCC lead to table bloat?
+    weak: It stores too much.
+    s15: Every update leaves a dead old version behind. Until vacuum removes it, the table and its indexes carry extra data.
+    s45: Because updates and deletes never remove the old version at once, dead versions accumulate. Vacuum reclaims them, but only once no running transaction could still need them. A transaction left open for hours holds that line back, so dead rows pile up and the table grows. Short transactions and healthy autovacuum keep bloat in check.
+    followup:
+      question: Is it the same in MySQL InnoDB?
+      answer: InnoDB also keeps old versions for snapshots, but it stores them in undo logs and keeps the latest version in the table. The details differ, so say which engine you mean.
 resources:
-- title: 'PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/mvcc-intro.html
-  kind: docs
-  level: builder
-  minutes: 5
-- title: 'Phil Eaton, "Implementing MVCC and major SQL transaction isolation levels" (2024) (read 17 Dec 2026)'
-  url: https://notes.eatonphil.com/2024-05-16-mvcc.html
-  kind: article
-  level: advanced
-  minutes: 20
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/mvcc-intro.html
+    kind: docs
+    level: builder
+    minutes: 5
+  - title: Phil Eaton, "Implementing MVCC and major SQL transaction isolation levels" (2024) (read 17 Dec 2026)
+    url: https://notes.eatonphil.com/2024-05-16-mvcc.html
+    kind: article
+    level: advanced
+    minutes: 20
 format: v3.1
 worked_scenario:
   domain: account balance report
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. Asha's row has two versions: 100, made by transaction 101 and replaced by 102, and 70, made by 102. The transaction numbers are illustrative.
+      The example from above: Asha's row has two versions. 100 was created by transaction 101 and replaced by 102, and 70 was created by 102.
 
-      A report takes its snapshot while 102 is still running. The program reads Asha's balance for the report before and after 102 commits, then for a report that starts later.
-  goal: "Use xmin, xmax and a snapshot to work out which row version each reader sees, with no reader waiting for the writer."
+      A report takes its snapshot while 102 is still running. The program shows what the report sees before and after the `COMMIT`, and what a new report sees.
+  goal: Use xmin, xmax and a snapshot to find out which version each report sees.
   code: |-
     ROWS = [            # balance, xmin, xmax
         [100, 101, 102],
@@ -199,33 +224,37 @@ worked_scenario:
         later = read(set(committed))     # a report started now
         return [during, after, later]
   walkthrough:
-  - line: 2
-    note: "The old version: transaction 101 made it and 102 replaced it. Both versions exist while 102 runs."
-  - line: 8
-    note: "A version counts only if the transaction that made it had committed when the snapshot was taken."
-  - line: 9
-    note: "It is hidden if the transaction that replaced it had also committed by then."
-  - line: 18
-    note: "102 has written 70 but not committed, so the report sees 100 and does not wait for the writer."
-  - line: 20
-    note: "102 has now committed, but the report's snapshot is older, so it still sees 100."
-  - line: 21
-    note: "A report started after the commit sees 70, as in the lesson's table."
+    - line: 2
+      note: 'The old version: created by 101 and replaced by 102. While 102 is running, both versions exist.'
+    - line: 8
+      note: A version is visible only if the transaction that created it is in the snapshot.
+    - line: 9
+      note: It isn't visible if the transaction that replaced it is also in the snapshot.
+    - line: 18
+      note: 102 has written 70 but not saved it yet. So the report sees 100 and doesn't have to wait.
+    - line: 20
+      note: 102 has now saved its change. But the snapshot of the report is older, so it still sees 100.
+    - line: 21
+      note: A new report has a new snapshot, so it sees 70.
 practice_scenario:
   domain: warehouse stock
   story:
     label: illustrative
     text: |-
-      A warehouse app keeps row versions for its stock counts. Each version records the transaction that made it and the one that replaced or deleted it. A stock screen reads through one snapshot.
+      An app for a warehouse stores several versions of each number. For each version, it knows which transaction created it and which one replaced or deleted it. A page shows the numbers of one snapshot.
 
-      The first version showed only rows with no xmax. The screen flashed counts from updates that hadn't committed and dropped rows whose delete hadn't committed.
+      The first version showed all rows without an `xmax`. So it showed changes that were not saved yet, and some rows were missing.
   task: |-
-    Write `visible_rows(versions, snapshot)`. Each version is `[item, qty, xmin, xmax]`, where `xmax` is `None` if nothing replaced or deleted it. `snapshot` lists the transactions that had committed when the snapshot was taken.
+    Write `visible_rows(versions, snapshot)`. Each version is `[item, qty, xmin, xmax]`.
 
-    A version is visible if `xmin` is in the snapshot and `xmax` is not. Return `[item, qty]` for each visible version, in the order given.
+    If nothing has replaced or deleted it, `xmax` is `None`. `snapshot` is the list of the transactions that were already saved when the snapshot was taken.
+
+    A version is visible if `xmin` is in the snapshot and `xmax` isn't. Return `[item, qty]` for each visible version, in the given order.
   function:
     name: visible_rows
-    params: [versions, snapshot]
+    params:
+      - versions
+      - snapshot
   starter: |-
     def visible_rows(versions, snapshot):
         rows = []
@@ -234,27 +263,70 @@ practice_scenario:
                 rows.append([item, qty])
         return rows
   tests:
-  - name: "a committed update"
-    args: [[["bolt", 5, 1, 2], ["bolt", 3, 2, null]], [1, 2]]
-    expected: [["bolt", 3]]
-  - name: "an update not yet committed"
-    args: [[["bolt", 5, 1, 2], ["bolt", 3, 2, null]], [1]]
-    expected: [["bolt", 5]]
-  - name: "a committed delete"
-    args: [[["nut", 9, 1, 3]], [1, 3]]
-    expected: []
-  - name: "a delete not yet committed"
-    args: [[["nut", 9, 1, 3]], [1]]
-    expected: [["nut", 9]]
-  - name: "an insert not yet committed"
-    args: [[["pin", 4, 5, null]], [1]]
-    expected: []
-  - name: "no versions"
-    args: [[], [1]]
-    expected: []
+    - name: a committed update
+      args:
+        - - - bolt
+            - 5
+            - 1
+            - 2
+          - - bolt
+            - 3
+            - 2
+            - null
+        - - 1
+          - 2
+      expected:
+        - - bolt
+          - 3
+    - name: an update not yet committed
+      args:
+        - - - bolt
+            - 5
+            - 1
+            - 2
+          - - bolt
+            - 3
+            - 2
+            - null
+        - - 1
+      expected:
+        - - bolt
+          - 5
+    - name: a committed delete
+      args:
+        - - - nut
+            - 9
+            - 1
+            - 3
+        - - 1
+          - 3
+      expected: []
+    - name: a delete not yet committed
+      args:
+        - - - nut
+            - 9
+            - 1
+            - 3
+        - - 1
+      expected:
+        - - nut
+          - 9
+    - name: an insert not yet committed
+      args:
+        - - - pin
+            - 4
+            - 5
+            - null
+        - - 1
+      expected: []
+    - name: no versions
+      args:
+        - []
+        - - 1
+      expected: []
   hints:
-  - "Ask two questions of each version: had its maker committed, and had its replacer committed, when the snapshot was taken?"
-  - "`None` is never in the snapshot, so `xmax not in snapshot` also covers versions that nothing replaced."
+    - 'Ask two questions: was the transaction that created it already saved? And the one that replaced it?'
+    - '`None` is never in the snapshot. So `xmax not in snapshot` is also correct for versions that nobody has replaced.'
   solution: |-
     def visible_rows(versions, snapshot):
         rows = []

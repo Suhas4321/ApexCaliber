@@ -4,58 +4,42 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: What happens when a heavily cached key (such as a celebrity's
-    profile or a Black Friday flash deal) expires under 10,000 requests/second? Every
-    concurrent worker experiences a simultaneous cache miss and rushes to query the
-    primary relational database at the exact same millisecond. This catastrophe is
-    known as the Cache Stampede (or Thundering Herd). The database connection pool
-    is instantly depleted, CPU utilization hits 100%, and query execution times spike
-    from 2ms to over 30 seconds, triggering cascading 504 Gateway Timeouts across
-    the entire application cluster.
-  brute_force: Letting every thread that experiences a cache miss query the database
-    independently. Under high concurrency, 5,000 concurrent cache misses trigger 5,000
-    duplicate expensive SQL joins for the identical record.
+  problem_it_solves: "The value of a popular page is in the cache. When its time is over, it is deleted. If 5,000 requests arrive at this moment, none of them finds the value, and all of them ask the database at once. This is called a **cache stampede**, and it can overload the database."
+  brute_force: "Let each request that doesn't find the value ask the database. Then 5,000 requests run the same query 5,000 times."
   brute_force_complexity: O(C * D) where C is concurrent requests and D is database
     query latency.
-  key_insight: 'Protect the database using a Mutex Lock (Distributed Lock): 1. On
-    cache miss, attempt to acquire a lock for the key: `SET lock:<key> <token> NX
-    EX <ttl>`. 2. Only the winner of the lock executes the heavy database query and
-    repopulates the cache. 3. All other waiting requests either wait for the lock
-    holder to finish or back off briefly and retry reading from the cache. 4. Once
-    the cache is populated, the lock holder releases the lock, allowing waiting callers
-    to hit the freshly populated cache in RAM.'
+  key_insight: |-
+    Use a **lock** (mutex): only one request may calculate the value.
+
+    - The first request gets the lock, asks the database and stores the value in the cache.
+    - All others see the lock and wait. After that, they read the value from the cache.
+
+    In Redis, you get such a lock with `SET lock:<key> <token> NX EX <seconds>`. `NX` means: only if it doesn't exist yet. `EX` deletes the lock after some seconds, in case the program crashes.
   real_world: Hot sports scoreboards (IPL/FIFA live scorecards), viral tweet view
     counters, Black Friday lightning deals on Amazon, and stock ticker quote caching.
 statement:
-  clean: "Implement a **Cache Stampede Mutex Lock Simulator**:\n`simulate_stampede_mutex(database:\
-    \ dict[str, str], requests: list[str]) -> dict`.\n\n### Background\nWhen multiple\
-    \ concurrent requests query the same expired key simultaneously, without a lock\
-    \ every request hits the database.\nWith a mutex lock, the first request to miss\
-    \ acquires the lock, queries the database, and fills the cache.\nAll concurrent\
-    \ requests for that key in the same batch observe the lock, wait, and read from\
-    \ the cache once populated.\n\n### Execution Rules:\n1. Initialize:\n   - `cache:\
-    \ dict[str, str] = {}` (in-memory cache)\n   - `locks: set[str] = set()` (currently\
-    \ active lock keys)\n   - `db_queries: int = 0` (counter of actual database queries\
-    \ executed)\n   - `cache_hits: int = 0`\n   - `cache_misses: int = 0`\n   - `lock_waits:\
-    \ int = 0` (counter of requests that had to wait because another thread held the\
-    \ lock)\n   - `results: list[any] = []`\n2. Process incoming requests in order:\n\
-    \   - For each `key` in `requests`:\n     - **Step 1: Check Cache**\n       -\
-    \ If `key in cache`:\n         - Increment `cache_hits += 1`.\n         - Append\
-    \ `cache[key]` to `results`.\n         - Continue to next request.\n     - **Step\
-    \ 2: Cache Miss Handling**\n       - Increment `cache_misses += 1`.\n       -\
-    \ Check if lock for `key` is currently held (`key in locks`):\n         - If `key\
-    \ in locks`:\n           - Increment `lock_waits += 1`.\n           - The caller\
-    \ waits. In this batch execution, since the lock holder will finish before this\
-    \ step concludes, retrieve `cache.get(key)` or `database.get(key)`.\n        \
-    \   - Append the retrieved value to `results`.\n         - If `key not in locks`:\n\
-    \           - Acquire the lock: `locks.add(key)`.\n           - Query primary\
-    \ database: `db_queries += 1`.\n           - `val = database.get(key)`.\n    \
-    \       - Populate cache: if `val is not None`, `cache[key] = val`.\n        \
-    \   - Append `val` to `results`.\n           - Release lock: `locks.remove(key)`.\n\
-    3. Return a telemetry summary dictionary:\n   - `\"cache_hits\"`: int\n   - `\"\
-    cache_misses\"`: int\n   - `\"db_queries\"`: int\n   - `\"lock_waits\"`: int\n\
-    \   - `\"results\"`: list of returned values\n   - `\"stampede_prevented\"`: bool\
-    \ (`True` if `db_queries < cache_misses`, else `False`)\n"
+  clean: |
+    Simulate how a lock protects the database from a **Cache Stampede** (many requests ask the database for the same value at once). Write `simulate_stampede_mutex(database, requests)`.
+
+    - `database`: a dictionary with the values.
+    - `requests`: a list of keys that are read one after the other.
+
+    Start with an empty cache and an empty set `locks`. For each key:
+
+    **The key is in the cache:**
+
+    - Add 1 to `cache_hits`. The result is the value from the cache.
+
+    **The key isn't in the cache:** add 1 to `cache_misses`. Then there are two cases.
+
+    - **The key is in `locks`:** add 1 to `lock_waits`. The result is the value from the cache or, if it isn't there, from the database.
+    - **The key isn't in `locks`:** add the key to `locks`, and add 1 to `db_queries`. Read the value from the database, and store it in the cache if it exists. The result is this value, or `None`. Then remove the key from `locks`.
+
+    Return a dictionary with:
+
+    - `cache_hits`, `cache_misses`, `db_queries` and `lock_waits`
+    - `results`: the list of all results in their order.
+    - `stampede_prevented`: `True` if `db_queries` is smaller than `cache_misses`, else `False`.
   oa_story: '**Hotstar Live Cricket Streaming — Virat Kohli Century Milestone**
 
 
@@ -86,12 +70,11 @@ statement:
     output: '{"cache_hits": 3, "cache_misses": 1, "db_queries": 1, "lock_waits": 0,
       "results": ["100_runs", "100_runs", "100_runs", "100_runs"], "stampede_prevented":
       false}'
-    explanation: First request misses and populates cache. Subsequent requests in
-      sequence hit cache.
+    explanation: "The first request asks the database and stores the value. The other three find it in the cache."
   - input: 'database = {"deal": "50_pct_off"}, requests = ["deal"]'
     output: '{"cache_hits": 0, "cache_misses": 1, "db_queries": 1, "lock_waits": 0,
       "results": ["50_pct_off"], "stampede_prevented": false}'
-    explanation: Single request misses and queries DB.
+    explanation: "There is only one request. It doesn't find the value and asks the database."
   constraints:
   - 0 <= len(database) <= 500
   - 0 <= len(requests) <= 1000
@@ -253,12 +236,9 @@ drills:
     \    return True\n        return False\n"
   hint: Check membership before removing.
 hints:
-- 'Maintain `cache: dict`, `locks: set`, and counters for `hits`, `misses`, `db_queries`,
-  and `lock_waits`.'
-- 'When key is in cache: increment `cache_hits` and record `cache[key]`.'
-- 'On miss: increment `cache_misses`. If `key in locks`: increment `lock_waits`, wait
-  for completion, and record value. Otherwise: lock, query DB (`db_queries += 1`),
-  populate cache, record value, and unlock.'
+  - "You need a dictionary for the cache, a set for the locks, four counters and a list for the results."
+  - "If the key is in the cache, count a hit and take the value. If not, count a miss and check if the key is in `locks`."
+  - "Without a lock: `locks.add(key)`, then `db_queries += 1`, `val = database.get(key)`, store the value if it isn't `None`, and at the end `locks.remove(key)`."
 solution:
   code: "class Solution:\n    def simulate_stampede_mutex(self, database: dict[str,\
     \ str], requests: list[str]) -> dict:\n        cache: dict[str, str] = {}\n  \
@@ -277,10 +257,12 @@ solution:
     : db_queries,\n            \"lock_waits\": lock_waits,\n            \"results\"\
     : results,\n            \"stampede_prevented\": db_queries < cache_misses,\n \
     \       }\n"
-  explanation: A mutex lock coordinates concurrent misses on hot cache keys. The first
-    caller acquires the lock and queries the database. All other simultaneous callers
-    observe the active lock, avoiding redundant downstream load and safely consuming
-    the freshly computed result once the lock holder populates the cache.
+  explanation: |
+    In the first example, the first request gets the lock and asks the database. After that, the value is in the cache, and the other three are hits.
+
+    The simulation processes one request after the other. So each lock is already removed when the next request comes, `lock_waits` is always 0, and `stampede_prevented` is always `False`.
+
+    In a real server, many requests run at the same time. Then the lock is important: the others arrive while the first one is still waiting for the database. They wait too and then find the value in the cache.
   time: O(N) where N is request volume
   space: O(C) for cached entries in RAM
 pitch_script: '**(Clarify)** "We need to prevent cache stampedes where multiple concurrent

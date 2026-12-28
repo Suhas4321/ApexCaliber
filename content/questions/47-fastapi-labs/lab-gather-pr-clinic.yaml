@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch two partial-failure defects in a healthcare clinic fan-out PR: gather without return_exceptions=True crashing on one error, and missing per-call timeout hanging on a slow branch."
-  brute_force: "Checking only that GET /patients/7/summary returns 200 when all three services are fast and healthy."
+  problem_it_solves: "Find two errors: if one source fails, the whole answer fails, and if one source is slow, the route waits without a limit."
+  brute_force: "Test only the case in which all three sources are fast and work."
   brute_force_complexity: "Fails the entire patient page on one optional source error and hangs indefinitely on one slow downstream service."
-  key_insight: "Wrap each source fetch in asyncio.timeout(0.25), pass return_exceptions=True to asyncio.gather, and collect warnings for failed or timed-out branches."
+  key_insight: "Put each call into asyncio.timeout(0.25). Add return_exceptions=True to asyncio.gather, and put the errors into the list warnings."
   real_world: "Healthcare clinic summary endpoints aggregating labs, imaging, and pharmacy feeds."
 statement:
-  clean: |-
-    An AI-assisted pull request aggregates three clinic sources (`labs`, `imaging`, `pharmacy`) into a patient summary endpoint (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A route shows a summary of a patient (an invented example). It asks three clinic sources: `labs`, `imaging` (for example X-rays) and `pharmacy`. An AI wrote this pull request. Read the changed lines, mark the risky ones, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: a patient summary endpoint passed normal tests yet returned 500 or timed out whenever a single optional feed failed or slowed down.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /patients/7/summary?fail_pharmacy=true'
     output: '200 OK {"patient_id": 7, "sources": {"labs": "clear", "imaging": "normal"}, "warnings": ["pharmacy: RuntimeError"]}'
-    explanation: Partial failures degrade cleanly into warnings while healthy sources return 200.
+    explanation: "`pharmacy` fails, but the other two sources work. The doctor still sees their results, and the warning says what is missing."
   constraints:
-  - "All three clinic sources run concurrently (max_in_flight == 3)"
-  - "If the pharmacy feed fails, the summary still returns 200 with labs, imaging, and a non-empty warnings list"
-  - "If the imaging feed stalls, the summary still answers 200 quickly with labs, pharmacy, and a warning"
+  - "The three sources are asked at the same time (max_in_flight == 3)"
+  - "If pharmacy fails, the answer is still 200, with labs, imaging and a warning"
+  - "If imaging is too slow, the answer still comes quickly with 200, with labs, pharmacy and a warning"
 constraint_quiz:
   prompt: Why did `fail_pharmacy=true` return HTTP `500` instead of `200` with a warning?
   options:
@@ -92,9 +92,9 @@ starter_code: |
           raise HTTPException(503, detail="all sources failed")
       return {"patient_id": patient_id, "sources": data, "warnings": warnings}
 hints:
-- "Test a failing feed and a stalled feed against the constraints to see which guarantees the PR breaks."
-- "Read the `asyncio.gather` and `asyncio.timeout` entries in the Docs tab."
-- "Wrap `await fetch_source(...)` inside `_call_one` in `async with asyncio.timeout(0.25):` and pass `return_exceptions=True` to `asyncio.gather(...)`."
+  - "Try a source that returns an error, and then a source that doesn't answer. Which rules are broken?"
+  - "Read about asyncio.gather and asyncio.timeout in the Docs tab."
+  - "In _call_one, put await fetch_source(...) into async with asyncio.timeout(0.25). Add return_exceptions=True to asyncio.gather."
 solution:
   code: |
     import asyncio
@@ -145,7 +145,8 @@ solution:
         if not data:
             raise HTTPException(503, detail="all sources failed")
         return {"patient_id": patient_id, "sources": data, "warnings": warnings}
-  explanation: "Adding `asyncio.timeout(0.25)` inside `_call_one` prevents a stalled imaging call from hanging the route, and passing `return_exceptions=True` to `asyncio.gather` preserves healthy sources on partial failures."
+  explanation: |
+    Without a time limit, a slow source kept the whole route waiting. Now each call stops after 0.25 seconds. And without `return_exceptions=True`, the first error ended `gather`, so the good results were lost. Now the errors are returned like results and appear in `warnings`.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed two fan-out defects in the clinic PR: added `asyncio.timeout(0.25)` inside `_call_one` so a slow source does not stall the endpoint, and added `return_exceptions=True` to `asyncio.gather` so one failing feed degrades into `warnings` instead of returning 500."

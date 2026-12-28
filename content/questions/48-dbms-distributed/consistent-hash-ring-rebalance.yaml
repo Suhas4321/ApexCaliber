@@ -4,28 +4,36 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Quantify why dynamic `sha256(key) % N` triggers mass key migrations when expanding a cluster from `old_n`
-    to `new_n` shards, whereas a SHA-256 consistent hash ring with virtual nodes moves only ~`1 / new_n` of keys.
-  brute_force: >-
-    Routing keys with `hash % N` and expecting only a fifth of keys to move when scaling 4 -> 5 nodes.
+  problem_it_solves: "The rows of a large database are divided between 4 servers (**shards**). Now you add a fifth one. How many rows must move to another server? The answer depends on the way in which you divide the rows, and in this task you count it for two ways."
+  brute_force: "Calculate `hash(key) % N`: the remainder of the division by the number of servers. With 5 servers and not 4, nearly every remainder changes. For example, 14 % 4 = 2, but 14 % 5 = 4. So about 80 percent of the rows must move."
   brute_force_complexity: "O(K) migration disaster: 75% to 84% of keys change owners when N increments by 1."
-  key_insight: >-
-    Place `vnodes` hashed virtual points per shard (`"{node}#v{v}"`) onto a sorted ring and search clockwise
-    using `bisect_left` (wrapping around index `0`), comparing owner changes against modular division.
+  key_insight: |-
+    With a **hash ring**, each server has many points on a circle of numbers. A key belongs to the next point clockwise.
+
+    A new server adds its own points. Only the keys directly before these points move to it, so about 1 / 5 of all keys with 5 servers. All others stay where they are.
   real_world: >-
     Dynamo/Cassandra token rings, Memcached consistent hashing clients, and dynamic cache shard expansion.
 statement:
   clean: |
-    Implement a resharding movement counter:
-    `count_reshard_moves(keys: list[str], old_n: int, new_n: int, vnodes: int = 32) -> dict`.
+    Count how many keys must move to another server if the number of servers changes from `old_n` to `new_n`. Write `count_reshard_moves(keys, old_n, new_n, vnodes=32)` and compare two ways.
 
-    Compare how many items in `keys` change target shard when cluster size changes from `old_n` (`shard-0 .. shard-{old_n-1}`) to `new_n` (`shard-0 .. shard-{new_n-1}`):
-    1. **Modular routing**: assigns key `k` to integer shard `sha256_int(k) % N`.
-    2. **Consistent hash ring**: builds sorted ring points for every `shard-{i}#v{v}` (`i in 0..N-1`, `v in 0..vnodes-1`) using `sha256_int(...)`, and assigns key `k` clockwise to the first ring point `>= sha256_int(k)` (wrapping to index `0` past the largest ring point).
+    Both ways use the same number for a text `s`: `int(hashlib.sha256(s.encode("utf-8")).hexdigest(), 16)`. Here it is called `h(s)`.
 
-    Here `sha256_int(s)` converts the UTF-8 SHA-256 hex digest of `s` to an integer.
-    Return `{"total_keys": len(keys), "mod_moved": int, "ring_moved": int}`.
+    **Way 1, remainder:** the key `k` belongs to the server `h(k) % N`.
+
+    **Way 2, hash ring:**
+
+    - The servers are called `shard-0`, `shard-1` and so on, up to `shard-(N-1)`.
+    - Each server has `vnodes` points on the ring. The point `v` of the server `shard-i` is at `h("shard-i#vv")`, for example `h("shard-0#v0")`, `h("shard-0#v1")`.
+    - The key `k` belongs to the first point that is larger than or equal to `h(k)`. If there is none, it belongs to the smallest point, because the ring starts again.
+
+    For each key, find its server with `old_n` and with `new_n` servers. If they are different, the key must move.
+
+    Return a dictionary with:
+
+    - `total_keys`: the number of keys.
+    - `mod_moved`: how many keys move with way 1.
+    - `ring_moved`: how many keys move with way 2.
   oa_story: |
     Illustrative capacity expansion: adding a fifth database server under `hash % N` overloaded the network because
     nearly four-fifths of keys had to migrate simultaneously.
@@ -35,11 +43,11 @@ statement:
   examples:
     - input: 'keys=["ord-1001", ..., "ord-1020"] (20 keys), old_n=4, new_n=5, vnodes=32'
       output: '{"total_keys": 20, "mod_moved": 15, "ring_moved": 4}'
-      explanation: Modular hashing relocates 15 of 20 keys; the vnode ring relocates only 4.
+      explanation: "With the remainder, 15 of 20 keys move to another server. With the ring, only 4 move."
   constraints:
-    - "Use deterministic UTF-8 SHA-256 integer mapping for both strategies (never Python hash())"
-    - "Tie-break ring coordinates cleanly in sorted `(point_hash, node_name)` order"
-    - "When old_n == new_n, both mod_moved and ring_moved must be 0"
+  - "Use SHA-256 for both ways, never the Python function hash()"
+  - "Sort the points of the ring by (point, name of the server)"
+  - "If old_n == new_n, both numbers are 0"
 constraint_quiz:
   prompt: When scaling from `4` to `5` shards on `20` keys (`ord-1001..ord-1020`), why did modular hashing move `15` keys while the ring moved `4`?
   options:
@@ -76,9 +84,9 @@ starter_code: |
           #       how many keys change shard owner between old_n and new_n.
           pass
 hints:
-  - "Verify `old_n == new_n` gives `0, 0`, check wrap-around past the maximum point in the ring, and confirm ring movement stays small when scaling `4 -> 5`."
-  - "Maintain two sorted parallel lists per ring (coordinates and node IDs) sorted by point hash, look up the clockwise insertion point with wrap-around at the tail, and compare old vs new owners across all keys."
-  - "Define helper `h(s) = int(hashlib.sha256(s.encode('utf-8')).hexdigest(), 16)` and sort `(h(f'shard-{i}#v{v}'), f'shard-{i}')` for `i in range(n), v in range(vnodes)`; use `idx = bisect.bisect_left(ring_h, kh)` with `0 if idx == len(ring_h) else idx`."
+  - "Write a function `h(s)` for the number of a text. For way 1, compare `h(k) % old_n` with `h(k) % new_n`."
+  - "For way 2, create a sorted list of all points for each number of servers. For a key, you need the first point that isn't smaller than `h(k)`. Which function finds a position in a sorted list?"
+  - "`bisect.bisect_left(points, h(k))` returns the position. If it is equal to `len(points)`, use position 0. Then compare the server in the old ring with the one in the new ring."
 solution:
   code: |
     import bisect
@@ -122,9 +130,12 @@ solution:
                 "mod_moved": mod_moved,
                 "ring_moved": ring_moved,
             }
-  explanation: >-
-    Using `bisect_left` over sorted virtual node SHA-256 coordinates wraps cleanly at index `0`, proving
-    only ~`1/new_n` keys relocate compared to `mod_moved` under `% N`.
+  explanation: |
+    For each number of servers, the program creates a ring: a sorted list of the points and a second list with the server of each point.
+
+    `bisect_left` finds the first point that isn't smaller than the number of the key. If the key is behind the last point, the position is `len(points)`, and it starts again with the first one.
+
+    In the example, 15 of 20 keys move with the remainder (75 percent), but only 4 of 20 with the ring (20 percent). This is about 1 / 5, because the fifth server takes its part from the others.
   time: O(N * V log(N * V) + K log(N * V))
   space: O(N * V)
 tests:
