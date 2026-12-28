@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch split-transaction and zero-amount validation bugs in a logistics depot credit transfer PR."
-  brute_force: "Testing only valid depot-to-depot transfers and ignoring missing destination rollback behavior."
+  problem_it_solves: "Find two errors: the credits are taken and added in two separate transactions, and a transfer of 0 is accepted."
+  brute_force: "Test only transfers between two existing depots. The error appears when the second depot is missing."
   brute_force_complexity: "Commits the source depot deduction permanently whenever the destination lookup raises 404."
-  key_insight: "Reject `amount <= 0` with `422` and keep debit, destination validation, and credit inside one `async with labdb.transaction() as tx:` block."
+  key_insight: "Refuse an amount of 0 or less with 422. Take the credits, check the second depot, and add the credits, all in one async with labdb.transaction() block."
   real_world: "Logistics depot credit transfers where regional hub balances must stay conserved across errors."
 statement:
-  clean: |-
-    An AI-assisted pull request implements credit transfers between logistics depots (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A logistics company has several depots (places where goods are stored), and each one has credits (an invented example). An AI wrote a pull request that moves credits between two depots. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: transfers between valid depots looked fine in smoke tests, yet transferring to a decommissioned depot (`404`) still deducted credits from the sending hub.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /depot-transfers {"from_id": "dep_east", "to_id": "dep_missing", "amount": 150}'
     output: '404 Not Found (dep_east credits remain 500)'
-    explanation: A failed destination lookup leaves the source depot's balance intact.
+    explanation: "`dep_missing` doesn't exist, so the answer is 404. The transaction is reverted, and `dep_east` still has its 500 credits."
   constraints:
-  - "Failed transfers to missing depots leave source depot credits untouched"
-  - "Non-positive transfer amounts return 422 without touching the database"
-  - "Valid transfers move credits cleanly and insufficient funds return 409"
+  - "If the second depot doesn't exist, the credits of the first one don't change"
+  - "If the amount is 0 or less, answer with 422 and change nothing in the database"
+  - "A correct transfer moves the credits. If there aren't enough, answer with 409"
 constraint_quiz:
   prompt: Why did `dep_east` lose `150` credits even though `POST /depot-transfers` returned `404 Not Found`?
   options:
@@ -81,9 +81,9 @@ starter_code: |
           )
       return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
 hints:
-- "Run the missing-destination and non-positive-amount scenarios and check whether depot balances remain conserved."
-- "Read the SQLAlchemy Session Basics and Transactions entries in the Docs tab."
-- "Change `body.amount < 0` to `body.amount <= 0` and merge both `async with labdb.transaction() as tx:` blocks into one single transaction block."
+  - "Send a transfer to a missing depot, and one with the amount 0. Is the total of all credits still the same afterwards?"
+  - "Read about Session Basics and Transactions in the Docs tab."
+  - "Change body.amount < 0 to body.amount <= 0. Put the commands of both labdb.transaction() blocks into one block."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -120,7 +120,8 @@ solution:
                 (body.amount, body.to_id),
             )
         return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
-  explanation: "Validating `amount <= 0` rejects zero transfers, and combining debit, destination check, and credit in one `labdb.transaction()` rolls back the debit if destination lookup fails."
+  explanation: |
+    Before, the first transaction took the credits and was saved. Then the second one failed because the depot didn't exist, and the credits were gone. Now everything is in one transaction. If the second depot is missing, the first step is reverted too.
   time: O(1)
   space: O(1)
 pitch_script: "I caught two bugs in the depots PR: `< 0` let zero-credit transfers through instead of `422`, and splitting debit and credit across two `labdb.transaction()` blocks leaked debits whenever the destination depot returned `404`."

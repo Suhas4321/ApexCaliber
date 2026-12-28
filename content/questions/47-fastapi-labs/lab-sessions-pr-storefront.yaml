@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three session authentication flaws in an e-commerce storefront PR: missing cookie security flags + body leak, missing Redis TTL, and missing server-side logout deletion."
-  brute_force: "Checking only that POST /login followed by GET /me returns 200 without verifying flags, expiry, or logout revocation."
+  problem_it_solves: "Find three errors: the cookie isn't protected and its ID is also in the answer, the login never expires, and after the logout, the old cookie still works."
+  brute_force: "Test a login and then GET /me. Both work, so you see nothing of the missing protection."
   brute_force_complexity: "Exposes session credentials in JSON and script-accessible cookies, leaks Redis keys forever, and fails to invalidate sessions on logout."
-  key_insight: "Set `ex=SESSION_TTL` in Redis, pass hardened cookie flags without returning `session_id` in JSON, and call `await r.delete(...)` on `/logout`."
+  key_insight: "Store the login in Redis with ex=SESSION_TTL. Set the cookie with httponly, secure and samesite, and don't write the ID into the JSON. For the logout, delete the key in Redis with await r.delete(...)."
   real_world: "Consumer storefront customer accounts requiring secure cookies, bounded TTLs, and real sign-out revocation."
 statement:
-  clean: |-
-    An AI-assisted pull request implements cookie authentication for an e-commerce storefront (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    An online shop, the storefront, uses cookie authentication (an invented example): after the login, a cookie shows who the user is. The cookie contains a random ID, and the data for it is in Redis. An AI wrote this pull request. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: customers clicking Sign Out noticed old `Cookie` headers still accessed `/account` afterward, and security scanning flagged exposed session IDs and missing cookie/Redis expiration.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /login {"username": "buyer_leo", "password": "shop-pw"} with X-Forwarded-Proto: https'
     output: '200 OK {"username": "buyer_leo"} + Set-Cookie with HttpOnly, Secure, SameSite=lax, Max-Age=1800'
-    explanation: Keeps session identifiers out of JSON and enforces full browser cookie flags.
+    explanation: "The answer contains only the name. The ID is in the cookie, together with all of its flags. 1800 seconds are 30 minutes."
   constraints:
-  - "Login never leaks the session identifier in JSON and always attaches HttpOnly, SameSite=lax, Max-Age=1800, and Secure (when HTTPS)"
-  - "Logged-out sessions return 401 immediately even when a client keeps sending the previous cookie"
-  - "Sessions expire cleanly after 1800 seconds"
+  - "The answer of the login never contains the session ID. The cookie always has HttpOnly, SameSite=lax and Max-Age=1800, and with HTTPS also Secure"
+  - "After the logout, the old cookie gets 401 immediately, even if a client still sends it"
+  - "A login expires after 1800 seconds"
 constraint_quiz:
   prompt: Why did `GET /account` keep returning `200 OK` even after `POST /logout` ran?
   options:
@@ -88,9 +88,9 @@ starter_code: |
           await r.delete(f"sess:{session_id}")
       response.delete_cookie("session_id")
 hints:
-- "Run the HTTPS login check, the expiration check, and the post-logout check to see which assertions fail."
-- "Review cookie hardening flags, token placement, server-side TTL lifetime, and session deletion on logout in the Docs tab."
-- "Add `ex=SESSION_TTL` to `r.set`, restore `httponly=True`, `samesite=\"lax\"`, `max_age=SESSION_TTL`, drop `session_id` from the JSON response, and delete the Redis key inside `/logout`."
+  - "Run three checks: the login over HTTPS, the time after which a login expires, and a request after the logout. Which ones fail?"
+  - "Look at the flags of the cookie, at the place where the ID is sent, at the lifetime in Redis, and at the logout. See the Docs tab."
+  - "Add ex=SESSION_TTL to r.set. Set httponly=True, samesite=\"lax\" and max_age=SESSION_TTL. Remove session_id from the JSON. In /logout, delete the key in Redis."
 solution:
   code: |
     import secrets
@@ -143,7 +143,8 @@ solution:
         if session_id:
             await r.delete(f"sess:{session_id}")
         response.delete_cookie("session_id")
-  explanation: "Adding `ex=SESSION_TTL` expires sessions on the server, tightening `set_cookie` flags and omitting `session_id` from JSON protects the credential, and deleting the Redis key in `/logout` ensures immediate revocation."
+  explanation: |
+    With `httponly=True`, JavaScript can't read the cookie. With `Secure`, it is sent only over HTTPS. With `SameSite=lax`, most requests from other websites don't get it. The ID was also in the JSON, where every script could read it. `ex=SESSION_TTL` ends the login after 30 minutes. And if only the browser deletes the cookie, a copy of it still works, so the logout must also delete the key in Redis.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three security regressions in the storefront auth PR: restored `ex=1800` on `r.set` so sessions expire in Redis, set `httponly=True`, `samesite='lax'`, and `max_age=1800` without leaking `session_id` in JSON, and deleted the Redis key on `/logout`."

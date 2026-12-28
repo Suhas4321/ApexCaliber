@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Enforce cross-field loan term limits tied to loan amount, reject coerced string numbers, and format all validation errors into one custom 422 response body."
-  brute_force: "Checking term_months bounds in route code and letting FastAPI emit the default detail validation structure."
+  problem_it_solves: "Check rules that need two fields, refuse a number that was sent as a text, and send all errors in your own form."
+  brute_force: "Check the months with if lines in the route, and leave the other errors to FastAPI. Then the client gets two different forms of errors."
   brute_force_complexity: "Duplicates business rules across handlers, accepts string numbers silently, and exposes inconsistent 422 payloads."
-  key_insight: "Use StrictInt fields, enforce conditional term limits in @model_validator(mode='after') via ValueError, and register a RequestValidationError exception handler returning custom 422 JSON."
+  key_insight: "StrictInt accepts only real whole numbers. A function with @model_validator(mode='after') sees both fields and raises a ValueError if they don't fit together. An exception handler for RequestValidationError turns every error into your form."
   real_world: "Consumer lending calculators and credit underwriting quote endpoints."
 statement:
-  clean: |-
-    A fintech lending calculator (illustrative) quotes repayments from a loan `amount` and `term_months`. Fill in the `core` slot to enforce strict numeric input types, tie allowed `term_months` limits to the loan `amount`, and wrap all validation errors in a unified custom `422` response format.
+  clean: |
+    A lending calculator shows how much a customer pays per month for a loan (an invented example). The client sends `amount` and `term_months`, the number of months. In the `core` slot, write the checks: both values must be real numbers and not texts, the allowed number of months depends on the amount, and every error has the same form with status `422`.
   oa_story: |-
     Illustrative scenario: a loan quote service accepted stringified numbers from an old mobile client, permitted 60-month terms on tiny loans, and exposed raw framework error arrays to users.
   trigger_keywords:
@@ -20,12 +20,12 @@ statement:
   examples:
   - input: 'POST /loans/quote {"amount": 50000, "term_months": 36}'
     output: '422 Unprocessable Content {"error": "validation_failed", "issues": [...]}'
-    explanation: Loans under 100000 cannot exceed 24 months and return the custom 422 envelope without a detail key.
+    explanation: "50,000 is below 100,000, so at most 24 months are allowed, but the client sent 36. The answer has the new form, without the key `detail`."
   constraints:
-  - "amount must be a strict positive integer and term_months must be a strict integer between 6 and 60"
-  - "Loans under 100000 allow at most 24 months; loans of 100000 or more require at least 12 months"
-  - "Invalid inputs return 422 with {'error': 'validation_failed', 'issues': [...]} and no 'detail' key"
-  - "Valid quotes return 200 with {'amount': ..., 'term_months': ..., 'monthly_estimate': amount // term_months}"
+  - "amount must be a whole number greater than 0, and term_months a whole number from 6 to 60. Texts are refused"
+  - "For an amount below 100000, at most 24 months are allowed. From 100000, at least 12 months are needed"
+  - "Every wrong input gets 422 with {'error': 'validation_failed', 'issues': [...]}. The key 'detail' must not be in the answer"
+  - "A correct request gets 200 with {'amount': ..., 'term_months': ..., 'monthly_estimate': amount // term_months}"
 constraint_quiz:
   prompt: Why should `amount` and `term_months` use strict integer validation on this JSON endpoint?
   options:
@@ -59,9 +59,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about how Pydantic rejects `'50000'`, where cross-field `amount` vs `term_months` checks belong, and how to override the `422` JSON body globally."
-- "Read the Validators, Strict Mode, and `RequestValidationError` entries in the Docs tab."
-- "Register an exception handler for `RequestValidationError` returning `JSONResponse(422, {'error': 'validation_failed', 'issues': ...})`, define `LoanQuoteIn` with `StrictInt` and a `model_validator(mode='after')` raising `ValueError`, and wire `POST /loans/quote`."
+  - "Three questions: How can you refuse the text '50000'? Where can you compare amount with term_months? And where can you change the form of all 422 answers?"
+  - "Read about Validators, Strict Mode and RequestValidationError in the Docs tab."
+  - "Write a handler with @app.exception_handler(RequestValidationError) that returns a JSONResponse with status 422 and {'error': 'validation_failed', 'issues': ...}. Write LoanQuoteIn with StrictInt and a model_validator(mode='after') that raises ValueError. Then write POST /loans/quote."
 solution:
   code: |
     from fastapi import FastAPI
@@ -95,7 +95,8 @@ solution:
             "monthly_estimate": body.amount // body.term_months,
         }
     # TODO-END core
-  explanation: "`StrictInt` blocks string/boolean coercion, `check_term_for_amount` enforces conditional `term_months` caps via `ValueError`, and `@app.exception_handler(RequestValidationError)` formats every validation error into `{'error': 'validation_failed', 'issues': ...}`."
+  explanation: |
+    Normally, Pydantic converts the text `"50000"` to a number. `StrictInt` doesn't do this and also refuses `true`. `check_term_for_amount` runs after the single fields were checked, so it can compare both. Its `ValueError` becomes a `RequestValidationError` like all other errors. So one handler gives every error the same form.
   time: O(1)
   space: O(1)
 pitch_script: "I used `StrictInt` so JSON callers cannot sneak stringified numbers past validation, enforced the `amount`-dependent `term_months` rule inside `@model_validator(mode='after')` raising `ValueError`, and registered a `RequestValidationError` handler to emit a consistent `422` envelope."

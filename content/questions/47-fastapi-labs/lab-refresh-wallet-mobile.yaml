@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Implement single-use refresh token rotation in Redis with atomic GETDEL consumption and whole-family revocation whenever a spent token is replayed."
-  brute_force: "Returning the same refresh token on /refresh or calling r.get without tracking previously used tokens per family."
+  problem_it_solves: "Notice when a refresh token was stolen, and then end the login."
+  brute_force: "Return the same refresh token each time. If somebody copies it, they can use the account until it expires, and nobody notices."
   brute_force_complexity: "Allows stolen refresh tokens to stay valid indefinitely or leaves newer sibling tokens active after a detected replay."
-  key_insight: "Claim live tokens atomically with `await r.getdel(f'rt_live:{tok}')`, record `rt_seen:{tok} -> fam` for every issued token, verify `fam:{fid}` is still active before issuing replacements, and delete `fam:{fid}` whenever a spent token reappears."
+  key_insight: "Store three things in Redis: the login (fam:{fid}), the token that can still be used (rt_live), and every token that was ever given out (rt_seen). GETDEL uses up a token in one step. If a token is only in rt_seen, it was used before, so delete the login."
   real_world: "Mobile fintech wallet backends preventing silent cloning of long-lived refresh tokens."
 statement:
-  clean: |-
-    A mobile wallet backend (illustrative) authenticates devices in Redis using `issue_token(kind)` to mint predictable tokens in tests. Fill in the `core` slot to implement login and refresh token rotation so every exchange replaces the refresh token once and any replay of an old token revokes the entire login family.
+  clean: |
+    A mobile wallet is an app for paying with the phone (an invented example). After the login, it gets a short access token and a refresh token for getting new ones. The tokens are stored in Redis and are created with `issue_token(kind)`. In the `core` slot, write the login and the refresh. Each refresh token works only once and is replaced by a new one. If an old one appears again, the whole login must end.
   oa_story: |-
     Illustrative incident: mobile attackers copied an outdated refresh token from a device backup and silently renewed wallet sessions weeks later because `/refresh` never invalidated used tokens or revoked the family.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /login -> POST /refresh (rt-1) -> POST /refresh (rt-1 replay)'
     output: 'First refresh returns 200 (rt-2); replaying rt-1 returns 401; next refresh with rt-2 also returns 401'
-    explanation: Replay of spent rt-1 detects compromise and deletes the entire token family immediately.
+    explanation: "`rt-1` was already replaced by `rt-2`. When `rt-1` comes again, the login ends. So the next refresh with `rt-2` gets 401 too."
   - input: 'POST /login -> advance 3605s -> POST /refresh (rt-1)'
     output: '401 Unauthorized'
-    explanation: Refresh tokens expire automatically past the 3600-second TTL.
+    explanation: "The refresh token is valid for 3,600 seconds. After 3,605 seconds, it has expired."
   constraints:
-  - "POST /login validates USERS (401 on wrong password) and returns 200 with access_token and refresh_token created via issue_token('at') / issue_token('rt')"
-  - "Valid POST /refresh consumes the old refresh token once and returns 200 with fresh access_token and refresh_token"
-  - "Presenting an already-used refresh token returns 401 and revokes the entire token family so subsequent attempts using newer tokens from that login also return 401"
-  - "Expired or unknown refresh tokens return 401 cleanly"
+  - "POST /login checks the password with USERS (401 if it is wrong). It answers with 200, access_token and refresh_token, created with issue_token('at') and issue_token('rt')"
+  - "A correct POST /refresh uses up the old refresh token and answers with 200 and two new tokens"
+  - "If a used refresh token comes again, answer with 401 and end the whole login. The newer tokens of this login get 401 too"
+  - "For an expired or unknown refresh token, answer with 401"
 constraint_quiz:
   prompt: Why must valid `POST /refresh` consume the incoming refresh token via `GETDEL` before minting `new_rt`?
   options:
@@ -79,9 +79,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace what happens in sequence: login (`rt-1`), valid refresh (`rt-1` -> `rt-2`), replayed `rt-1` (401), and then victim retry with `rt-2` (must also be 401!)."
-- "Separate active single-use live token storage from previously seen family history so replayed tokens identify which family to revoke; check the Atomic Redis Rotation & Token State entries in the Docs tab."
-- "Maintain keys `fam:{fid}`, `rt_live:{rt}` (`f\"{fid}:{user}\"`), and `rt_seen:{rt}` (`fid`) with `ex=REFRESH_TTL`. In `/refresh`, call `live = await r.getdel(f\"rt_live:{tok}\")`; if `None`, inspect `rt_seen:{tok}` and `await r.delete(f\"fam:{fam}\")` before raising `401`; otherwise verify `fam:{fid}` exists, issue new \"at\"/\"rt\", and save."
+  - "Go through the steps: login (rt-1), refresh (rt-1 becomes rt-2), rt-1 again (401), and then rt-2 (must also be 401). Why the last one?"
+  - "Store the usable tokens separately from the ones that were already given out. So you can find the login that belongs to an old token. Read about Atomic Redis Rotation and Token State in the Docs tab."
+  - "Use the keys fam:{fid}, rt_live:{rt} with the value fid:user, and rt_seen:{rt} with the value fid, all with ex=REFRESH_TTL. In /refresh, call r.getdel for rt_live. If the result is None, look in rt_seen, delete the fam key that belongs to it, and raise 401. If not, check that fam:{fid} exists, and create new tokens."
 solution:
   code: |
     import redis.asyncio as redis
@@ -142,7 +142,8 @@ solution:
         await r.expire(f"fam:{fid}", REFRESH_TTL)
         return {"access_token": new_at, "refresh_token": new_rt}
     # TODO-END core
-  explanation: "Consuming `rt_live:{tok}` atomically with `GETDEL`, keeping `rt_seen:{tok}` mapped to `fid`, and deleting `fam:{fid}` on replay enforces single-use rotation and kills compromised token chains cleanly."
+  explanation: |
+    `GETDEL` reads and deletes `rt_live:{tok}` in one step, so a token works only once. `rt_seen:{tok}` stays and says to which login the token belonged. If an old token comes again, the code deletes `fam:{fid}`. After that, even the newest token of this login gets `401`, and the user must log in again.
   time: O(1)
   space: O(1)
 pitch_script: "I built refresh token rotation in Redis by consuming `rt_live` atomically via `GETDEL`, rotating to a fresh `rt` bound to the same `fam:{fid}`, and deleting `fam:{fid}` whenever `rt_seen` catches replay of a previously exchanged token so every descendant token immediately gets `401`."

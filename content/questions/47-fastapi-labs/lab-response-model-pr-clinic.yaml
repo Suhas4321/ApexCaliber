@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Spot and fix three output-contract regressions in a PR: output model inheriting from InDB, a new search route omitting response_model, and a POST create route returning 200 instead of 201."
-  brute_force: "Reading only the endpoint names in a code review without checking base classes, response_model decorators, or status codes."
+  problem_it_solves: "Find three errors: the model for the answer contains secret fields, the search has no model for its answer, and creating a patient answers with 200 and not with 201."
+  brute_force: "Read only the names of the routes. The errors are in the base class of a model and in the decorators above the functions."
   brute_force_complexity: "Leaks ssn and password_hash across profile and search endpoints."
-  key_insight: "Check every route decorator for response_model and status_code, and confirm every Out schema inherits from the secret-free Base rather than InDB."
+  key_insight: "Check the decorator of every route: does it have a response_model and the right status_code? And check that each model for an answer is based on the model without secret fields, and not on the one for the stored data."
   real_world: "AI-assisted feature PRs on healthcare and clinic APIs that add a search route and refactor schemas in one commit."
 statement:
-  clean: |-
-    An AI-assisted pull request adds patient search to a clinic notes API (illustrative). Read the diff, mark the lines that look risky, then patch the file so every check passes.
+  clean: |
+    A clinic stores notes about its patients (an invented example). An AI wrote a pull request that adds a patient search. Read the changed lines, mark the ones that look risky, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant added patient search to a healthcare clinic service, simplified `PatientOut` to subclass `PatientInDB`, and dropped `status_code=201` on patient creation. Catch all three defects.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /patients/1'
     output: '200 OK {"id": 1, "name": "Meera", "clinic_notes": "routine check"}'
-    explanation: PatientOut exposes safe fields only, never ssn or password_hash.
+    explanation: "`PatientOut` contains only the ID, the name and the notes. The secret fields are not in the answer."
   constraints:
-  - "No response from any patient route contains ssn or password_hash"
-  - "Creating a patient answers 201"
-  - "Search results are filtered the same way profiles are"
+  - "No answer of a patient route contains ssn or password_hash"
+  - "Creating a patient answers with 201"
+  - "The search returns the same fields as the profile"
 constraint_quiz:
   prompt: "Why does `class PatientOut(PatientInDB): pass` leak even with `response_model=PatientOut` set on the route?"
   options:
@@ -114,9 +114,9 @@ starter_code: |
       q = body.query.lower()
       return [p for p in PATIENTS.values() if q in p.name.lower()]
 hints:
-- "Run the checks first and read which ones fail. Each failing check points at one risky line."
-- "Compare how the profile route and the search route decide which fields leave the server."
-- "Look at what the output model inherits from, and at the decorators of the create and search routes."
+  - "Run the checks first. Each one that fails leads you to one risky line."
+  - "The profile route and the search route return the same kind of data. How does each one decide which fields are sent?"
+  - "Look at the base class of the output model, and at the decorators of the create route and the search route."
 solution:
   code: |
     import hashlib
@@ -188,7 +188,8 @@ solution:
     async def search_patients(body: SearchQuery):
         q = body.query.lower()
         return [p for p in PATIENTS.values() if q in p.name.lower()]
-  explanation: "Make `PatientOut` inherit `PatientBase` instead of `PatientInDB`, add `status_code=201` to patient creation, and declare `response_model=list[PatientOut]` on search."
+  explanation: |
+    `PatientOut` was based on `PatientInDB`, so it also contained `ssn` (the social security number) and `password_hash`. Now it is based on `PatientBase`. The search has `response_model=list[PatientOut]`, so FastAPI removes all other fields there too. And creating a patient answers with `201`, "created".
   time: O(n)
   space: O(n)
 pitch_script: "First I checked the schema hierarchy and replaced `PatientOut(PatientInDB)` with `PatientOut(PatientBase)` so `ssn` and `password_hash` can never pass through. Then I restored `status_code=201` on `POST /patients` and `response_model=list[PatientOut]` on `POST /patients/search`."

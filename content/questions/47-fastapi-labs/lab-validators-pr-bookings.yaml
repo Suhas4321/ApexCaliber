@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Identify and fix three validation regressions in a clinic bookings PR: raising HTTPException inside a validator, accepting stringified booleans via lax coercion, and missing positive duration bounds."
-  brute_force: "Testing only well-typed valid JSON payloads in local smoke tests."
+  problem_it_solves: "Find three errors: one check sends its error in another form, a text is accepted as true or false, and the hours have no limits."
+  brute_force: "Test only correct data. Then no check has to refuse anything."
   brute_force_complexity: "Breaks uniform 422 error envelopes, quietly treats 'false'/'true' strings as truthy booleans, and lets negative durations pass."
-  key_insight: "Raise ValueError in @model_validator so RequestValidationError handles errors uniformly, enforce StrictBool / Field(gt=0), and validate cross-field hours cleanly."
+  key_insight: "In a validator, raise ValueError and not HTTPException, so that the handler for RequestValidationError gives every error the same form. Use StrictBool for true or false, and limits with Field for the hours."
   real_world: "Healthcare appointment scheduling APIs enforcing slot windows and strict boolean flags."
 statement:
-  clean: |-
-    An AI-assisted pull request added validation and custom error formatting to a healthcare bookings endpoint (illustrative). Review the code, flag the risky lines, and patch the file so every validation check passes.
+  clean: |
+    A clinic has a bookings endpoint, a route for booking a time (an invented example). An AI wrote a pull request that adds checks and its own form for errors. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant wrote a booking validator that bypassed the service's custom validation envelope, quietly accepted string values on a boolean flag, and missed numeric bounds.
   trigger_keywords:
@@ -20,12 +20,12 @@ statement:
   examples:
   - input: 'POST /bookings {"patient": "Asha", "start_hour": 10, "end_hour": 11, "urgent": false}'
     output: '201 Created {"patient": "Asha", "start_hour": 10, "end_hour": 11, "urgent": false}'
-    explanation: 'Valid strict types and start < end pass; invalid payloads emit {"error": "validation_failed"}.'
+    explanation: "All values have the right type, and 10 is before 11. So the booking is created with 201."
   constraints:
-  - "Every validation rejection answers 422 with {'error': 'validation_failed', 'issues': [...]} and no 'detail' key"
-  - "Sending a string like 'true' for urgent is rejected with 422"
-  - "A booking where start_hour >= end_hour returns the custom 422 envelope"
-  - "Hours outside 0..23 are rejected with 422"
+  - "Every refused input gets 422 with {'error': 'validation_failed', 'issues': [...]}, without the key 'detail'"
+  - "If urgent is a text such as 'true', answer with 422"
+  - "If start_hour is not before end_hour, answer with 422 in the same form"
+  - "If an hour is not between 0 and 23, answer with 422"
 constraint_quiz:
   prompt: 'Why did invalid time windows return `{"detail": "..."}` instead of `{"error": "validation_failed"}` in the broken PR?'
   options:
@@ -78,9 +78,9 @@ starter_code: |
   async def create_booking(body: BookingCreate):
       return body
 hints:
-- "Send an invalid payload for each constraint and follow where the error goes."
-- "Read the Validators and Strict Mode entries in the Docs tab."
-- "Use `Field(ge=0, le=23)` on hours, `StrictBool` on `urgent`, and raise `ValueError` instead of `HTTPException` inside `check_hours`."
+  - "Send wrong data for each rule, and follow the error. Which part of the code creates the answer?"
+  - "Read about Validators and Strict Mode in the Docs tab."
+  - "Use Field(ge=0, le=23) for the hours and StrictBool for urgent. In check_hours, raise ValueError and not HTTPException."
 solution:
   code: |
     from fastapi import FastAPI
@@ -115,7 +115,8 @@ solution:
     @app.post("/bookings", status_code=201)
     async def create_booking(body: BookingCreate):
         return body
-  explanation: "Added `ge=0, le=23` bounds on hour fields, switched `urgent` to `StrictBool`, and raised `ValueError` inside `check_hours` so `RequestValidationError` formats every failure uniformly."
+  explanation: |
+    An `HTTPException` in a validator goes past the handler, so the client got another form of error. A `ValueError` becomes a `RequestValidationError`, and the handler gives it the right form. `StrictBool` accepts only real `true` or `false` and not the text `"true"`. And `ge=0, le=23` allows only the hours of a day.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed three validation flaws in the bookings PR: switched `check_hours` from `HTTPException` to `ValueError` so custom `422` formatting applies everywhere, made `urgent` a `StrictBool` so `'true'` strings fail loudly, and added `0..23` hour bounds."

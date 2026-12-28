@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Spot and fix status-code regressions where missing records answer 200 with an error key, conflicts crash as 500, and new invoices omit 201."
-  brute_force: "Checking only that endpoints reply with JSON containing a message string."
+  problem_it_solves: "Find three wrong status codes: a missing invoice gets 200, an invoice that is paid twice causes a 500, and a new invoice gets 200 and not 201."
+  brute_force: "Check only that the answer is JSON and contains a message. Programs look at the status code first and not at the text."
   brute_force_complexity: "Breaks client status checks, triggers server-error alerts on duplicates, and hides creation semantics."
-  key_insight: "Raise HTTPException with 404/409/422 instead of returning 200 error dicts or letting ValueError become 500, and declare status_code=201 on creation."
+  key_insight: "Raise HTTPException with the right code: 404 if the invoice is missing, and 409 if it is already paid. Set status_code=201 for the route that creates an invoice."
   real_world: "Fintech invoicing and payment APIs consumed by retry-aware web clients and alerting pipelines."
 statement:
-  clean: |-
-    An AI-assisted pull request rewrote error handling in a fintech billing service (illustrative) that manages and pays invoices. Read the diff, find the risky lines, and patch the handlers so every check passes.
+  clean: |
+    A billing service creates and pays invoices (an invented example). An AI wrote a pull request that changes how errors are handled. Read the changed lines, mark the risky ones, and correct the routes so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant replaced explicit HTTP status handling with error dictionaries and plain Python exceptions, breaking invoice lookups, duplicate-payment detection, and invoice creation.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /invoices {"amount_paise": 1500}'
     output: '201 Created {"id": 2, "amount_paise": 1500, "paid": false}'
-    explanation: Invoice creation returns 201 and domain errors map to 404/409/422.
+    explanation: "The invoice was created, so the status is 201. The amount is in paise, the smallest unit: 1,500 paise are 15 rupees."
   constraints:
-  - "Creating an invoice returns 201, and invalid non-positive amounts return 422"
-  - "Looking up an unknown invoice returns 404 rather than 200"
-  - "Paying an invoice that is already paid returns 409 rather than crashing as 500"
+  - "Creating an invoice answers with 201. If the amount is 0 or less, the answer is 422"
+  - "For an unknown invoice, answer with 404 and not with 200"
+  - "If an invoice is already paid, paying it again answers with 409 and not with 500"
 constraint_quiz:
   prompt: 'Why is returning `{"error": "invoice not found"}` with status `200` broken?'
   options:
@@ -83,9 +83,9 @@ starter_code: |
       row["paid"] = True
       return row
 hints:
-- "Walk each constraint through its handler and read which status it would really send."
-- "Read the Handling Errors and Response Status Code cards in the Docs tab."
-- "Raise explicit `404` and `409` HTTP exceptions instead of returning an error dict or `ValueError`, and set the creation code to `201`."
+  - "Follow each rule through its function. Which status would the client really get?"
+  - "Read about Handling Errors and Response Status Code in the Docs tab."
+  - "Raise an HTTPException with 404 where the code returns a dict with an error, and with 409 where it raises a ValueError. Set the status 201 for creating an invoice."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -126,7 +126,8 @@ solution:
             raise HTTPException(409, detail="already paid")
         row["paid"] = True
         return row
-  explanation: "Replaced `return {'error': ...}` with `HTTPException(404)`, added `status_code=201` on `POST /invoices`, and changed `ValueError` to `HTTPException(409)`."
+  explanation: |
+    `return {'error': ...}` is a normal answer for FastAPI, so the client got `200` for a missing invoice. Now the code raises `HTTPException(404)`. A `ValueError` is an unexpected error, so the client got `500`. Now it gets `409`, "conflict": the request doesn't fit the state of the invoice. And a new invoice gets `201`.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed three status-code bugs in the billing PR: replaced the 200 error payload on missing invoices with 404, restored 201 on invoice creation, and converted the unhandled `ValueError` on duplicate payments to a clean 409 conflict."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent boundary 2x bursts on a per-API-key developer gateway using a token bucket driven by deterministic virtual time (`labclock.now()`)."
-  brute_force: "Resetting fixed-window counters at modulo timestamps or ignoring `labclock.now()` in favor of `time.time()`."
+  problem_it_solves: "Allow a few requests at once, but limit the average, without a moment at which twice as many are possible."
+  brute_force: "Count the requests in each block of 10 seconds and start again at 0. Then 3 requests at second 9 and 3 more at second 11 are allowed: 6 in 2 seconds."
   brute_force_complexity: "Allows 6 requests in 2 seconds across a window boundary and ignores virtual clock advances cleanly."
-  key_insight: "Store `(tokens, last_ts)` per API key (`CAPACITY=3.0`, `REFILL_RATE=0.5`), compute `tokens = min(CAPACITY, tokens + (now - last) * REFILL_RATE)` using `labclock.now()`, spend `1.0`, or reject `429` with `Retry-After`."
+  key_insight: "Store two numbers for each key: the tokens and the time of the last request. For each request, calculate how many tokens were added since then: seconds × 0.5, but never more than 3 in total. If there is at least 1 token, take it. If not, answer with 429."
   real_world: "Developer SaaS API gateways enforcing smooth burst + sustained-rate plans per API key."
 statement:
-  clean: |-
-    A developer API gateway (illustrative) authenticates callers via `X-Api-Key` and measures elapsed time with `labclock.now()`. Fill in the `core` slot to implement a per-key token bucket (`capacity = 3`, `refill = 0.5 tokens/sec`) on `POST /v1/queries` so bursts never exceed `3`, window boundaries never allow `2x` spikes, and `429` responses carry `Retry-After`.
+  clean: |
+    A developer API (an invented example) is used by other programs. Each one sends its own key in the header `X-Api-Key`. In the `core` slot, limit the route `POST /v1/queries` with a token bucket. Imagine a bucket with at most 3 tokens for each key. Each request takes one token, and every 2 seconds, one new token is added (`0.5` per second). If the bucket is empty, the answer is `429` with the header `Retry-After`. Read the time with `labclock.now()`, a clock that the tests can set.
   oa_story: |-
     Illustrative incident: heavy API scrapers synchronized batch jobs at `:59` and `:01` around a fixed-window reset, doubling sustained traffic against a search cluster.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: '3 POST /v1/queries at t=9s, advance 2s (t=11s), 2 more POST /v1/queries (X-Api-Key: k1)'
     output: 'At t=9s all 3 return 200; at t=11s first returns 200 (+1 token refilled), second returns 429 with Retry-After: 2'
-    explanation: Lazy refill recovers 1 token per 2 seconds instead of resetting all 3 at a window boundary.
+    explanation: "The 3 tokens are used at second 9. 2 seconds × 0.5 = 1 new token, so one request is allowed, and the next one gets 429. The next token needs 1 / 0.5 = 2 seconds."
   - input: 'Exhaust k1 (429), send POST /v1/queries with X-Api-Key: k2'
     output: 'k2 returns 200 OK'
-    explanation: Each API key owns an isolated token bucket.
+    explanation: "`k1` has no tokens left, but `k2` has its own bucket with 3 tokens."
   constraints:
-  - "POST /v1/queries starts each X-Api-Key at capacity 3 and isolates keys independently"
-  - "Refills tokens smoothly via labclock.now() at 0.5 tokens/sec (1 token every 2s), never exceeding capacity 3"
-  - "Rejects requests when tokens < 1.0 with HTTP 429 and integer header Retry-After >= 1"
-  - "Prevents boundary double-bursts across t=9s -> t=11s"
+  - "Each X-Api-Key starts with 3 tokens, and the keys don't influence each other"
+  - "New tokens are added with labclock.now(): 0.5 per second, so 1 token every 2 seconds, and never more than 3 in total"
+  - "If there is less than 1 token, answer with 429 and the header Retry-After, a whole number of at least 1"
+  - "Three requests at t=9s must not allow three more at t=11s"
 constraint_quiz:
   prompt: With `capacity = 3` and `refill_rate = 0.5/s`, why does advancing from `t=9s` to `t=11s` allow only `1` extra request instead of resetting to `3`?
   options:
@@ -64,9 +64,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace requests at `t=0`, exhausting all 3 tokens (`t=9`), advancing `2s`, and verifying whether 1 token refills (not 3) and another API key remains unaffected."
-- "Maintain per-key token balance and timestamp using the monotonic virtual clock rather than fixed window counters; see the Sliding Window ZSETs & Retry-After entries in the Docs tab."
-- "Use `now = labclock.now()`, look up `tokens, last = BUCKETS.get(x_api_key, [CAPACITY, now])`, compute `tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)`, save `[tokens, now]` and raise `429` with `headers={\"Retry-After\": str(max(1, math.ceil((1.0 - tokens) / REFILL_RATE)))}` if `tokens < 1.0`, else save `[tokens - 1.0, now]`."
+  - "Go through it: at second 9, three requests use all 3 tokens. Two seconds pass. How many tokens are there now? And what about another API key?"
+  - "You don't need a timer that adds tokens. It is enough to calculate them when a request arrives. Use labclock.now() and not time.time(). See the Docs tab."
+  - "Read tokens, last = BUCKETS.get(x_api_key, [CAPACITY, now]). Calculate min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE). If the result is below 1.0, save it and raise 429 with Retry-After = max(1, ceil((1.0 - tokens) / REFILL_RATE)). If not, save the result minus 1.0."
 solution:
   code: |
     import math
@@ -100,7 +100,8 @@ solution:
     def run_query(remaining: int = Depends(rate_limit)):
         return {"ok": True, "remaining_tokens": remaining}
     # TODO-END core
-  explanation: "Per-key lazy token-bucket refill via `labclock.now()` eliminates boundary double bursts and calculates `Retry-After` cleanly from remaining deficit."
+  explanation: |
+    The code stores the tokens and the time for each key. When a request arrives, it calculates the new tokens: after 2 seconds, 2 × 0.5 = 1 token. So there is no moment at which all 3 come back at once. For `Retry-After`, it calculates how long the missing part takes: (1 − 0) / 0.5 = 2 seconds.
   time: O(1)
   space: O(1)
 pitch_script: "I built a per-API-key token bucket (`capacity=3`, `refill=0.5/s`) using `labclock.now()` so boundary traffic cannot reset into a `2x` spike, capped refills cleanly at `CAPACITY`, and returned HTTP `429` with exact `Retry-After` wait seconds."

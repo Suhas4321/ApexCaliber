@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch two rate-limiter flaws in an IoT telemetry PR: reading wall-clock time.time() instead of labclock.now(), and using an edge-bursting fixed window reset instead of a smooth token bucket."
-  brute_force: "Sending 4 sequential calls at t=0 without testing window edges or clock advances."
+  problem_it_solves: "Find two errors: the code uses the real clock, which the tests can't set, and it counts in fixed blocks of time, so twice as many requests are possible at the border."
+  brute_force: "Send 4 requests at the same time and see that the fourth one is refused. The error appears only at the border between two blocks."
   brute_force_complexity: "Permits 2x boundary bursts across fixed 10s edges and never refills cleanly across virtual time."
-  key_insight: "Switch `time.time()` to monotonic `labclock.now()` and replace fixed-window counting with a per-device token bucket (`CAPACITY=3`, `REFILL_RATE=0.5/s`)."
+  key_insight: "Use labclock.now() and not time.time(). Replace the fixed blocks with a token bucket for each device: at most 3 tokens, and 0.5 new ones per second."
   real_world: "IoT sensor ingestion gateways protecting downstream queues from coordinated edge bursts."
 statement:
-  clean: |-
-    An AI-assisted pull request throttles incoming packets for an IoT telemetry endpoint (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    Small devices such as sensors send their measurements to a server. This is called IoT telemetry (an invented example). An AI wrote a pull request that throttles the devices, so it limits how many requests each one may send. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: firmware timers on thousands of IoT gateways flushed telemetry right at `:59` and `:01`, slipping past a fixed-window limiter at double the intended rate while simulated clock tests stalled completely.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: '3 calls at t=9s, advance 2s (t=11s), 2 more calls on X-Device: dev-1'
     output: '4th succeeds (1 token refilled); 5th returns 429 with Retry-After: 2'
-    explanation: Token bucket prevents edge resets from granting a fresh 3-call burst right after t=10s.
+    explanation: "At second 9, all 3 tokens are used. At second 11, there is 2 × 0.5 = 1 new token. So the fourth request works, and the fifth one gets 429 with `Retry-After: 2`."
   constraints:
-  - "Requests straddling a 10-second boundary (t=9s then t=11s) never burst past capacity plus steady 0.5/sec refill"
-  - "Advancing virtual time refills tokens smoothly without relying on wall-clock sleep"
-  - "Over-limit responses return 429 with Retry-After seconds"
+  - "Requests at t=9s and t=11s, before and after the border of 10 seconds, can't exceed the 3 tokens plus 0.5 per second"
+  - "If the test clock moves forward, new tokens are added, without real waiting"
+  - "An answer with 429 contains Retry-After in seconds"
 constraint_quiz:
   prompt: Why did `3` calls at `t=9s` followed by `3` calls at `t=11s` all return `200` in the broken PR?
   options:
@@ -76,9 +76,9 @@ starter_code: |
   def ingest(remaining: int = Depends(device_limit)):
       return {"accepted": True, "remaining": remaining}
 hints:
-- "Replay the timeline of each constraint against the diff and count what it lets through."
-- "Check which clock source drives elapsed time and swap the boundary-resetting window algorithm for smooth refill capacity math; read the Docs tab."
-- "Read `now = labclock.now()` instead of `time.time()`, and replace `COUNTERS` fixed-window resets with `BUCKETS` lazy refill `tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)` returning `429` with `Retry-After` ceil wait when `tokens < 1.0`."
+  - "Go through the times in the rules one by one. How many requests does this code allow?"
+  - "Which clock does the code use? And what happens to the counter at second 10? Read the Docs tab."
+  - "Use now = labclock.now(). Replace COUNTERS with BUCKETS and calculate the tokens with min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE). If there is less than 1.0, answer with 429 and Retry-After, rounded up."
 solution:
   code: |
     import math
@@ -112,7 +112,8 @@ solution:
     @app.post("/telemetry")
     def ingest(remaining: int = Depends(device_limit)):
         return {"accepted": True, "remaining": remaining}
-  explanation: "Switching to `labclock.now()` and lazy token-bucket refill stops window-boundary `2x` bursts and passes virtual-clock refill tests."
+  explanation: |
+    The counter started again at 0 at second 10. So 3 requests at second 9 and 3 at second 11 were allowed: 6 in 2 seconds. The token bucket adds only 0.5 tokens per second, so after 2 seconds, there is 1. And with `labclock.now()`, the tests can move the time forward without waiting.
   time: O(1)
   space: O(1)
 pitch_script: "I caught two rate-limit bugs in the IoT telemetry PR: replaced wall-clock `time.time()` with monotonic `labclock.now()`, and replaced the edge-bursting fixed 10s window counter with a per-device token bucket (`CAPACITY=3`, `REFILL_RATE=0.5/s`)."

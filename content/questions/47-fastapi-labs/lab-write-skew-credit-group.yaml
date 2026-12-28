@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent concurrent credit draws across sibling credit lines from violating a shared customer group ceiling (write skew)."
-  brute_force: "Reading sibling line totals under Read Committed or Snapshot isolation without serializable conflict checks or a shared parent lock."
+  problem_it_solves: "Keep a rule about several rows, even if two requests change different rows at the same moment."
+  brute_force: "Lock only the row that you change, or use snapshot isolation (each transaction sees the data as it was at its start). The two requests change different rows, so the database sees no conflict."
   brute_force_complexity: "Both concurrent draws see 0 total drawn, update different line keys (`line_a` vs `line_b`), commit 30,000 each, and exceed the 50,000 group limit."
-  key_insight: "Enforce the cross-row group limit under `serializable` isolation (retrying on `SerializationFailure`) or by locking the shared parent `groups` row with `for_update=True`."
+  key_insight: "There are two solutions. With the isolation level serializable, the database makes sure that the result is the same as if the transactions ran one after the other. It ends one of them with SerializationFailure, and you try again. Or lock the common row in groups with for_update=True, so that the second request has to wait."
   real_world: "Commercial banking and fintech credit-line groups where sub-facilities share one umbrella exposure limit."
 statement:
-  clean: |-
-    A fintech lending API (illustrative) assigns each customer multiple credit lines in `lines` under one umbrella limit in `groups`. Fill in the `core` slot to implement `POST /draws` so concurrent draws across different credit lines of the same group never push combined group usage over the limit.
+  clean: |
+    A bank gives a customer several credit lines (separate loans that can be used step by step). All of them together have one umbrella limit (an invented example). The credit lines are in `lines`, and the common limit is in `groups`. Two requests can use two different lines at the same moment. Each one reads the old total and thinks that there is enough left. This error is called **write skew**. In the `core` slot, write `POST /draws` (a draw means taking money from a line), so that the total never exceeds the limit.
   oa_story: |-
     Illustrative incident: a borrower split a single credit facility into two credit lines sharing a 50,000 umbrella cap. Concurrent 30,000 draws against `line_a` and `line_b` passed validation under snapshot isolation and approved 60,000 total exposure.
   trigger_keywords:
@@ -20,14 +20,14 @@ statement:
   examples:
   - input: 'Concurrent A (line_a, 30000) and B (line_b, 30000) under group limit 50000'
     output: 'One returns 201, one returns 409; total group drawn == 30000'
-    explanation: Cross-line invariant enforces total <= 50000 despite touching different line rows.
+    explanation: "Together, they want 60,000, but the limit is 50,000. So one gets 201, and the other one gets 409."
   - input: 'Concurrent A (line_a, 20000) and B (line_b, 25000) under group limit 50000'
     output: 'Both return 201; total group drawn == 45000'
-    explanation: Valid disjoint-line draws summing within the cap both succeed cleanly.
+    explanation: "20,000 + 25,000 = 45,000 is less than 50,000. So both are allowed."
   constraints:
-  - "Reject non-positive draw amounts with 422 and missing lines with 404"
-  - "Reject any draw with 409 when combined drawn across all lines of that group would exceed the group limit"
-  - "Concurrent draws on sibling lines never exceed the group limit across any schedule interleaving"
+  - "If the amount is 0 or less, answer with 422. If the line doesn't exist, answer with 404"
+  - "If the total of all lines in the group would exceed the limit, answer with 409"
+  - "If several requests change different lines at the same time, the limit is never exceeded, in every possible order of the steps"
 constraint_quiz:
   prompt: Why did `snapshot` isolation let concurrent `30,000` draws on `line_a` and `line_b` both commit?
   options:
@@ -65,9 +65,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about why locking only the target credit line does not prevent a concurrent draw on a sibling line from reading the old total."
-- "Snapshot isolation only watches write conflicts on identical keys; see the Isolation Levels & Conflict Handling entries in the Docs tab."
-- "Inside `for _ in range(3):`, wrap `async with db.begin(\"serializable\") as tx:` with `except SerializationFailure: continue`, select all lines in the same group, check `sum(drawn) + req.amount <= group[\"limit\"]`, and update `req.line_id`."
+  - "You lock only the line that you change. What does a second request on the other line read?"
+  - "Snapshot isolation notices only a conflict on the same row. Read about Isolation Levels and Conflict Handling in the Docs tab."
+  - "Loop with for _ in range(3), and use async with db.begin(\"serializable\") as tx inside try. For except SerializationFailure, use continue. Read all lines of the group, check that sum(drawn) + req.amount is not greater than group[\"limit\"], and then change the line req.line_id."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -104,7 +104,8 @@ solution:
                 continue
         raise HTTPException(409, detail="concurrency conflict")
     # TODO-END core
-  explanation: "Locking the parent `groups` row inside a `serializable` retry loop guarantees concurrent draws on sibling credit lines cannot bypass the umbrella cap."
+  explanation: |
+    Both requests read the total of all lines and then change different ones. With `serializable`, the database notices that the total of one request isn't true anymore, and it ends this request. The loop tries again, reads the new total, and answers with `409` if there isn't enough left. If you also lock the row in `groups`, the second request waits from the beginning.
   time: O(K)
   space: O(K)
 pitch_script: "I prevented credit-group write skew across sibling credit lines by checking all lines in the group inside a `serializable` transaction (with bounded `SerializationFailure` retries) and taking `for_update=True` on the shared `groups` row so concurrent draws never exceed the umbrella ceiling."
