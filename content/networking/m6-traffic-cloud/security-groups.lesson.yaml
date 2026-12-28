@@ -1,77 +1,86 @@
 id: net-m6-security-groups
 track: networking
 module: net-m6
-title: 'Security groups vs network ACLs (stateful vs stateless)'
-summary: How AWS Security Groups protect individual instances with stateful allow rules while Network ACLs guard whole subnets with stateless allow and deny rules in numbered order.
+title: 'Security groups and network ACLs: two firewalls in the cloud'
+summary: In the cloud, a packet has to pass two firewalls. Learn what each one is for, and which one can block a single address.
 tier: C
 level: builder
 position: 6
 minutes: 4
-prereqs: [net-m6-firewalls, net-m6-vpc-subnets]
+prereqs:
+  - net-m6-firewalls
+  - net-m6-vpc-subnets
 sources:
-- title: 'AWS VPC User Guide, "Control subnet traffic with network access control lists" (read 18 Dec 2026)'
-  url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html
-
+  - title: AWS VPC User Guide, "Control subnet traffic with network access control lists" (read 18 Dec 2026)
+    url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html
 reference:
-  intro: Cloud VPCs provide two firewall layers at once (AWS terminology shown; similar concepts exist on GCP and Azure). **Security Groups** act like host badges, while **Network ACLs** act like building-perimeter checkpoints.
+  intro: In a VPC on AWS, two firewalls work together. A **security group** protects a single server. A **network ACL** (access control list) protects a whole subnet.
   table:
-    columns: [Property, Security Group, Network ACL]
+    columns:
+      - Question
+      - Security group
+      - Network ACL
     rows:
-    - [Attached to, Instance / network interface (ENI), Entire subnet]
-    - [Statefulness, "Stateful (replies allowed automatically)", "Stateless (return ports must be explicitly allowed)"]
-    - [Supported actions, Allow rules only, Both Allow and explicit Deny rules]
-    - [Rule evaluation, Evaluates all rules before deciding, Evaluates numbered rules lowest-first; stops on first match]
-    - [Default on create, Denies all inbound; allows all outbound, Default VPC NACL allows all; custom NACLs deny all]
-
-engineer_note: Put almost all application rules in Security Groups (where one group can reference another, such as "Postgres allows port `5432` from the App Security Group"), and save Network ACLs for subnet-wide explicit IP blocks.
-
+      - - What does it protect?
+        - One server
+        - A whole subnet
+      - - Does it remember connections?
+        - Yes, answers are allowed automatically
+        - No, answers need their own rule
+      - - Which rules are possible?
+        - Only "allow"
+        - '"Allow" and "block"'
+      - - How are the rules used?
+        - All together
+        - By number, and the first one that fits is used
+      - - What is set at the beginning?
+        - Nothing may come in, everything may go out
+        - The standard one allows everything, and a new one blocks everything
+engineer_note: Write almost all your rules in security groups. A rule can also name another group, for example "port 5432 only from the group of the app".
 checks:
-- prompt: An abusive scanner IP range (`198.51.100.0/24`) is flooding your public web servers. Can you write an explicit `DENY 198.51.100.0/24` rule inside your **Security Group**?
-  choices:
-  - No — Security Groups support **Allow rules only**; place an explicit `DENY` rule at a low rule number inside the subnet's **Network ACL** (or WAF)
-  - Yes — as long as the rule uses UDP
-  - Yes — Security Groups process `DENY` rules before `ALLOW` rules
-  answer: 0
-  explanation: Security Groups do not support explicit deny rules at all — they only list what is permitted. Network ACLs support both Allow and Deny rules evaluated in numerical order, stopping at the first match.
-- prompt: Your private instances can reach an external HTTPS API (`443`), so you lock down the subnet's custom **Network ACL** outbound to `443` and inbound to `443` only. Suddenly outbound HTTPS calls hang waiting for replies. Why?
-  choices:
-  - Security Groups block outbound `443` when a Network ACL is attached
-  - HTTPS requires port `80` for TLS verification
-  - Network ACLs are **stateless**, so returning server packets sent to your client's high ephemeral ports (`1024-65535`) were blocked inbound
-  answer: 2
-  explanation: When your server sends a packet *to* port `443`, the reply returns to your host's random high ephemeral source port (`e.g., 49210`), not port `443`. Stateless Network ACLs require explicit inbound rules permitting ephemeral return ports.
-
+  - prompt: Computers from `198.51.100.0/24` attack your website. Can you block this range with a security group?
+    choices:
+      - No, for this you need a network ACL, because it can also block
+      - Yes, if the rule is for UDP
+      - Yes, because rules that block are checked first
+    answer: 0
+    explanation: A security group has only rules that allow something. To block a range, you need a network ACL, with a low number so that the rule is checked first.
+  - prompt: Your servers call an API at port 443. In the network ACL, you allow only port 443, outwards and inwards. After that, no answers arrive. Why?
+    choices:
+      - The security group blocks port 443
+      - HTTPS needs port 80 too
+      - The answers arrive at a high port, and the network ACL has no rule for it
+    answer: 2
+    explanation: The answer doesn't come back to port 443. It arrives at the port that your server has chosen, for example 49210. The network ACL doesn't remember connections, so you must also allow the ports 1024 to 65535 inwards.
 deck:
-- level: core
-  question: How do Security Groups and Network ACLs differ in a cloud VPC?
-  weak: Security Groups block outbound traffic and NACLs block inbound traffic.
-  s15: Security Groups attach to instances/ENIs, are stateful, evaluate all rules together and support allow rules only. Network ACLs attach to subnets, are stateless, support both allow and deny rules, and stop at the lowest matching rule number.
-  s45: |-
-    In an AWS VPC, **Security Groups** operate at the network interface level around specific instances or load balancers: they are **stateful** (automatically allowing replies to permitted calls), evaluate every attached rule as one allow list, and cannot express explicit `DENY` rules. **Network ACLs** guard entire subnets: they are **stateless** (requiring return-port rules for ephemeral ports), support explicit `DENY` rules, and run strictly from lowest rule number to highest until the first match.
-  followup:
-    question: Why do Security Groups let you reference another *Security Group ID* instead of IP addresses?
-    answer: As autoscaling launches and terminates pods with changing private IPs, referencing `sg-app` inside Postgres's `sg-db` rule keeps access accurate automatically without editing CIDR lists.
-- level: why
-  question: Why did the custom Network ACL default ("deny all") break requests even though inbound port `443` was allowed?
-  weak: Network ACLs disable TLS certificates.
-  s15: Unlike the VPC's default Network ACL, a newly created custom NACL starts with zero allow rules (`deny all`) inbound and outbound — forgetting an explicit outbound ephemeral return rule blocks HTTP responses going back out to browsers!
-  s45: |-
-    Forgetting stateless return traffic is the classic Network ACL outage. Allowing inbound HTTPS (`443`) to a load balancer only permits packets arriving from users; when the load balancer tries to reply back to each user's ephemeral port (`1024-65535`), a stateless NACL drops every response unless an outbound ephemeral allow rule matches too. Always test both inbound and outbound directions when touching NACLs.
-  followup:
-    question: When does AWS recommend using Network ACLs instead of leaving the default allow-all NACL?
-    answer: Keep the default allow-all NACL unless you need subnet-level compliance guardrails or an emergency numbered `DENY` block against a specific hostile CIDR range.
-
+  - level: core
+    question: How do Security Groups and Network ACLs differ in a cloud VPC?
+    weak: Security Groups block outbound traffic and NACLs block inbound traffic.
+    s15: Security Groups attach to instances/ENIs, are stateful, evaluate all rules together and support allow rules only. Network ACLs attach to subnets, are stateless, support both allow and deny rules, and stop at the lowest matching rule number.
+    s45: 'In an AWS VPC, **Security Groups** operate at the network interface level around specific instances or load balancers: they are **stateful** (automatically allowing replies to permitted calls), evaluate every attached rule as one allow list, and cannot express explicit `DENY` rules. **Network ACLs** guard entire subnets: they are **stateless** (requiring return-port rules for ephemeral ports), support explicit `DENY` rules, and run strictly from lowest rule number to highest until the first match.'
+    followup:
+      question: Why do Security Groups let you reference another *Security Group ID* instead of IP addresses?
+      answer: As autoscaling launches and terminates pods with changing private IPs, referencing `sg-app` inside Postgres's `sg-db` rule keeps access accurate automatically without editing CIDR lists.
+  - level: why
+    question: Why did the custom Network ACL default ("deny all") break requests even though inbound port `443` was allowed?
+    weak: Network ACLs disable TLS certificates.
+    s15: Unlike the VPC's default Network ACL, a newly created custom NACL starts with zero allow rules (`deny all`) inbound and outbound — forgetting an explicit outbound ephemeral return rule blocks HTTP responses going back out to browsers!
+    s45: Forgetting stateless return traffic is the classic Network ACL outage. Allowing inbound HTTPS (`443`) to a load balancer only permits packets arriving from users; when the load balancer tries to reply back to each user's ephemeral port (`1024-65535`), a stateless NACL drops every response unless an outbound ephemeral allow rule matches too. Always test both inbound and outbound directions when touching NACLs.
+    followup:
+      question: When does AWS recommend using Network ACLs instead of leaving the default allow-all NACL?
+      answer: Keep the default allow-all NACL unless you need subnet-level compliance guardrails or an emergency numbered `DENY` block against a specific hostile CIDR range.
 resources:
-- title: 'AWS VPC User Guide, "Control subnet traffic with network access control lists" (read 18 Dec 2026)'
-  url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html
-  kind: docs
-  level: builder
-  minutes: 20
-
+  - title: AWS VPC User Guide, "Control subnet traffic with network access control lists" (read 18 Dec 2026)
+    url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html
+    kind: docs
+    level: builder
+    minutes: 20
 deeper:
-  summary: How stateful Security Group tracking affects ephemeral port and zero-rule debugging.
+  summary: What happens to open connections if you remove a rule, and which ports you should never open.
   minutes: 2
   text: |-
-    Security Groups remember each open connection on a network interface. If you remove a rule, connections already remembered keep flowing until they go quiet. Only new connections are blocked at once.
+    A security group remembers open connections. If you remove a rule, these connections continue until nobody uses them anymore.
 
-    Inside Security Groups, never allow `0.0.0.0/0` on database or admin ports (`5432`, `6379`, `22`); instead allow traffic strictly from the upstream Load Balancer or App Security Group ID (`sg-...`) so private endpoints stay tightly scoped.
+    Only new ones are blocked immediately. This is important if you want to stop an attacker.
+
+    Never allow `0.0.0.0/0` for ports such as 5432 (PostgreSQL), 6379 (Redis) or 22 (remote login). This means: everybody on the internet.
