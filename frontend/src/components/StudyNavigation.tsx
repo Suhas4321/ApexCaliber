@@ -14,7 +14,7 @@ import { BarChart3, BookOpen, ChevronRight, Code2, Database, Home, ListChecks, L
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
-import { hostedAuthEnabled } from '../lib/auth'
+import { hostedAuthEnabled, useAuth } from '../lib/auth'
 import { STUDIO_TRACKS, topicPath } from '../lib/citadels'
 import curriculum from '../lib/curriculum.json'
 import { useGrimoire } from '../lib/grimoire'
@@ -37,17 +37,31 @@ function useActive() {
   return { pathname, track, worldId }
 }
 
-// Asked once per page load: the server decides who sees owner-only tools (UI_UX_PLAN § 8.1).
-let privateAccess: Promise<boolean> | null = null
+// Keyed by signed-in user id so switching or signing out never reuses another user's owner flag.
+let privateAccess: { userId: string; promise: Promise<boolean> } | null = null
 function usePrivateAccess() {
-  const [allowed, setAllowed] = useState(false)
+  const { session } = useAuth()
+  const userId = session?.user.id ?? null
+  const [access, setAccess] = useState<{ userId: string; allowed: boolean } | null>(null)
   useEffect(() => {
+    if (!userId) {
+      privateAccess = null
+      return
+    }
     let live = true
-    privateAccess ??= api.privateStatus().then((s) => s.resume, () => { privateAccess = null; return false })
-    privateAccess.then((ok) => { if (live) setAllowed(ok) })
+    if (!privateAccess || privateAccess.userId !== userId) {
+      const promise = api.privateStatus().then((s) => s.resume, () => {
+        if (privateAccess?.userId === userId) privateAccess = null
+        return false
+      })
+      privateAccess = { userId, promise }
+    }
+    void privateAccess.promise.then((allowed) => {
+      if (live) setAccess({ userId, allowed })
+    })
     return () => { live = false }
-  }, [])
-  return allowed
+  }, [userId])
+  return userId !== null && access?.userId === userId ? access.allowed : false
 }
 
 /** On the rail the label is hidden, so the name shows in a tooltip beside the icon. */
