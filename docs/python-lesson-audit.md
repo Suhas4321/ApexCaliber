@@ -48,7 +48,7 @@ I checked the calculations in the texts against the code. I did not read the lin
 |---|---|
 | Backend tests for lessons and tracks (`test_lesson_v3_1`, `test_curriculum_v3`, `test_os_net_retro`, `test_glossary`, `test_learning_paths`, `test_stats`, `test_fast_track`) | 682 passed, 0 failed (463 + 207 + 12) |
 | Backend tests for the questions (`test_python_data_w13_labs` to `w16_labs`, `test_private`, `test_archive_questions`, `test_patterns`, `test_prep_sets`, `test_coach_cheatsheet`, `test_api`) | 185 passed (144 + 41). Two tests of `test_coach_cheatsheet` need `test_api` before them; alone, they fail with the old text too |
-| Rest of the backend test suite | not run here for this branch; GitHub runs it after the push |
+| Whole backend test suite on GitHub, first run | 1453 passed, 1 failed: two rewritten limits (`generators-memory-streaming`, `safe-nested-json-resolver`) no longer contained the words that another field quotes. The quoted words are back, and a script found no other case in all 400 questions |
 | `validate_content.py`, worlds 13 to 16 | 29 checked, 0 failed |
 | `validate_curriculum.py` | 438 lessons in 84 modules, OK |
 | `prose_check.py` for all Python lessons | 0 FAIL |
