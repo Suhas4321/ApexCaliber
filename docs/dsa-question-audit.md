@@ -56,3 +56,9 @@ These came up in almost every world:
 - Question checker (`scripts/validate_content.py`), all 16 worlds: 197 checked, 0 failed. After the code-block change to hint 3, all 197 were checked against the schema again.
 - Tests: see `docs/HANDOFF.md` § 4.78.
 - Browser (test copy): a few question pages at desktop and phone width, nothing sticks out; the 38 lessons from the same branch were measured at phone width, nothing sticks out. Not every question page was opened.
+
+## Second round: written for 18+ (28 Dec 2026)
+
+All 197 questions were edited again to the standard in `docs/dsa-lesson-audit.md` § 5: technical words stay and get their meaning in brackets, and the calculation is shown. Changed fields: task, reasons for the examples, simple way, key idea, hints 1 and 2, explanation. One drill hint now says "remainder".
+
+**Not reviewed:** stories, interview scripts, twists, the other drills, quizzes and the notes in the step-by-step viewer.

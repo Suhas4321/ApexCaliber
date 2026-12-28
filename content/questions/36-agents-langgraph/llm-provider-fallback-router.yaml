@@ -4,43 +4,37 @@ citadel_id: ai_resume
 brick_layer: 5
 runner_type: python_practical
 concept:
-  problem_it_solves: How do production AI applications maintain 99.99% uptime when upstream LLM APIs suffer rate limits (429),
-    capacity overload (503), or network timeouts? A resilient gateway attempts the primary provider with retries, and upon
-    repeated failure, automatically falls back to an alternate provider (e.g., one hosted model vendor -> another, or a hosted vendor -> a self-hosted model).
-  brute_force: Failing user requests immediately upon receiving a single 429 or 503 response from the primary vendor.
+  problem_it_solves: "An API for models can be overloaded (status code 429 or 503). Your app should still work. So it repeats the request, and if that doesn't help, it sends it to another provider. This is called a **fallback**."
+  brute_force: "Show the user an error after the first failed request. But overload often lasts only a short time, so a second attempt could work."
   brute_force_complexity: High error rates during upstream provider brownouts.
-  key_insight: Layering retry attempts on the primary provider with an automatic secondary fallback trigger isolates applications
-    from single-vendor outages.
+  key_insight: "Not every error is the same. `429` (too many requests) and `5xx` (error on the server) can disappear, so repeat the request. `400` or `401` means that your request itself is wrong. It would fail again, so stop immediately."
   real_world: LLM proxies and AI gateways that sit in front of several model vendors, and multi-provider routers inside agent frameworks.
 statement:
   clean: |
-    Implement a multi-provider gateway with retry and fallback routing:
-    `route_request(self, prompt: str, primary_provider: str, secondary_provider: str, mock_responses: dict, max_retries: int = 2) -> dict`.
+    Write a **multi-provider gateway with retry and fallback routing**. A gateway is a program between your app and the providers. It sends a request to the first provider and uses the second one if the first one fails.
 
-    Inputs:
-    - `prompt`: request string
-    - `primary_provider`: name of primary LLM vendor (e.g. `'anthropic'`)
-    - `secondary_provider`: name of fallback LLM vendor (e.g. `'gemini'`)
-    - `mock_responses`: dict mapping provider name to a list of sequential response dicts:
-      `{'status_code': int, 'text': str | None, 'error': str | None}`
-    - `max_retries`: maximum retry attempts on primary provider (`max_retries >= 0`). Total attempts allowed on primary is `1 + max_retries`.
+    `route_request(self, prompt, primary_provider, secondary_provider, mock_responses, max_retries=2)`
 
-    Routing Rules:
-    1. Attempt `primary_provider` up to `1 + max_retries` times.
-    2. If primary returns `status_code == 200`:
-       return immediately:
-       `{'status': 'success', 'provider_used': primary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered': False}`.
-    3. Only `429` and `5xx` (`status_code >= 500`) are worth retrying. If primary returns any other non-200 code (such as `400` or `401`),
-       stop at once without fallback, because the same request would most likely fail on the backup too:
-       `{'status': 'failed', 'provider_used': None, 'attempts': total_attempts, 'response': None, 'fallback_triggered': False}`.
-       If primary fails with `429`/`5xx` across all attempts: trigger fallback to `secondary_provider`.
-    4. Attempt `secondary_provider` (1 attempt).
-       - If secondary succeeds (`status_code == 200`):
-         return:
-         `{'status': 'success', 'provider_used': secondary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered': True}`.
-       - If secondary also fails (non-200):
-         return:
-         `{'status': 'failed', 'provider_used': None, 'attempts': total_attempts, 'response': None, 'fallback_triggered': True}`.
+    - `prompt`: the text of the request. You don't need it here, because the responses are given.
+    - `primary_provider`: the first provider, for example `'anthropic'`
+    - `secondary_provider`: the second one, for example `'gemini'`
+    - `mock_responses`: for each provider, the list of its responses in order. A response has a `status_code` and perhaps a `text`.
+    - `max_retries`: how often the request is repeated. So the first provider gets at most `1 + max_retries` attempts.
+
+    **Rules:**
+
+    1. Send the request to the first provider. If the status code is `200`, return the text.
+    2. If it is `429` or at least `500`, try again until there are no attempts left. If a response is missing in the list, treat it like a `500`.
+    3. If it is any other code, such as `400` or `401`, stop immediately and don't use the second provider. The same request would fail there too.
+    4. If all attempts have failed, try the second provider once.
+
+    Return a dict with these keys:
+
+    - `status`: `'success'` or `'failed'`
+    - `provider_used`: the provider that gave the answer, or `None`
+    - `attempts`: the number of all attempts with both providers
+    - `response`: the text, or `None`
+    - `fallback_triggered`: `True` if the second provider was used, even if it failed too
   oa_story: '**Grocery AI Catalog (illustrative) — High-Availability LLM Ingestion Gateway**
 
 
@@ -59,13 +53,13 @@ statement:
       [{''status_code'': 200, ''text'': ''Bonjour''}]}, max_retries = 2'
     output: '{''status'': ''success'', ''provider_used'': ''anthropic'', ''attempts'': 1, ''response'': ''Bonjour'', ''fallback_triggered'':
       False}'
-    explanation: Primary succeeds on attempt 1 with zero retries.
+    explanation: "The first attempt returns 200, so no repetition and no second provider is needed."
   - input: 'prompt = ''Analyze text'', primary = ''anthropic'', secondary = ''gemini'', mock_responses = {''anthropic'': [{''status_code'':
       503}, {''status_code'': 503}, {''status_code'': 503}], ''gemini'': [{''status_code'': 200, ''text'': ''Summary''}]},
       max_retries = 2'
     output: '{''status'': ''success'', ''provider_used'': ''gemini'', ''attempts'': 4, ''response'': ''Summary'', ''fallback_triggered'':
       True}'
-    explanation: Primary fails 3 times (1 initial + 2 retries), triggering fallback to the secondary provider, which succeeds.
+    explanation: "The first provider fails 3 times: 1 attempt + 2 repetitions. Then the second provider answers. That is 4 attempts in total."
   constraints:
   - 0 <= max_retries <= 5
   - mock_responses contains list of dicts with status_code
@@ -272,9 +266,22 @@ drills:
     \   }\n"
   hint: Assemble the 5 gateway response keys.
 hints:
-- Calculate max primary attempts as 1 + max_retries.
-- Iterate through primary responses; return immediately on 200, and stop without fallback on a code that is not 429 or 5xx.
-- If all primary attempts fail, attempt secondary once and format fallback_triggered = True.
+  - "`max_retries` is 2. How many attempts does the first provider get?"
+  - "Look at three cases for each response: 200, an error that can disappear (429 or at least 500), and all others."
+  - |-
+    ```text
+    attempts = 0
+    repeat 1 + max_retries times:
+        attempts = attempts + 1
+        code = status code of the next response
+        if code is 200: return success, no fallback
+        if code is not 429 and below 500:
+            return failed, no fallback
+    attempts = attempts + 1
+    if the second provider returns 200:
+        return success with fallback
+    return failed with fallback
+    ```
 solution:
   code: |
     class Solution:
@@ -326,8 +333,12 @@ solution:
                 "response": None,
                 "fallback_triggered": True,
             }
-  explanation: Executes bounded retries on the primary vendor before falling back to the backup provider, returning a normalized
-    response payload.
+  explanation: |
+    The first loop handles the first provider. It ends early in two cases: with an answer (200), or with an error that a repetition can't solve.
+
+    Only if all attempts have failed does the code after the loop run. It tries the second provider once.
+
+    `attempts` counts all requests of both providers. So with 3 failed attempts and 1 with the second provider, it is 4.
   time: O(R) where R is max_retries (typically <= 5 attempts)
   space: O(1) constant memory for tracking attempt counters
 pitch_script: '**(Clarify)** "We need to design a multi-provider gateway routing engine that retries the primary LLM vendor

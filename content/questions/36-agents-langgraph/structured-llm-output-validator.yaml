@@ -4,36 +4,43 @@ citadel_id: ai_resume
 brick_layer: 5
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Production AI workflows (tool calls, invoice extractors, SQL routers) crash when an LLM wraps JSON in markdown fences (` ```json ... ``` `) or emits `"age": "twenty"` instead of an integer. A deterministic parser + strict schema validator with bounded repair attempts turns flaky text generation into reliable typed objects.'
-  brute_force: Calling `json.loads(raw_text)` directly on raw completions without fence stripping, type verification, or bounded retry caps.
+  problem_it_solves: "Your program needs JSON, but the model sometimes adds a Markdown block around it or returns \"twenty\" and not 20. So you must parse and validate each answer, and ask again if it is wrong."
+  brute_force: "Call `json.loads` for the answer directly. It raises an exception if there is a Markdown block, and it doesn't check if the fields and types are right."
   brute_force_complexity: Unhandled `JSONDecodeError` crashes or silent `bool`/`int` type bugs across downstream pipelines.
-  key_insight: Strip optional markdown fences first, parse JSON safely, verify exact field presence and types (remembering `isinstance(True, int)` is True in Python!), and stop after `1 + max_repairs` attempts.
+  key_insight: "Check in this order: remove the Markdown block, parse the JSON, check the fields and types. Limit the number of attempts to `1 + max_repairs`. One special case in Python: `isinstance(True, int)` is True, so check for `bool` separately."
   real_world: Pydantic `model_validate_json` repair pipelines, Instructor structured outputs, and constrained JSON decoding fallbacks.
 statement:
   clean: |
-    Implement a deterministic structured-output parser and bounded schema validator:
-    `parse_and_validate(self, raw_outputs: list[str], required_schema: dict[str, str], max_repairs: int = 2) -> dict`.
+    Write a validator for the JSON answers of a model.
 
-    Inputs:
-    - `raw_outputs`: sequential raw text completions from the LLM (`raw_outputs[0]` is the initial response; `raw_outputs[1:]` are repair attempts).
-    - `required_schema`: dictionary mapping required field name to expected type name (`"str"`, `"int"`, `"float"`, or `"bool"`).
-    - `max_repairs`: maximum repair retries after the initial attempt (`total_budget = 1 + max_repairs`).
+    `parse_and_validate(self, raw_outputs, required_schema, max_repairs=2)`
 
-    Validation Rules:
-    1. Try up to `min(len(raw_outputs), 1 + max_repairs)` completions in order.
-    2. Strip leading/trailing whitespace. If wrapped in a markdown fence (e.g., starts with ```` ```json ```` or ```` ``` ```` and ends with ```` ``` ````), strip the outer opening and closing fence lines cleanly.
-    3. Parse JSON via `json.loads` and ensure the top-level value is a `dict`.
-    4. Validate every `(field, expected_type)` in `required_schema`:
-       - Missing field -> `"missing:<field>"`
-       - Type mismatch -> `"type:<field>"`:
-         - `"str"`: `isinstance(val, str)`
-         - `"bool"`: `isinstance(val, bool)`
-         - `"int"`: `isinstance(val, int) and not isinstance(val, bool)`
-         - `"float"`: `isinstance(val, (int, float)) and not isinstance(val, bool)`
-    5. On the first valid payload, return immediately:
-       `{"status": "valid", "attempts": attempt_num, "data": parsed_dict, "errors": []}`.
-    6. If all allowed attempts fail, return:
-       `{"status": "failed", "attempts": attempts_used, "data": None, "errors": last_errors}`.
+    - `raw_outputs`: the answers of the model in order. The first one is the original answer. All others are repairs, so the model was asked again.
+    - `required_schema`: the required fields with their types, for example `{"amount": "int"}`. Possible types are `"str"`, `"int"`, `"float"` and `"bool"`.
+    - `max_repairs`: how many repairs are allowed
+
+    Check at most `1 + max_repairs` answers, or fewer if there are no more.
+
+    **For each answer:**
+
+    1. Remove spaces and new lines at both ends. If the text starts and ends with three backticks (a Markdown code block), remove the first and the last line. The first line may also contain the word `json`.
+    2. Parse the text with `json.loads`. If it is not valid JSON, the errors are `["invalid_json"]`. If the result is not a dict, the errors are `["not_object"]`.
+    3. Check all fields in `required_schema` in order. If a field is missing, add `"missing:<field>"`. If its type is wrong, add `"type:<field>"`.
+
+    **The types:**
+
+    - `"str"`: a string
+    - `"bool"`: `True` or `False`
+    - `"int"`: an integer, but not a bool
+    - `"float"`: an integer or a decimal number, but not a bool
+
+    **Return:** for the first answer without errors, return
+
+    `{"status": "valid", "attempts": number of this attempt, "data": the dict, "errors": []}`
+
+    If no answer is valid, return
+
+    `{"status": "failed", "attempts": number of checked answers, "data": None, "errors": the errors of the last answer}`
   oa_story: |
     **FinOps Invoice Agent — Strict Typed Extraction Gate**
 
@@ -47,10 +54,10 @@ statement:
   examples:
   - input: 'raw_outputs = ["```json\n{\"amount\": 42, \"approved\": true}\n```"], required_schema = {"amount": "int", "approved": "bool"}, max_repairs = 2'
     output: '{"status": "valid", "attempts": 1, "data": {"amount": 42, "approved": true}, "errors": []}'
-    explanation: Strips the markdown json fence and validates both int and bool types on attempt 1.
+    explanation: "After the Markdown block is removed, the JSON is valid. 42 is an int and true is a bool, so the first attempt is valid."
   - input: 'raw_outputs = ["{\"amount\": true}", "{\"amount\": 99}"], required_schema = {"amount": "int"}, max_repairs = 1'
     output: '{"status": "valid", "attempts": 2, "data": {"amount": 99}, "errors": []}'
-    explanation: Rejects boolean true as an int on attempt 1, then succeeds on repair attempt 2.
+    explanation: "In the first answer, `amount` is true. This is a bool and not an int, so there is an error. In the second answer, it is 99, so attempt 2 is valid."
   constraints:
   - 0 <= max_repairs <= 5
   - 1 <= len(raw_outputs) <= 10
@@ -250,9 +257,21 @@ drills:
             return errs
   hint: Check key membership first, then validate the expected type.
 hints:
-- 'Loop over `raw_outputs[: 1 + max_repairs]` and increment `attempts` each try.'
-- Use `splitlines()` to peel off outer markdown fence lines before calling `json.loads`.
-- Check `not isinstance(val, bool)` when validating `"int"` and `"float"`.
+  - "Which three things can be wrong in an answer? In which order do you check them?"
+  - "`splitlines()` splits the text into lines, so you can remove the first and the last one. Remember that `isinstance(True, int)` is True."
+  - |-
+    ```text
+    for each of the first (1 + max_repairs) answers:
+        text = answer without spaces and Markdown block
+        if it is not JSON: errors = ['invalid_json'], next
+        if it is not a dict: errors = ['not_object'], next
+        errors = []
+        for each field and type in the schema:
+            missing: add 'missing:<field>'
+            wrong type: add 'type:<field>'
+        if there are no errors: return valid
+    return failed with the last errors
+    ```
 solution:
   code: |
     import json
@@ -315,7 +334,12 @@ solution:
                 "data": None,
                 "errors": last_errors,
             }
-  explanation: Strips markdown code fences, validates strict JSON object schemas with Python bool-exclusion, and enforces the `1 + max_repairs` retry budget.
+  explanation: |
+    The loop goes through the answers in order and returns the first valid one. `last_errors` always contains the errors of the last checked answer, so they can be returned at the end.
+
+    In Python, `bool` is a subclass of `int`. So `isinstance(True, int)` is True. For `"int"` and `"float"` you must also check that the value is not a bool.
+
+    The slice `1 + max_repairs` limits the attempts. Without a limit, a bad answer could be repeated forever.
   time: O(R * (L + F)) where R is bounded attempts, L is payload length, F is schema fields
   space: O(L) for parsed JSON payload
 pitch_script: |

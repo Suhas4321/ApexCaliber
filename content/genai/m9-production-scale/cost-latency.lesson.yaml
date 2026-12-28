@@ -1,193 +1,236 @@
 id: genai-m9-cost-latency
 track: genai
 module: genai-m9
-title: 'Cost and latency levers'
-summary: Cache what repeats, batch what can wait, route easy requests to small models, and stream so users see words sooner.
+title: How to make an LLM app cheaper and faster
+summary: Reuse work that repeats, use a small model for simple requests, and show the answer while it is being generated.
 tier: B
 level: builder
 fast_track: true
 position: 1
 minutes: 7
 as_of: 2026-12
-prereqs: [genai-m4-llm-apis, genai-m4-model-selection]
-legacy_ids: [ai-production-latency-cost-security]
+prereqs:
+  - genai-m4-llm-apis
+  - genai-m4-model-selection
+legacy_ids:
+  - ai-production-latency-cost-security
 sources:
-- title: 'Anthropic docs, "Prompt caching" (read 17 Dec 2026)'
-  url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-- title: 'OpenAI docs, "Prompt caching" (read 17 Dec 2026)'
-  url: https://developers.openai.com/api/docs/guides/prompt-caching
-- title: 'OpenAI docs, "Batch API" (read 17 Dec 2026)'
-  url: https://developers.openai.com/api/docs/guides/batch
-- title: 'zilliztech on GitHub, "GPTCache" (semantic cache for LLMs) (read 17 Dec 2026)'
-  url: https://github.com/zilliztech/GPTCache
-- title: 'Chip Huyen, "Building LLM applications for production" (2023) (read 17 Dec 2026)'
-  url: https://huyenchip.com/2023/04/11/llm-engineering.html
-
-question: Your LLM feature works, and usage just grew tenfold. The bill and the wait times grew with it. What do you change first?
-
+  - title: Anthropic docs, "Prompt caching" (read 17 Dec 2026)
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+  - title: OpenAI docs, "Prompt caching" (read 17 Dec 2026)
+    url: https://developers.openai.com/api/docs/guides/prompt-caching
+  - title: OpenAI docs, "Batch API" (read 17 Dec 2026)
+    url: https://developers.openai.com/api/docs/guides/batch
+  - title: zilliztech on GitHub, "GPTCache" (semantic cache for LLMs) (read 17 Dec 2026)
+    url: https://github.com/zilliztech/GPTCache
+  - title: Chip Huyen, "Building LLM applications for production" (2023) (read 17 Dec 2026)
+    url: https://huyenchip.com/2023/04/11/llm-engineering.html
+question: Your app has ten times more users than last month, and the bill has grown just as fast. What do you change first?
 idea:
   text: |-
-    Most of the cost is input and output tokens; most of the wait is generating output one token at a time. So the levers are: send fewer fresh tokens, generate fewer tokens, use a cheaper model where it is good enough, and wait less visibly.
+    First you need to know where cost and time come from:
 
-    **Prompt caching** reuses a long shared prefix. **Semantic caching** reuses whole answers to similar questions. **Batching** trades speed for price, **routing** sends easy requests to a small model, and **streaming** shows the answer as it is written.
+    - The **cost** depends on the number of input and output tokens.
+    - The **latency** (the time until the answer is there) comes mostly from the output, because it is generated token by token.
+
+    There are five common methods:
+
+    - **Prompt caching:** the provider stores the processed start of a prompt and reuses it.
+    - **Semantic caching:** your app stores whole answers and reuses them for similar questions.
+    - **Batching:** many requests are sent as one job. You wait longer but pay less.
+    - **Routing:** simple requests go to a small, cheap model.
+    - **Streaming:** the user sees each part of the answer immediately.
   figure:
     kind: flow
-    alt: "A request passes four checks in order: is there a cached answer, can it wait for a batch, is a small model enough, and finally the answer is streamed back."
-    caption: Ask each question in order before paying full price.
+    alt: 'A request passes four checks in order: is there a cached answer, can it wait for a batch, is a small model enough, and finally the answer is streamed back.'
+    caption: Questions to ask before you pay the full price for a request.
     motion: dot
     nodes:
-    - {id: req, label: Request}
-    - {id: cache, label: 'Cached answer?', sub: 'yes: return it'}
-    - {id: batch, label: 'Can it wait?', sub: 'yes: batch API'}
-    - {id: route, label: 'Easy request?', sub: 'yes: small model'}
-    - {id: stream, label: Stream the reply, accent: true}
+      - id: req
+        label: Request
+      - id: cache
+        label: Answer stored?
+        sub: 'yes: return it'
+      - id: batch
+        label: Can it wait?
+        sub: 'yes: batch job'
+      - id: route
+        label: Simple request?
+        sub: 'yes: small model'
+      - id: stream
+        label: Stream the answer
+        accent: true
     edges:
-    - {from: req, to: cache}
-    - {from: cache, to: batch, label: 'no'}
-    - {from: batch, to: route, label: 'no'}
-    - {from: route, to: stream}
-
+      - from: req
+        to: cache
+      - from: cache
+        to: batch
+        label: 'no'
+      - from: batch
+        to: route
+        label: 'no'
+      - from: route
+        to: stream
 analogy:
   text: |-
-    A busy restaurant pre-cooks the popular dishes, cooks several orders of the same dish at once, gives simple orders to the junior cook, and brings out starters while the main course is still cooking.
-  breaks: |-
-    A kitchen's pre-cooked dish is the same every time. A semantic cache may serve a stored answer to a question that only looks similar, which can be wrong.
+    A restaurant works in a similar way. It prepares the sauce that every dish needs in the morning.
 
+    The junior cook makes the simple dishes. And the starter is served while the main course is still cooking.
+  breaks: The prepared sauce is right for every dish. A stored answer is not always right. A question can look similar and still need a different answer.
 example:
   text: |-
-    A support bot sends a 6,000-token system prompt and help guide with every question. With Anthropic's prompt caching, a cached read of that prefix costs 0.1 times the normal input price; writing it to the cache costs 1.25 times, and the cache lasts five minutes, refreshed each time it is used.
+    A support bot sends the same 6,000 tokens of instructions with each question. Without a cache, you pay the full price for them each time.
 
-    So a busy bot pays the full prefix price about once every few minutes instead of on every call. OpenAI caches long prefixes automatically. Its Batch API costs 50% less for jobs that can wait up to 24 hours.
+    Anthropic's prompt caching has these prices for the repeated part:
+
+    - First call, the text is stored: 1.25 × the normal price
+    - Each later call, the text is read from the cache: 0.1 × the normal price
+
+    For 10 calls, each soon after the last one:
+
+    - Without a cache: 10 × 6,000 = **60,000** tokens at the normal price
+    - With a cache: 6,000 × 1.25 + 9 × 6,000 × 0.1 = 7,500 + 5,400 = **12,900**
+
+    That is about 78% less. The cache is deleted after 5 minutes without a call.
   figure:
     kind: bars
-    alt: "Price of input tokens relative to normal, for Anthropic prompt caching: normal input 1, cache write 1.25, cache read 0.1."
-    caption: Input price relative to normal, Anthropic prompt caching (5-minute cache).
+    alt: 'Price of input tokens relative to normal, for Anthropic prompt caching: normal input 1, cache write 1.25, cache read 0.1.'
+    caption: Price of the repeated input, compared with the normal price (Anthropic, 5-minute cache).
     unit: plain
     bars:
-    - {label: Normal input, value: 1}
-    - {label: Cache write, value: 1.25}
-    - {label: Cache read, value: 0.1}
-
+      - label: Normal input
+        value: 1
+      - label: Store in cache
+        value: 1.25
+      - label: Read from cache
+        value: 0.1
 visual:
-  intro: Where the time goes in one call, and which lever acts on which part.
+  intro: Here you see where the time goes in one call.
   figure:
     kind: flow
-    alt: "One call: the prompt is read in one parallel pass, which prompt caching shortens; then output tokens are generated one at a time, which shorter answers and smaller models shorten; streaming shows tokens as they arrive."
-    caption: Reading the prompt is parallel; writing the answer is one token at a time.
+    alt: 'One call: the prompt is read in one parallel pass, which prompt caching shortens; then output tokens are generated one at a time, which shorter answers and smaller models shorten; streaming shows tokens as they arrive.'
+    caption: The prompt is read in parallel. The answer is generated token by token.
     motion: draw
     nodes:
-    - {id: read, label: Read prompt, sub: 'parallel, cacheable'}
-    - {id: first, label: First token, sub: stream it now}
-    - {id: gen, label: Each next token, sub: one at a time}
-    - {id: done, label: Last token, sub: shorter = sooner, accent: true}
+      - id: read
+        label: Read the prompt
+        sub: in parallel
+      - id: first
+        label: First token
+        sub: show it immediately
+      - id: gen
+        label: Next tokens
+        sub: one after another
+      - id: done
+        label: Last token
+        sub: short answer = fast
+        accent: true
     edges:
-    - {from: read, to: first}
-    - {from: first, to: gen}
-    - {from: gen, to: done, label: repeat}
+      - from: read
+        to: first
+      - from: first
+        to: gen
+      - from: gen
+        to: done
+        label: repeat
   predict:
-  - prompt: Users say answers feel slow, but the total time is fine. Which change helps most?
-    choices:
-    - Switch to a bigger model
-    - Stream tokens to the screen as they are generated
-    - Add a semantic cache
-    answer: 1
-    reveal: Streaming. The first words appear in a fraction of the total time, so the wait feels much shorter, while the total stays the same.
-  - prompt: Which request is a good fit for a semantic cache?
-    choices:
-    - '"What are your opening hours?" asked many ways'
-    - '"Summarise this document I just uploaded"'
-    - '"What is my account balance?"'
-    answer: 0
-    reveal: The same question in many wordings, with one right answer for everyone. Uploaded files and personal data differ per request, so a cached answer would be wrong or leak someone else's data.
-
+    - prompt: Users say that the answers feel slow. The total time can't be reduced. What helps most?
+      choices:
+        - A larger model
+        - Streaming, so that the text appears while it is generated
+        - A semantic cache
+      answer: 1
+      reveal: Streaming. If the first words appear after 0.4 seconds instead of the whole answer after 6 seconds, the user can start reading. The total time stays the same.
+    - prompt: Which question is a good fit for a semantic cache?
+      choices:
+        - '"What are your opening hours?", asked in many different ways'
+        - '"Summarise the document I just uploaded"'
+        - '"How much money is in my account?"'
+      answer: 0
+      reveal: The opening hours are the same for everyone, no matter how the question is worded. The other two need a different answer for each user, so a stored answer would be wrong or show private data.
 real_life:
-  use: |-
-    Teams put stable content, such as instructions, tool definitions and long documents, first in the prompt so it can be cached. They send nightly evals and bulk labelling through a batch API, route simple requests to a small model, cap output length, and stream every chat reply.
+  use: Teams put the parts of a prompt that never change at the start, because only the start can be cached. Jobs that can wait, such as nightly tests, are sent as a batch. With OpenAI this costs 50% less, but it can take up to 24 hours.
   story:
     label: illustrative
     text: |-
-      A team added a semantic cache to its support bot and saw costs drop. Then a user asking about one country's refund rules got the cached answer for another country.
+      A team stored whole answers for its support bot, and the cost fell. Then a user from one country got the refund rules of another country.
 
-      They kept the cache only for general questions and added the country to the cache key.
-
-engineer_note: Measure first. Log input tokens, output tokens, cache hits and time to first token per request, then pull the lever that targets the biggest number.
-
+      The question was similar, but the correct answer was different. The team now stores the country together with the question, and it doesn't store answers to personal questions.
+engineer_note: Measure first. Log the input tokens, output tokens, cache hits and the time to the first token, then improve the largest number.
 checks:
-- prompt: What does prompt caching reuse?
-  choices:
-  - The model's final answer to an identical question
-  - The processed form of a long prompt prefix shared by many requests
-  - Nothing; it only compresses the prompt
-  answer: 1
-  explanation: Reusing whole answers is semantic or exact response caching. Prompt caching reuses work on a shared prefix, so the request still gets a fresh answer.
-- prompt: Why does a long answer take longer than a long prompt of the same size?
-  choices:
-  - Output tokens are generated one at a time, while the prompt is read in parallel
-  - Output tokens are bigger than input tokens
-  - The provider slows down long answers on purpose
-  answer: 0
-  explanation: Token size and throttling are not the reason. Each output token needs a pass through the model after the one before it.
-
+  - prompt: What does prompt caching reuse?
+    choices:
+      - The final answer to the same question
+      - The processed start of a prompt that many requests share
+      - Nothing, it only compresses the prompt
+    answer: 1
+    explanation: The provider has already processed the start of the prompt and stores this result. The answer is still generated new each time. Reusing whole answers is semantic caching.
+  - prompt: The prompt and the answer have the same number of tokens. Why does the answer take longer?
+    choices:
+      - Output tokens are generated one after another, but the prompt is read in parallel
+      - Output tokens are larger than input tokens
+      - The provider makes long answers slower on purpose
+    answer: 0
+    explanation: The model can process all tokens of the prompt at the same time. For the answer it needs a new pass for each token, because each token depends on the ones before.
 deck:
-- level: core
-  question: How would you cut the cost of an LLM feature at scale?
-  weak: Use a cheaper model.
-  s15: Measure tokens per request first. Then cache shared prompt prefixes, cache answers to repeated generic questions, batch work that can wait, route easy requests to a small model, and cap output length.
-  s45: |-
-    I log input and output tokens, cache hits and latency per request type, then target the biggest cost. Stable instructions and documents go first so prompt caching can reuse them; that makes cached input much cheaper. Repeated generic questions can hit a semantic cache with a strict similarity threshold. Offline jobs go through a batch API at about half price. A small model or cascade handles easy requests, with the big model as fallback. Every change is checked against the eval set so quality does not drop.
-  followup:
-    question: What is the risk of a semantic cache?
-    answer: False hits. A similar-looking question may need a different answer, for example a different country or user. Keep it to generic questions, include key fields in the cache key, and never cache personal data.
-- level: tradeoff
-  question: How do you reduce latency in a chat product?
-  weak: Get faster servers.
-  s15: Stream the reply so users see the first words quickly. Then shorten outputs, cache the prompt prefix to speed up reading it, use a smaller model where quality allows, and run independent calls in parallel.
-  s45: |-
-    Users feel time to first token most, so I stream. Total time grows with output length, because tokens are generated one at a time, so I ask for shorter answers and structured output. Prompt caching reduces the work of reading a long shared prefix. A smaller or routed model is faster per token. Independent tool or retrieval calls run in parallel. I track time to first token and total time separately, as percentiles, not averages.
-  followup:
-    question: Why percentiles?
-    answer: A few very slow requests hide inside a good average. p95 and p99 show what the slowest users wait.
-- level: why
-  question: Why can the Batch API be cheaper?
-  weak: It uses a worse model.
-  s15: Same model, but the provider can run the work whenever it has spare capacity within a window, up to 24 hours for OpenAI. That flexibility is what you trade for the 50% discount.
-  s45: |-
-    Real-time requests need capacity on demand. Batch jobs can be scheduled into quiet periods and packed together efficiently, so the provider charges less, 50% less for OpenAI's Batch API, in exchange for results within 24 hours. It suits evals, bulk classification, embeddings backfills and data labelling, not anything a user is waiting for.
-  followup:
-    question: What do you need to handle with batch jobs?
-    answer: Partial failures. Some requests in a batch can fail, so match results to inputs by ID and retry the failed ones.
-
+  - level: core
+    question: How would you cut the cost of an LLM feature at scale?
+    weak: Use a cheaper model.
+    s15: Measure tokens per request first. Then cache shared prompt prefixes, cache answers to repeated generic questions, batch work that can wait, route easy requests to a small model, and cap output length.
+    s45: I log input and output tokens, cache hits and latency per request type, then target the biggest cost. Stable instructions and documents go first so prompt caching can reuse them; that makes cached input much cheaper. Repeated generic questions can hit a semantic cache with a strict similarity threshold. Offline jobs go through a batch API at about half price. A small model or cascade handles easy requests, with the big model as fallback. Every change is checked against the eval set so quality does not drop.
+    followup:
+      question: What is the risk of a semantic cache?
+      answer: False hits. A similar-looking question may need a different answer, for example a different country or user. Keep it to generic questions, include key fields in the cache key, and never cache personal data.
+  - level: tradeoff
+    question: How do you reduce latency in a chat product?
+    weak: Get faster servers.
+    s15: Stream the reply so users see the first words quickly. Then shorten outputs, cache the prompt prefix to speed up reading it, use a smaller model where quality allows, and run independent calls in parallel.
+    s45: Users feel time to first token most, so I stream. Total time grows with output length, because tokens are generated one at a time, so I ask for shorter answers and structured output. Prompt caching reduces the work of reading a long shared prefix. A smaller or routed model is faster per token. Independent tool or retrieval calls run in parallel. I track time to first token and total time separately, as percentiles, not averages.
+    followup:
+      question: Why percentiles?
+      answer: A few very slow requests hide inside a good average. p95 and p99 show what the slowest users wait.
+  - level: why
+    question: Why can the Batch API be cheaper?
+    weak: It uses a worse model.
+    s15: Same model, but the provider can run the work whenever it has spare capacity within a window, up to 24 hours for OpenAI. That flexibility is what you trade for the 50% discount.
+    s45: Real-time requests need capacity on demand. Batch jobs can be scheduled into quiet periods and packed together efficiently, so the provider charges less, 50% less for OpenAI's Batch API, in exchange for results within 24 hours. It suits evals, bulk classification, embeddings backfills and data labelling, not anything a user is waiting for.
+    followup:
+      question: What do you need to handle with batch jobs?
+      answer: Partial failures. Some requests in a batch can fail, so match results to inputs by ID and retry the failed ones.
 resources:
-- title: 'Anthropic docs, "Prompt caching" (read 17 Dec 2026)'
-  url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'Chip Huyen, "Building LLM applications for production" (2023) (read 17 Dec 2026)'
-  url: https://huyenchip.com/2023/04/11/llm-engineering.html
-  kind: article
-  level: builder
-  minutes: 30
-
+  - title: Anthropic docs, "Prompt caching" (read 17 Dec 2026)
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: Chip Huyen, "Building LLM applications for production" (2023) (read 17 Dec 2026)
+    url: https://huyenchip.com/2023/04/11/llm-engineering.html
+    kind: article
+    level: builder
+    minutes: 30
 deeper:
-  summary: Why prompt order matters for caching.
+  summary: Why the order of the parts in a prompt matters for the cache.
   minutes: 2
   text: |-
-    A prompt cache matches a prefix: everything from the start up to a point. If you put the user's question or a timestamp before the long instructions, the prefix changes on every call and nothing is reused.
+    **Only the start of a prompt can be cached.** The provider compares the new prompt with the stored one from the beginning. At the first difference, the reuse stops.
 
-    So order prompts from most stable to least stable: tool definitions, system instructions, reference documents, conversation history, then the new question.
+    If the current time is in the first line, the prompt is different for each call, and nothing can be reused. So start with the parts that never change:
 
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    - Tools
+    - Instructions
+    - Documents
+    - Earlier messages
+    - The new question
 format: v3.1
 worked_scenario:
   domain: support bot prompt cache
   story:
     label: illustrative
     text: |-
-      Take the support bot from this lesson's example. It sends a 6,000-token prefix with every question. Seven questions arrive at made-up minutes, with one quiet gap of 7 minutes.
+      Here is the support bot from this lesson with 6,000 repeated tokens. Seven questions arrive at invented times. Between two of them there is a pause of 7 minutes, so the cache is deleted.
 
-      The program prices the prefix with and without Anthropic's caching rates from the lesson. Then it times one streamed reply. Prices are in "token units" at the normal input price, and no API is called.
-  goal: Price a cached prefix across seven calls, including one cache expiry, and compare time to first token with total time for a streamed reply.
+      The program calculates the price with and without a cache, in tokens at the normal price. Then it calculates when the first and the last token of an answer appear.
+  goal: Calculate the price of the repeated tokens for seven calls, with and without a cache, and compare the time to the first token with the total time.
   code: |-
     PREFIX = 6000          # tokens sent before every question
     WRITE, READ = 1.25, 0.1  # Anthropic's rates from the lesson
@@ -217,31 +260,34 @@ worked_scenario:
         times = reply_times(400, 300, 20)  # made-up timings
         return [plain, cached, times]
   walkthrough:
-  - line: 12
-    note: Each call within 5 minutes of the last one reads the cache at 0.1 times the price and keeps it alive. This program counts exactly 5 minutes as a hit.
-  - line: 14
-    note: The first call writes the cache at 1.25 times. The 7-minute gap from minute 8 to 15 lets it expire, so it is written again.
-  - line: 19
-    note: Streaming shows the first token after the prompt is read. The rest arrive one at a time.
-  - line: 27
-    note: 'The prefix costs 42,000 units plain against 18,000 cached. The first words show at 420 ms; the reply ends at 6,400 ms.'
+    - line: 12
+      note: A call within 5 minutes after the last one costs only 6,000 × 0.1 = 600. It also starts the 5 minutes again.
+    - line: 14
+      note: 'The first call stores the text: 6,000 × 1.25 = 7,500. After the pause from minute 8 to 15, it must be stored again.'
+    - line: 19
+      note: With streaming, the user sees the first token as soon as the prompt has been read.
+    - line: 27
+      note: 'Without a cache: 7 × 6,000 = 42,000. With a cache: 2 × 7,500 + 5 × 600 = 18,000. The first token appears after 420 ms, the last one after 6,400 ms.'
 practice_scenario:
   domain: travel FAQ answer cache
   story:
     label: illustrative
     text: |-
-      A travel FAQ bot caches whole answers, so a repeated question skips the model. This lesson's story shows the trap: one country's refund rules were served to a user from another country.
+      A travel site stores the answers of its FAQ bot, so repeated questions need no model call. But the refund rules are different in each country, as in the story of this lesson.
 
-      Write the cache plan with the country in the key, and never cache personal questions.
+      Write a cache that takes the country into account and never stores personal questions.
   task: |-
     Write `cache_plan(requests)`. Each request is `[country, question, personal]`. Go through them in order and return `[model_calls, cache_hits]`.
 
-    A personal request always calls the model and is never stored. Any other request uses a key made of the country in lower case and the question in lower case. In the question, first drop a final `?`, then make each run of whitespace a single space and remove outer whitespace.
+    A personal request always calls the model and is never stored. For all others, build a key from the country and the question, both in lower case.
 
-    A key seen before is a cache hit. Otherwise the model is called and the key is stored.
+    In the question, first remove one `?` at the end. Then replace each group of spaces, tabs or new lines with a single space, and remove them at both ends.
+
+    If the key is already stored, it is a cache hit. Otherwise call the model and store the key.
   function:
     name: cache_plan
-    params: [requests]
+    params:
+      - requests
   starter: |-
     def cache_plan(requests):
         seen, calls, hits = [], 0, 0
@@ -253,28 +299,71 @@ practice_scenario:
                 calls += 1
         return [calls, hits]
   tests:
-  - name: the same question twice is one call and one hit
-    args: [[["FR", "Can I get a refund?", false], ["FR", "Can I get a refund?", false]]]
-    expected: [1, 1]
-  - name: the same question from two countries is two calls
-    args: [[["FR", "Can I get a refund?", false], ["DE", "Can I get a refund?", false]]]
-    expected: [2, 0]
-  - name: case, spaces, tabs and the final ? don't matter
-    args: [[["fr", "Can I\tget a refund ?", false], ["FR", " can i get a refund ", false]]]
-    expected: [1, 1]
-  - name: personal questions always call the model
-    args: [[["FR", "Where is my booking?", true], ["FR", "Where is my booking?", true]]]
-    expected: [2, 0]
-  - name: a personal question never fills the cache
-    args: [[["FR", "Opening hours?", true], ["FR", "Opening hours?", false]]]
-    expected: [2, 0]
-  - name: no requests
-    args: [[]]
-    expected: [0, 0]
+    - name: the same question twice is one call and one hit
+      args:
+        - - - FR
+            - Can I get a refund?
+            - false
+          - - FR
+            - Can I get a refund?
+            - false
+      expected:
+        - 1
+        - 1
+    - name: the same question from two countries is two calls
+      args:
+        - - - FR
+            - Can I get a refund?
+            - false
+          - - DE
+            - Can I get a refund?
+            - false
+      expected:
+        - 2
+        - 0
+    - name: case, spaces, tabs and the final ? don't matter
+      args:
+        - - - fr
+            - "Can I\tget a refund ?"
+            - false
+          - - FR
+            - ' can i get a refund '
+            - false
+      expected:
+        - 1
+        - 1
+    - name: personal questions always call the model
+      args:
+        - - - FR
+            - Where is my booking?
+            - true
+          - - FR
+            - Where is my booking?
+            - true
+      expected:
+        - 2
+        - 0
+    - name: a personal question never fills the cache
+      args:
+        - - - FR
+            - Opening hours?
+            - true
+          - - FR
+            - Opening hours?
+            - false
+      expected:
+        - 2
+        - 0
+    - name: no requests
+      args:
+        - []
+      expected:
+        - 0
+        - 0
   hints:
-  - question.removesuffix("?") drops a final "?" and leaves any other "?" alone.
-  - '" ".join(text.split()) turns every run of whitespace into one space and drops the outer ones.'
-  - Check personal first, and skip both the lookup and the store for it.
+    - '`question.removesuffix("?")` removes one "?" at the end. Others in the text stay.'
+    - '`" ".join(text.split())` replaces each group of spaces with one space, and removes them at both ends.'
+    - Check `personal` first. For such a request, don't look into the cache and don't store anything.
   solution: |-
     def cache_plan(requests):
         seen, calls, hits = set(), 0, 0

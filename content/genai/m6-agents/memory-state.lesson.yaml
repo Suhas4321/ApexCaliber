@@ -1,63 +1,84 @@
 id: genai-m6-memory-state
 track: genai
 module: genai-m6
-title: 'Memory, state and durable execution'
-summary: Short-term memory is the conversation; long-term memory is a store the agent searches. Checkpoints save the run so it can pause for a person or resume after a crash without repeating side effects.
+title: 'Memory and state: how an agent continues after a crash'
+summary: An agent stores its progress after each step, so it can continue after a crash. A special key makes sure that an action, such as a refund, is not done twice.
 tier: B
 level: advanced
 position: 5
 minutes: 7
-prereqs: [genai-m6-tool-calling-loop]
+prereqs:
+  - genai-m6-tool-calling-loop
 as_of: 2026-12
 sources:
-- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)'
-  url: https://lilianweng.github.io/posts/2023-06-23-agent/
-- title: 'LangGraph docs, "Persistence" (read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/persistence
-- title: 'Temporal docs, "Understanding Temporal" (read 17 Dec 2026)'
-  url: https://docs.temporal.io/evaluate/understanding-temporal
-- title: 'LangGraph docs, "Interrupts" (read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/interrupts
-- title: 'Temporal docs, "Temporal Workflow" (read 17 Dec 2026)'
-  url: https://docs.temporal.io/workflows
-
-question: Your agent is on step 7 of 10 when the server restarts. What happens to the run, and to the refund it already sent?
-
+  - title: Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)
+    url: https://lilianweng.github.io/posts/2023-06-23-agent/
+  - title: LangGraph docs, "Persistence" (read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/persistence
+  - title: Temporal docs, "Understanding Temporal" (read 17 Dec 2026)
+    url: https://docs.temporal.io/evaluate/understanding-temporal
+  - title: LangGraph docs, "Interrupts" (read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/interrupts
+  - title: Temporal docs, "Temporal Workflow" (read 17 Dec 2026)
+    url: https://docs.temporal.io/workflows
+question: Your agent is at step 3 of 4 and has just sent a refund. Then the server crashes. How can it continue without paying twice?
 idea:
   text: |-
-    **Short-term memory** is what sits in the context window for this run: the messages and tool results so far. **Long-term memory** lives outside the model, such as a database or vector store the agent searches, and lasts across runs.
+    An agent has two kinds of memory:
 
-    **State** is everything needed to continue a run: the messages, counters and pending tool calls. A **checkpoint** saves that state after each step, so the run can pause and resume later.
+    - **Short-term memory:** the messages and tool results in the context window of this run.
+    - **Long-term memory:** information in a database outside the model, for example facts about a user. It stays after the run.
+
+    To continue after a crash, the agent needs its **state** (everything that describes the current progress: messages, step number, open tool calls). So the program saves the state after each step. Such a saved state is called a **checkpoint**.
+
+    After a crash, the program loads the last checkpoint and continues from there.
   figure:
     kind: flow
-    alt: "Relevant facts are retrieved from a long-term memory store into the context window, which is short-term memory; the agent takes a step, and a checkpoint of its state is saved."
-    caption: Long-term memory is fetched into short-term memory; state is saved after every step.
+    alt: Relevant facts are retrieved from a long-term memory store into the context window, which is short-term memory; the agent takes a step, and a checkpoint of its state is saved.
+    caption: Long-term memory is loaded into the context. The state is saved after each step.
     motion: dashes
     nodes:
-    - {id: store, label: Memory store, sub: long-term}
-    - {id: ctx, label: Context window, sub: short-term}
-    - {id: agent, label: Agent step}
-    - {id: ckpt, label: Checkpoint, sub: state after step, accent: true}
+      - id: store
+        label: Database
+        sub: long-term memory
+      - id: ctx
+        label: Context window
+        sub: short-term memory
+      - id: agent
+        label: One agent step
+      - id: ckpt
+        label: Checkpoint
+        sub: the saved state
+        accent: true
     edges:
-    - {from: store, to: ctx, label: retrieve}
-    - {from: ctx, to: agent}
-    - {from: agent, to: ckpt, label: save}
-
+      - from: store
+        to: ctx
+        label: load
+      - from: ctx
+        to: agent
+      - from: agent
+        to: ckpt
+        label: save
 analogy:
-  text: |-
-    A checkpoint is a save point in a video game. If the console crashes, you restart from the last save, not from the title screen.
-  breaks: |-
-    Loading a save rewinds the game world too. A real refund or email does not rewind, so a resumed run can send it twice unless the action itself checks whether it already happened.
-
+  text: A checkpoint is like a saved game. After a crash you continue from the last save, and not from the beginning.
+  breaks: When you load a saved game, the whole game world goes back too. In reality, a refund that was sent stays sent. So a repeated step can send it a second time.
 example:
   text: |-
-    The fix is an **idempotency key**: a key that is the same every time this run retries this action. The tool checks it first and returns the saved result instead of acting again.
+    A run has four steps, and step 3 is a refund. The crash happens after the refund was sent, but before the checkpoint was saved.
 
-    This matters because resuming often re-runs a step from its start. LangGraph's docs warn that a resumed node restarts from the beginning, so side effects before a pause must be idempotent.
+    - The last checkpoint is from step 2.
+    - The program continues with step 3 again.
+    - Without protection, the customer gets the money twice.
+
+    The solution is an **idempotency key**: a unique name for this action, for example `run-7:refund:A-1001`. It is the same in each attempt.
+
+    Before the tool acts, it checks if this key is already stored. If yes, it returns the old result and does nothing.
+
+    An action is **idempotent** if running it twice has the same effect as running it once.
   figure:
     kind: code
-    alt: "A Python refund tool that builds a key from the run id and order id, returns the saved result if that key was already used, and otherwise passes the key to the payment provider and saves the result."
-    caption: An idempotent tool. A retry with the same key does nothing new.
+    alt: A Python refund tool that builds a key from the run id and order id, returns the saved result if that key was already used, and otherwise passes the key to the payment provider and saves the result.
+    caption: A refund with an idempotency key. A second attempt changes nothing.
     lang: python
     code: |-
       def issue_refund(run_id, order_id, amount):
@@ -68,129 +89,134 @@ example:
                                    idempotency_key=key)
           db.put(key, result)
           return result
-
 visual:
-  intro: A run that saves a checkpoint after each step, crashes, and resumes.
+  intro: Here is the run with the crash in step 3.
   figure:
     kind: flow
-    alt: "Step 1 runs and is saved, step 2 runs and is saved, step 3 crashes; on restart the run loads the last checkpoint and repeats step 3."
-    caption: Resume from the last save, then redo only the step that was cut off.
+    alt: Step 1 runs and is saved, step 2 runs and is saved, step 3 crashes; on restart the run loads the last checkpoint and repeats step 3.
+    caption: Load the last checkpoint and repeat only the step that was not saved.
     motion: dot
     nodes:
-    - {id: s1, label: Step 1, sub: saved}
-    - {id: s2, label: Step 2, sub: saved}
-    - {id: s3, label: Step 3, sub: crash}
-    - {id: load, label: Load checkpoint}
-    - {id: again, label: Redo step 3, accent: true}
+      - id: s1
+        label: Step 1
+        sub: saved
+      - id: s2
+        label: Step 2
+        sub: saved
+      - id: s3
+        label: Step 3
+        sub: crash
+      - id: load
+        label: Load checkpoint
+        sub: from step 2
+      - id: again
+        label: Repeat step 3
+        accent: true
     edges:
-    - {from: s1, to: s2}
-    - {from: s2, to: s3}
-    - {from: s3, to: load, label: restart}
-    - {from: load, to: again}
+      - from: s1
+        to: s2
+      - from: s2
+        to: s3
+      - from: s3
+        to: load
+        label: restart
+      - from: load
+        to: again
   predict:
-  - prompt: The run crashes during step 3, after the refund API call but before the checkpoint. On resume, what happens?
-    choices:
-    - Step 3 is skipped, because it already started
-    - The run starts again from step 1
-    - Step 3 runs again, so the refund must be idempotent to avoid paying twice
-    answer: 2
-    reveal: Step 3 runs again. The last save is after step 2, so the step is redone, and without an idempotency key the customer is refunded twice. Durable runs make retries safe only if side effects are.
-  - prompt: An agent pauses for a person to approve a payment, and the approval arrives two days later. What makes that possible?
-    choices:
-    - Keeping the process running for two days
-    - A saved checkpoint, resumed with the person's answer
-    - A longer context window
-    answer: 1
-    reveal: A checkpoint. The run's state is saved when it pauses, so nothing has to stay in memory. LangGraph, for example, resumes it on the same thread with the approval as the resume value.
-
+    - prompt: The crash is in step 3, after the refund but before the checkpoint. What happens when the run continues?
+      choices:
+        - Step 3 is skipped, because it was already started
+        - The run starts again at step 1
+        - Step 3 runs again, so the refund needs an idempotency key
+      answer: 2
+      reveal: Step 3 runs again, because the last checkpoint is from step 2. So the refund must be idempotent. Otherwise the customer gets the money twice.
+    - prompt: An agent needs the approval of a person, and it comes two days later. How is that possible?
+      choices:
+        - The program keeps running for two days
+        - The state is saved in a checkpoint and loaded again later
+        - The context window is large enough
+      answer: 1
+      reveal: The state is saved in a checkpoint, and the program can stop. When the approval arrives, the program loads the checkpoint and continues.
 real_life:
   use: |-
-    Long-running agents run on a durable layer, either an agent framework's checkpointer or a workflow engine. Temporal's docs define durable execution as a guarantee that code runs to completion even when the process or machine running it fails.
+    You don't have to build this yourself. Agent frameworks such as LangGraph can save checkpoints.
+
+    Workflow systems such as Temporal ensure that a program continues to its end, even if a computer fails. This is called **durable execution**.
   story:
     label: illustrative
     text: |-
-      An onboarding agent sent welcome emails, then created accounts. After a deploy restarted it mid-run, it resumed from its checkpoint and sent every welcome email again.
+      An agent sent welcome emails to new employees and then created their accounts. During an update the server restarted. The agent continued from its checkpoint and sent the emails of the current step again.
 
-      The team added an idempotency key to the email tool, keyed on run and recipient. The next restart sent nothing twice.
-
-engineer_note: Checkpoint after every step, and give every tool with outside effects an idempotency key. Test by killing the worker mid-run and resuming.
-
+      The team added an idempotency key to the email tool: run ID + address. After the next restart, no email was sent twice.
+engineer_note: Save a checkpoint after each step, and give each tool that changes something outside an idempotency key. Test it by stopping the program in the middle of a run.
 checks:
-- prompt: Which is long-term memory for an agent?
-  choices:
-  - The messages in the current context window
-  - A vector store of past conversations the agent searches
-  - The step counter in the current run
-  answer: 1
-  explanation: The context window is short-term memory, and the step counter is part of the run's state. Long-term memory lives outside the model and lasts across runs.
-- prompt: Why must a tool that sends email be idempotent in a checkpointed agent?
-  choices:
-  - Email servers reject duplicate messages
-  - Checkpoints make email faster
-  - On resume, a step can run again, so the email could be sent twice
-  answer: 2
-  explanation: Email servers usually accept duplicates, and checkpoints are about recovery, not speed. Resumes re-run steps, so the action must recognise a repeat.
-
+  - prompt: Which of these is long-term memory of an agent?
+    choices:
+      - The messages in the current context window
+      - A database with past conversations that the agent can search
+      - The step counter of the current run
+    answer: 1
+    explanation: The context window is short-term memory, and the step counter is part of the state of this run. Long-term memory is stored outside the model and stays after the run.
+  - prompt: An agent saves checkpoints. Why must its email tool be idempotent?
+    choices:
+      - Email servers reject duplicate messages
+      - Checkpoints make sending faster
+      - After a crash a step can run again, so the email could be sent twice
+    answer: 2
+    explanation: After a crash, the last step can run again. Without an idempotency key, the same email would be sent twice.
 deck:
-- level: core
-  question: How do you give an agent memory?
-  weak: Use a model with a bigger context window.
-  s15: Short-term memory is the run's context, trimmed or summarised as it grows. Long-term memory is an external store the agent writes to and searches, such as facts about a user, kept across runs.
-  s45: |-
-    I split memory by lifetime. Within a run, the context window holds messages and tool results; I trim or summarise old turns so it does not overflow. Across runs, the agent saves useful facts, such as a user's preferences or past decisions, to a store, often a database plus vector search, and retrieves the relevant ones at the start of a task. Separately, the run's state is checkpointed, which is for recovery, not recall. I also decide what not to remember, for privacy.
-  followup:
-    question: What goes wrong with long-term memory?
-    answer: Stale or wrong facts get retrieved and trusted, and personal data is kept longer than allowed. Store facts with sources and dates, let users see and delete them, and expire what is no longer true.
-- level: tradeoff
-  question: What is durable execution, and what does it cost?
-  weak: It means using a database.
-  s15: The run's progress is saved so it completes even if the process crashes, resuming from the last saved point. It costs storage, some latency per step, and the discipline of making side effects idempotent.
-  s45: |-
-    Durable execution means a workflow's state is recorded as it goes, so after a crash it picks up where it left off instead of starting again. Agent frameworks do this with a checkpoint after each step; engines like Temporal record an event history and replay it. It also lets a run pause for days waiting on a person. The costs are writes on every step, care with anything non-deterministic, and making every side effect idempotent, because the interrupted step may run again.
-  followup:
-    question: What does "replay" mean in Temporal?
-    answer: A worker rebuilds the workflow's state from its recorded event history, re-running the workflow code while reusing recorded results instead of repeating finished activities.
-- level: why
-  question: Why is human approval a state problem, not a UI problem?
-  weak: You just show a button.
-  s15: The approval may take minutes or days, so the run must stop, save its exact state and resume later, possibly on another machine, without repeating earlier side effects.
-  s45: |-
-    When an agent asks for approval, nothing guarantees the person answers before the process restarts. So the run saves its state at the pause, including the pending tool call, and ends. When the answer arrives, the run is loaded from that checkpoint and resumed with the decision. In LangGraph, for example, an interrupt saves state and the graph is resumed on the same thread with the answer, and the node restarts from its beginning, so earlier side effects in it must be idempotent.
-  followup:
-    question: What should the approver see?
-    answer: The exact tool and arguments, why the agent wants to run it, and what happens if they deny it, so they approve an action, not a vague summary.
-
+  - level: core
+    question: How do you give an agent memory?
+    weak: Use a model with a bigger context window.
+    s15: Short-term memory is the run's context, trimmed or summarised as it grows. Long-term memory is an external store the agent writes to and searches, such as facts about a user, kept across runs.
+    s45: I split memory by lifetime. Within a run, the context window holds messages and tool results; I trim or summarise old turns so it does not overflow. Across runs, the agent saves useful facts, such as a user's preferences or past decisions, to a store, often a database plus vector search, and retrieves the relevant ones at the start of a task. Separately, the run's state is checkpointed, which is for recovery, not recall. I also decide what not to remember, for privacy.
+    followup:
+      question: What goes wrong with long-term memory?
+      answer: Stale or wrong facts get retrieved and trusted, and personal data is kept longer than allowed. Store facts with sources and dates, let users see and delete them, and expire what is no longer true.
+  - level: tradeoff
+    question: What is durable execution, and what does it cost?
+    weak: It means using a database.
+    s15: The run's progress is saved so it completes even if the process crashes, resuming from the last saved point. It costs storage, some latency per step, and the discipline of making side effects idempotent.
+    s45: Durable execution means a workflow's state is recorded as it goes, so after a crash it picks up where it left off instead of starting again. Agent frameworks do this with a checkpoint after each step; engines like Temporal record an event history and replay it. It also lets a run pause for days waiting on a person. The costs are writes on every step, care with anything non-deterministic, and making every side effect idempotent, because the interrupted step may run again.
+    followup:
+      question: What does "replay" mean in Temporal?
+      answer: A worker rebuilds the workflow's state from its recorded event history, re-running the workflow code while reusing recorded results instead of repeating finished activities.
+  - level: why
+    question: Why is human approval a state problem, not a UI problem?
+    weak: You just show a button.
+    s15: The approval may take minutes or days, so the run must stop, save its exact state and resume later, possibly on another machine, without repeating earlier side effects.
+    s45: When an agent asks for approval, nothing guarantees the person answers before the process restarts. So the run saves its state at the pause, including the pending tool call, and ends. When the answer arrives, the run is loaded from that checkpoint and resumed with the decision. In LangGraph, for example, an interrupt saves state and the graph is resumed on the same thread with the answer, and the node restarts from its beginning, so earlier side effects in it must be idempotent.
+    followup:
+      question: What should the approver see?
+      answer: The exact tool and arguments, why the agent wants to run it, and what happens if they deny it, so they approve an action, not a vague summary.
 resources:
-- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)'
-  url: https://lilianweng.github.io/posts/2023-06-23-agent/
-  kind: article
-  level: advanced
-  minutes: 30
-- title: 'LangGraph docs, "Interrupts" (read 17 Dec 2026)'
-  url: https://docs.langchain.com/oss/python/langgraph/interrupts
-  kind: docs
-  level: advanced
-  minutes: 15
-
+  - title: Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)
+    url: https://lilianweng.github.io/posts/2023-06-23-agent/
+    kind: article
+    level: advanced
+    minutes: 30
+  - title: LangGraph docs, "Interrupts" (read 17 Dec 2026)
+    url: https://docs.langchain.com/oss/python/langgraph/interrupts
+    kind: docs
+    level: advanced
+    minutes: 15
 deeper:
-  summary: Threads, stores and time travel.
+  summary: Threads in LangGraph, and how to go back to an earlier step.
   minutes: 2
   text: |-
-    In LangGraph, a checkpointer saves state per thread, which gives short-term memory, human approval and recovery. A separate store holds long-term memory shared across threads.
+    **Threads.** In LangGraph, each conversation has its own **thread** (a separate sequence of checkpoints). So the agent can continue each conversation separately. Long-term memory is in a separate **store**, which all threads can use.
 
-    Because every step is saved, you can also reload an earlier checkpoint and try a different path, which helps when debugging a run that went wrong.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    **Going back.** Because each step is saved, you can load an earlier checkpoint and continue differently from there. This helps when you search for the cause of a wrong result.
 format: v3.1
 worked_scenario:
   domain: support refund agent
   story:
     label: illustrative
     text: |-
-      Take the crash from this lesson's first predict question: four steps with a refund in step 3, and a checkpoint saved after each step. The run crashes in step 3, after the refund but before the save.
+      Here is the crash from this lesson. The run has four steps, and step 3 is the refund. The crash happens after the refund, before the checkpoint is saved.
 
-      The program runs it twice, once with a plain refund and once with the idempotency key from the lesson's example. The payment provider is a list; no money moves.
-  goal: Crash a checkpointed run after its refund, resume it, and count the refunds with and without an idempotency key.
+      The program does this twice: once without and once with an idempotency key. The payment provider is only a list, so no money is moved.
+  goal: Let a run crash after the refund, continue it, and count the refunds with and without an idempotency key.
   code: |-
     STEPS = ["look up order", "check policy", "refund", "email"]
 
@@ -225,60 +251,100 @@ worked_scenario:
             out.append([use_key, first, resumed_at, second, paid])
         return out
   walkthrough:
-  - line: 7
-    note: The key is built from the run and the order, so a retry of this run makes the same key.
-  - line: 8
-    note: With the key, a repeat is spotted here and the saved result is returned. Without it, the check is skipped.
-  - line: 11
-    note: This record is saved after the money moves. The lesson's example also passes the key to the payment provider, which closes that gap.
-  - line: 15
-    note: The run starts from the last checkpoint, so a resumed run skips the steps that were saved.
-  - line: 19
-    note: The crash comes after the refund but before the save, as in the lesson's question. The checkpoint still says step 3 is not done.
-  - line: 28
-    note: resumed_at is 2, the 0-based index of step 3, so step 3 runs again. Without the key the customer gets 2 refunds; with it, 1.
+    - line: 7
+      note: The key contains the run and the order. So a second attempt creates the same key.
+    - line: 8
+      note: With the key, the tool sees that the refund is already done and returns the old result.
+    - line: 11
+      note: This entry is saved after the refund. A crash between the two would still be a problem, so real code also sends the key to the payment provider.
+    - line: 15
+      note: The loop starts at the last checkpoint, so saved steps are skipped.
+    - line: 19
+      note: The crash comes after the refund, but before the checkpoint is saved. So step 3 counts as not done.
+    - line: 28
+      note: '`resumed_at` is 2, the index of step 3 (counting from 0). Without the key there are 2 refunds, with the key only 1.'
 practice_scenario:
   domain: newsletter sender
   story:
     label: illustrative
     text: |-
-      A newsletter job sends a campaign to a list and records a key for every email it sends. It crashed halfway, and the list also has the same address twice in different cases.
+      A program sends a newsletter and stores a key for each sent email. It crashed in the middle. The list also contains the same address twice, once with capital letters.
 
-      Write the function that decides who still gets an email when the job resumes.
+      Write the function that decides who still gets an email.
   task: |-
-    Write `send_batch(recipients, sent_keys, campaign)`. Clean each address: remove whitespace from both ends and make it lower case. Its key is the campaign, a colon, then the clean address.
+    Write `send_batch(recipients, sent_keys, campaign)`. Clean each address: remove spaces, tabs and new lines at both ends, and convert it to lower case. The key is the campaign, a colon, and the clean address.
 
-    Skip an address whose key is in `sent_keys` or was already picked in this batch. Return `[to_send, skipped]`: the clean addresses to send, in order, and how many were skipped.
+    Skip an address if its key is in `sent_keys`, or if you already selected it in this run. Return `[to_send, skipped]`: the clean addresses in order, and the number of skipped ones.
   function:
     name: send_batch
-    params: [recipients, sent_keys, campaign]
+    params:
+      - recipients
+      - sent_keys
+      - campaign
   starter: |-
     def send_batch(recipients, sent_keys, campaign):
         to_send = [r.strip().lower() for r in recipients]
         return [to_send, 0]
   tests:
-  - name: nothing sent yet
-    args: [["a@example.com", "b@example.com"], [], "dec"]
-    expected: [["a@example.com", "b@example.com"], 0]
-  - name: resume after a crash
-    args: [["a@example.com", "b@example.com", "c@example.com"], ["dec:a@example.com"], "dec"]
-    expected: [["b@example.com", "c@example.com"], 1]
-  - name: a key from another campaign does not count
-    args: [["a@example.com"], ["nov:a@example.com"], "dec"]
-    expected: [["a@example.com"], 0]
-  - name: case and spaces still match the key
-    args: [[" A@Example.com"], ["dec:a@example.com"], "dec"]
-    expected: [[], 1]
-  - name: the same address twice is sent once
-    args: [["a@example.com", "A@example.com"], [], "dec"]
-    expected: [["a@example.com"], 1]
-  - name: accented addresses
-    args: [["josé@example.com", "JOSÉ@example.com"], [], "dec"]
-    expected: [["josé@example.com"], 1]
+    - name: nothing sent yet
+      args:
+        - - a@example.com
+          - b@example.com
+        - []
+        - dec
+      expected:
+        - - a@example.com
+          - b@example.com
+        - 0
+    - name: resume after a crash
+      args:
+        - - a@example.com
+          - b@example.com
+          - c@example.com
+        - - dec:a@example.com
+        - dec
+      expected:
+        - - b@example.com
+          - c@example.com
+        - 1
+    - name: a key from another campaign does not count
+      args:
+        - - a@example.com
+        - - nov:a@example.com
+        - dec
+      expected:
+        - - a@example.com
+        - 0
+    - name: case and spaces still match the key
+      args:
+        - - ' A@Example.com'
+        - - dec:a@example.com
+        - dec
+      expected:
+        - []
+        - 1
+    - name: the same address twice is sent once
+      args:
+        - - a@example.com
+          - A@example.com
+        - []
+        - dec
+      expected:
+        - - a@example.com
+        - 1
+    - name: accented addresses
+      args:
+        - - josé@example.com
+          - JOSÉ@example.com
+        - []
+        - dec
+      expected:
+        - - josé@example.com
+        - 1
   hints:
-  - Build the key the same way every time, from the clean address, so a retry makes the same key.
-  - Keep a set of keys that starts with sent_keys, and add each key you pick.
-  - A skip is counted whether the key was sent before or picked earlier in this batch.
+    - Always build the key from the clean address, so that each attempt creates the same key.
+    - Start with a set of the keys in `sent_keys`, and add each key that you select.
+    - Count every skipped address, no matter if it was sent before or selected in this run.
   solution: |-
     def send_batch(recipients, sent_keys, campaign):
         seen = set(sent_keys)

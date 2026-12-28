@@ -4,39 +4,33 @@ citadel_id: ai_resume
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: '"How do RAG systems (Retrieval-Augmented Generation) find relevant
-    context when user prompts do not share exact keywords with source documents?"
-    Keyword search fails when users ask "How do I fix memory leaks?" and the document
-    explains "Garbage collection and reference cycles". Dense embedding vectors project
-    semantic concepts into high-dimensional geometric space, where conceptual similarity
-    corresponds to vector angle.'
-  brute_force: SQL `LIKE '%keyword%'` or BM25 keyword matching alone. Misses paraphrases,
-    synonyms, and cross-lingual meaning.
+  problem_it_solves: "The words in a question are often different from the words in the right document. A search for \"memory leak\" must also find a text about \"garbage collection\". So both texts are converted into vectors, and the search compares the vectors."
+  brute_force: "Search for the exact words, for example with `LIKE '%keyword%'` in SQL. This misses texts that say the same thing with other words."
   brute_force_complexity: O(N * L) substring searches that miss semantic intent.
-  key_insight: 'Cosine similarity measures the angle between two vectors independent
-    of magnitude: $$\text{sim}(A, B) = \frac{\sum A_i B_i}{\sqrt{\sum A_i^2} \cdot
-    \sqrt{\sum B_i^2}}$$ A value of 1.0 means identical orientation (same semantic
-    concept), 0.0 means orthogonal (unrelated), and -1.0 means opposite. In vector
-    databases (ChromaDB, Pinecone, pgvector), top-K nearest neighbor search retrieves
-    the closest document chunks to augment the LLM prompt.'
+  key_insight: "Texts with a similar meaning have vectors that point in a similar direction. The **cosine similarity** measures this: `dot(a, b) / (norm(a) * norm(b))`. 1.0 means the same direction, 0.0 means no similarity. Calculate it for each chunk, sort, and take the first `top_k`."
   real_world: Suhas's WisdomBot RAG pipeline (ChromaDB + Sentence Transformers across
     technical documentation), OpenAI embeddings, and Cohere rerankers.
 statement:
-  clean: "Implement vector embeddings ranking using vector cosine similarity search:\n\
-    `def search_similar_chunks(self, query_vec: list[float], chunks: list[dict], top_k:\
-    \ int) -> list[dict]`.\n\nGiven:\n- `query_vec`: list of floats representing query\
-    \ embedding vector\n- `chunks`: list of dictionaries, where each element contains\
-    \ `id: str`, `text: str`, and `embedding: list[float]`\n- `top_k`: integer limit\
-    \ of top documents to return\n\n1. If `chunks` is empty or `top_k <= 0`, return\
-    \ `[]`.\n2. Compute the cosine similarity between `query_vec` and each `chunk[\"\
-    embedding\"]`:\n   - Dot product: `dot = sum(q * c for q, c in zip(query_vec,\
-    \ chunk[\"embedding\"]))`\n   - Query norm: `norm_q = math.sqrt(sum(q * q for\
-    \ q in query_vec))`\n   - Chunk norm: `norm_c = math.sqrt(sum(c * c for c in chunk[\"\
-    embedding\"]))`\n   - If `norm_q == 0` or `norm_c == 0`, set similarity to `0.0`.\n\
-    \   - Otherwise, `similarity = round(dot / (norm_q * norm_c), 4)`.\n3. Sort chunks\
-    \ by `similarity` descending (break ties preserving original order).\n4. Return\
-    \ the top `top_k` results as a list of dicts:\n   `[{\"id\": chunk[\"id\"], \"\
-    text\": chunk[\"text\"], \"similarity\": similarity}, ...]`.\n"
+  clean: |
+    Write a search with **vector cosine similarity**. It finds the chunks (parts of documents) that are most similar to a question.
+
+    `search_similar_chunks(self, query_vec, chunks, top_k)`
+
+    - `query_vec`: the vector of the question, a list of floats
+    - `chunks`: a list of dicts with `id`, `text` and `embedding` (the vector of this chunk)
+    - `top_k`: how many results to return
+
+    **Calculate for each chunk:**
+
+    1. The **dot product**: multiply the numbers at the same position and add the results. For `[1, 1]` and `[1, 0]`: 1 × 1 + 1 × 0 = 1.
+    2. The **norm** (the length) of each vector: square all numbers, add them, and take the square root. For `[1, 1]`: √(1 + 1) = 1.4142.
+    3. The similarity: `round(dot / (norm_q * norm_c), 4)`. If one of the norms is 0, the similarity is `0.0`.
+
+    Sort the chunks by similarity, highest first. If two are equal, keep their original order. Return the first `top_k` as dicts:
+
+    `{"id": ..., "text": ..., "similarity": ...}`
+
+    If `chunks` is empty or `top_k <= 0`, return `[]`.
   oa_story: "**WisdomBot RAG Pipeline \u2014 ChromaDB Dense Retrieval**\n\nWhen indexing\
     \ enterprise technical manuals in WisdomBot, users frequently searched with conceptual\
     \ queries\nlike \"system crashes under high load\", whereas the manual section\
@@ -50,13 +44,12 @@ statement:
   - input: 'query_vec = [1.0, 0.0], chunks = [{"id": "c1", "text": "auth", "embedding":
       [1.0, 0.0]}, {"id": "c2", "text": "db", "embedding": [0.0, 1.0]}], top_k = 1'
     output: '[{"id": "c1", "text": "auth", "similarity": 1.0}]'
-    explanation: c1 is collinear with query (similarity 1.0); c2 is orthogonal (similarity
-      0.0).
+    explanation: "c1 points in the same direction as the question, so its similarity is 1.0. For c2, the dot product is 1 × 0 + 0 × 1 = 0, so its similarity is 0.0. Only the best one is returned, because `top_k` is 1."
   - input: 'query_vec = [1.0, 1.0], chunks = [{"id": "c1", "text": "a", "embedding":
       [1.0, 1.0]}, {"id": "c2", "text": "b", "embedding": [1.0, 0.0]}], top_k = 2'
     output: '[{"id": "c1", "text": "a", "similarity": 1.0}, {"id": "c2", "text": "b",
       "similarity": 0.7071}]'
-    explanation: c1 matches exactly (1.0); c2 has 45-degree angle (cos(45) ~ 0.7071).
+    explanation: "c1 is the same vector, so 1.0. For c2: dot = 1, norms = 1.4142 and 1. So 1 ÷ 1.4142 = 0.7071."
   constraints:
   - query_vec and chunk embeddings have the same non-zero dimension
   - 0 <= top_k <= 50
@@ -234,11 +227,20 @@ drills:
     \        return items[:k]\n"
   hint: Return items[:k].
 hints:
-- If `not chunks or top_k <= 0`, return `[]` immediately.
-- Compute `norm_q = math.sqrt(sum(q * q for q in query_vec))`. For each chunk, compute
-  `dot` and `norm_c`.
-- If either norm is 0, similarity is 0.0, else `round(dot / (norm_q * norm_c), 4)`.
-  Sort chunks by similarity descending and return top_k results.
+  - "How do you calculate the dot product of two lists? What happens if a vector contains only zeros?"
+  - "Calculate the norm of the question once, before the loop. Then calculate the dot product, the norm and the similarity for each chunk."
+  - |-
+    ```text
+    if no chunks or top_k <= 0: return []
+    norm_q = square root of the sum of q * q
+    for each chunk:
+        dot = sum of q * c
+        norm_c = square root of the sum of c * c
+        similarity = 0.0 if a norm is 0
+                     else round(dot / (norm_q * norm_c), 4)
+    sort by similarity, highest first
+    return the first top_k
+    ```
 solution:
   code: "import math\n\nclass Solution:\n    def search_similar_chunks(self, query_vec:\
     \ list[float], chunks: list[dict], top_k: int) -> list[dict]:\n        if not\
@@ -254,16 +256,12 @@ solution:
     \ x: (-x[\"similarity\"], x[\"_order\"]))\n\n        return [\n            {\"\
     id\": s[\"id\"], \"text\": s[\"text\"], \"similarity\": s[\"similarity\"]}\n \
     \           for s in scored[:top_k]\n        ]\n"
-  explanation: 'Cosine similarity quantifies the angle between the query vector and
-    document embeddings in D dimensions.
+  explanation: |
+    For each chunk, calculate the dot product and divide it by the product of the two norms. The division removes the influence of the length, so only the direction counts.
 
-    By iterating through candidate chunks, computing normalized dot products, and
-    sorting descending,
+    Check for a norm of 0 first. Otherwise you would divide by 0.
 
-    the nearest semantic neighbors are identified and returned to ground the LLM''s
-    response.
-
-    '
+    Python's `sort` keeps the original order for equal values, so chunks with the same similarity stay in the right order.
   time: O(N * D + N log N) where N is chunks and D is embedding dimension
   space: O(N) for scored result items
 pitch_script: '**(Clarify)** "We need to compute cosine similarity between a query

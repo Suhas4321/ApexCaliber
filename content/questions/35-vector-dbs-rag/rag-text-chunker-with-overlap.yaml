@@ -4,26 +4,37 @@ citadel_id: ai_resume
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: Why do naive sentence splits ruin RAG retrieval quality? If an embedding model has an 8192-token context
-    limit, splitting documents into fixed non-overlapping chunks frequently severs sentences in half, stranding subjects from
-    verbs across chunk boundaries. Sliding window chunking with character or token overlap guarantees semantic continuity.
-  brute_force: Arbitrary non-overlapping string slicing that cuts critical definitions in half, producing orphaned phrases
-    with degraded embedding fidelity.
+  problem_it_solves: "For RAG, long documents are split into chunks. If you simply cut after every 500 characters, a sentence can be cut in the middle, and neither part makes sense alone. With an overlap, the text around the cut is in both chunks."
+  brute_force: "Split the text into equal parts without an overlap. Then an important sentence can be divided between two chunks."
   brute_force_complexity: Loss of semantic context at boundary cut points.
-  key_insight: Advancing chunk start positions by (chunk_size - chunk_overlap) ensures that facts located near boundaries
-    appear completely in at least one retrieved chunk.
+  key_insight: "The next chunk doesn't start at the end of the last one, but a little earlier. `step = chunk_size - chunk_overlap`. With a size of 10 and an overlap of 3, the step is 7, so the chunks start at 0, 7, 14 and 21."
   real_world: LangChain CharacterTextSplitter, LlamaIndex TokenChunker, and WisdomBot aerospace document ingestion pipeline.
 statement:
-  clean: "Implement a deterministic text chunker with sliding window overlap and metadata:\n`chunk_document(self, doc_id:\
-    \ str, text: str, chunk_size: int, chunk_overlap: int) -> list[dict]`.\n\nGiven:\n- `doc_id`: unique document identifier\
-    \ string\n- `text`: document text string\n- `chunk_size`: maximum characters per chunk (`chunk_size >= 1`)\n- `chunk_overlap`:\
-    \ character overlap between consecutive chunks (`0 <= chunk_overlap < chunk_size`)\n\nChunking Rules:\n1. If `text` is\
-    \ empty, return `[]`.\n2. If `chunk_size <= 0` or `chunk_overlap < 0` or `chunk_overlap >= chunk_size`, return `[]`.\n\
-    3. The step advance between consecutive chunk start positions is `step = chunk_size - chunk_overlap`.\n4. Iterate `start`\
-    \ from `0` with increment `step`:\n   - `end = min(start + chunk_size, len(text))`\n   - `chunk_str = text[start:end]`\n\
-    \   - `chunk_id = f'{doc_id}_c{chunk_index}'` (0-indexed `chunk_index`)\n   - Metadata payload:\n     `{'chunk_id': chunk_id,\
-    \ 'doc_id': doc_id, 'chunk_index': chunk_index, 'start_char': start, 'end_char': end, 'char_count': len(chunk_str), 'text':\
-    \ chunk_str}`\n   - If `end >= len(text)`, stop iteration.\n5. Return list of chunk metadata dictionaries."
+  clean: |
+    Write a **deterministic text chunker with sliding window overlap**. It splits a text into chunks of a fixed size, and neighbouring chunks share some characters. Deterministic means that the same input always gives the same result.
+
+    `chunk_document(self, doc_id, text, chunk_size, chunk_overlap)`
+
+    - `doc_id`: the ID of the document
+    - `text`: the text of the document
+    - `chunk_size`: the maximum number of characters in a chunk
+    - `chunk_overlap`: how many characters two neighbouring chunks share
+
+    **Rules:**
+
+    1. Return `[]` if the text is empty, if `chunk_size <= 0`, if `chunk_overlap < 0`, or if `chunk_overlap >= chunk_size`.
+    2. The first chunk starts at 0. Each next one starts `chunk_size - chunk_overlap` characters later.
+    3. A chunk ends at `min(start + chunk_size, len(text))`.
+    4. Stop after the first chunk that reaches the end of the text.
+
+    Return a list with one dict for each chunk:
+
+    - `chunk_id`: `f'{doc_id}_c{chunk_index}'`
+    - `doc_id`
+    - `chunk_index`: 0, 1, 2, ...
+    - `start_char` and `end_char`: the start and the end in the text
+    - `char_count`: the number of characters in this chunk
+    - `text`: the text of this chunk
   oa_story: '**WisdomBot Knowledge Base — Technical Manual Ingestion Pipeline**
 
 
@@ -46,7 +57,7 @@ statement:
       ''doc_id'': ''doc_001'', ''chunk_index'': 2, ''start_char'': 14, ''end_char'': 24, ''char_count'': 10, ''text'': ''opqrstuvwx''},
       {''chunk_id'': ''doc_001_c3'', ''doc_id'': ''doc_001'', ''chunk_index'': 3, ''start_char'': 21, ''end_char'': 26, ''char_count'':
       5, ''text'': ''vwxyz''}]'
-    explanation: Chunks advance with step 10 - 3 = 7 characters until end of string.
+    explanation: "The step is 10 − 3 = 7, so the chunks start at 0, 7, 14 and 21. The first one ends with \"hij\", and the second one starts with \"hij\". The last chunk has only 5 characters."
   constraints:
   - 0 <= len(text) <= 10^5
   - 1 <= chunk_size <= 2000
@@ -235,9 +246,20 @@ drills:
     : len(chunk_str),\n            \"text\": chunk_str,\n        }\n"
   hint: Build the metadata dict.
 hints:
-- 'Check validation boundaries: if overlap >= chunk_size or text is empty, return [].'
-- Use step = chunk_size - chunk_overlap to advance the pointer.
-- Slice text[start:min(start + chunk_size, len(text))] and break when end reaches len(text).
+  - "The size is 10 and the overlap is 3. At which position does the second chunk start?"
+  - "Check the invalid inputs first. If the overlap is as large as the chunk, the start never moves forward and the loop never ends."
+  - |-
+    ```text
+    if the input is invalid: return []
+    step = chunk_size - chunk_overlap
+    start = 0, index = 0
+    repeat:
+        end = min(start + chunk_size, length of text)
+        add the chunk text[start:end] with its data
+        if end reaches the length of the text: stop
+        start = start + step
+        index = index + 1
+    ```
 solution:
   code: "class Solution:\n    def chunk_document(self, doc_id: str, text: str, chunk_size: int, chunk_overlap: int) -> list[dict]:\n\
     \        if not text:\n            return []\n        if chunk_size <= 0 or chunk_overlap < 0 or chunk_overlap >= chunk_size:\n\
@@ -248,8 +270,12 @@ solution:
     \                \"end_char\": end,\n                \"char_count\": len(chunk_str),\n                \"text\": chunk_str,\n\
     \            })\n            if end >= n:\n                break\n            start += step\n            chunk_idx +=\
     \ 1\n            \n        return chunks\n"
-  explanation: Advances start by step = chunk_size - chunk_overlap, generating structured metadata chunks while preventing
-    semantic truncation.
+  explanation: |
+    Start at 0 and move forward by `chunk_size - chunk_overlap` each time. So the last characters of one chunk are also the first characters of the next one.
+
+    `min` makes sure that the last chunk doesn't end after the text.
+
+    Stop as soon as a chunk reaches the end. Otherwise there could be one more chunk that contains only text from the chunk before.
   time: O(N) where N is the character length of the text
   space: O(N) to store chunk strings and metadata
 pitch_script: '**(Clarify)** "We need to implement a deterministic sliding-window text chunker for RAG document ingestion

@@ -4,29 +4,31 @@ citadel_id: ai_resume
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: Why is initial vector search often insufficient for precision enterprise RAG? Bi-encoder vector search
-    encodes query and documents independently into fixed-length vectors, losing fine-grained cross-token interactions. A cross-encoder
-    performs joint cross-attention over [CLS] query [SEP] passage, modeling exact term coverage and phrase bonuses to rescore
-    candidates accurately.
-  brute_force: Running heavy cross-encoder neural networks across all 10,000,000 documents in the database for every single
-    user query.
+  problem_it_solves: "A vector search is fast, but it converts the question and each document into vectors separately. So it can miss details. A **cross-encoder** is a model that reads the question and one document together, which is more exact but slow."
+  brute_force: "Let the slow, exact model rate all documents. With 10 million documents, one question would take far too long."
   brute_force_complexity: O(N * L^2) full self-attention across the entire corpus causing multi-second latency.
-  key_insight: 'Two-stage retrieval: use fast bi-encoder ANN vector search to retrieve the top-50 candidates, then run cross-encoder
-    scoring on only those 50 passages.'
+  key_insight: "Work in two steps. The fast vector search selects, for example, 50 candidates. Then the exact model rates only these 50 and sorts them again. This is called **re-ranking**. In this task, a simple formula replaces the model."
   real_world: Cohere Rerank API, BGE-Reranker-Large, and WisdomBot aerospace document reranking stage.
 statement:
-  clean: "Implement a deterministic cross-encoder candidate reranker:\n`rerank_passages(self, query: str, candidates: list[dict],\
-    \ top_k: int = 3) -> list[dict]`.\n\nGiven:\n- `query`: search query string\n- `candidates`: list of candidate document\
-    \ dictionaries:\n  `{'doc_id': str, 'text': str, 'biencoder_score': float}`\n- `top_k`: maximum number of reranked passages\
-    \ to return\n\nCross-Encoder Scoring Formula:\n1. Tokenize `query` into lowercase alphanumeric words: `q_words = set(re.findall(r'\\\
-    w+', query.lower().strip()))`.\n2. For each candidate document:\n   - Tokenize `doc['text']` into lowercase words: `d_words\
-    \ = re.findall(r'\\w+', doc['text'].lower())`.\n   - Lexical coverage ratio:\n     `coverage = len(q_words.intersection(set(d_words)))\
-    \ / max(len(q_words), 1)`.\n   - Exact phrase bonus:\n     `phrase_bonus = 1.0 if query.lower().strip() in doc['text'].lower()\
-    \ else 0.0`.\n   - Bi-encoder score:\n     `bi_score = float(doc.get('biencoder_score', 0.0))`.\n   - Cross-encoder composite\
-    \ score:\n     `cross_score = round((0.5 * coverage) + (0.3 * phrase_bonus) + (0.2 * bi_score), 4)`.\n3. Sort candidates:\n\
-    \   - Primary: `cross_score` descending\n   - Secondary (tie-breaker): `doc_id` alphabetically ascending\n4. Take the\
-    \ top `min(top_k, len(candidates))` candidates and assign 1-indexed `'rank'` (1, 2, ...).\n5. Return list of dicts: `[{'doc_id':\
-    \ doc_id, 'cross_score': cross_score, 'rank': rank}, ...]`."
+  clean: |
+    Write a **deterministic cross-encoder candidate reranker**. It gets the results of a fast search and sorts them again with a more exact score. Deterministic means that the same input always gives the same result, so a formula replaces the real model here.
+
+    `rerank_passages(self, query, candidates, top_k=3)`
+
+    - `query`: the question
+    - `candidates`: a list of dicts `{'doc_id': str, 'text': str, 'biencoder_score': float}`. `biencoder_score` is the score of the first, fast search.
+    - `top_k`: the maximum number of results
+
+    **Calculate for each document:**
+
+    1. `q_words`: the set of words in the question, in lower case. Use `re.findall(r'\w+', ...)` to find the words, and do the same for the document.
+    2. `coverage`: how many words of the question are in the document, divided by the number of words in the question. Divide by at least 1.
+    3. `phrase_bonus`: `1.0` if the whole question is in the document text word for word, otherwise `0.0`. Ignore upper and lower case, and spaces at both ends of the question.
+    4. The score: `round(0.5 * coverage + 0.3 * phrase_bonus + 0.2 * biencoder_score, 4)`. If `biencoder_score` is missing, use 0.0.
+
+    Sort by this score, highest first. If two are equal, sort by `doc_id` in alphabetical order. Return at most `top_k` results with their rank, starting at 1:
+
+    `[{'doc_id': ..., 'cross_score': ..., 'rank': ...}, ...]`
   oa_story: '**WisdomBot Search Service — Two-Stage Neural Retrieval Pipeline**
 
 
@@ -47,8 +49,7 @@ statement:
       0.9}], top_k = 2'
     output: '[{''doc_id'': ''docA'', ''cross_score'': 0.96, ''rank'': 1}, {''doc_id'': ''docB'', ''cross_score'': 0.3467,
       ''rank'': 2}]'
-    explanation: docA contains the exact phrase 'fast vector search' and full keyword coverage, surpassing docB's higher bi-encoder
-      score.
+    explanation: "docA contains all 3 words and the whole phrase: 0.5 × 1 + 0.3 × 1 + 0.2 × 0.8 = 0.96. docB contains only \"search\", 1 of 3 words: 0.5 × 0.3333 + 0 + 0.2 × 0.9 = 0.3467."
   constraints:
   - 0 <= len(candidates) <= 200
   - 1 <= top_k <= 50
@@ -195,9 +196,20 @@ drills:
     ] = idx + 1\n        return top\n"
   hint: Sort by (-score, doc_id) and iterate to set rank.
 hints:
-- Tokenize query words using regex \w+.
-- Compute coverage as len(q_words & d_words) / len(q_words).
-- Calculate cross_score = round(0.5 * coverage + 0.3 * phrase_bonus + 0.2 * bi_score, 4).
+  - "The question has 3 words, and a document contains one of them. What is its coverage?"
+  - "Use sets for the words. `q_words & d_words` contains the words that are in both."
+  - |-
+    ```text
+    q = question in lower case, without spaces at both ends
+    q_words = set of the words in q
+    for each document:
+        coverage = number of common words / number of q_words
+        bonus = 1.0 if q is in the text, else 0.0
+        score = round(0.5 * coverage + 0.3 * bonus
+                      + 0.2 * first score, 4)
+    sort by score (highest first), then by doc_id
+    take the first top_k and add the ranks 1, 2, 3, ...
+    ```
 solution:
   code: "import re\n\nclass Solution:\n    def rerank_passages(self, query: str, candidates: list[dict], top_k: int = 3) ->\
     \ list[dict]:\n        if not candidates:\n            return []\n        q_clean = query.lower().strip()\n        q_words\
@@ -211,8 +223,12 @@ solution:
     \       })\n            \n        # Sort desc by cross_score, tie-break doc_id asc\n        scored.sort(key=lambda x:\
     \ (-x[\"cross_score\"], x[\"doc_id\"]))\n        \n        top = scored[:top_k]\n        for idx, item in enumerate(top):\n\
     \            item[\"rank\"] = idx + 1\n            \n        return top\n"
-  explanation: Calculates composite relevance combining keyword coverage, exact phrase bonus, and prior bi-encoder signal,
-    outputting ranked passages.
+  explanation: |
+    The score has three parts: the common words (50%), the exact phrase (30%) and the score of the first search (20%).
+
+    Then sort with the key `(-score, doc_id)`, take the first `top_k`, and add the rank.
+
+    In the example, docB had the better score in the first search (0.9 and 0.8). After the re-ranking docA is first, because it really contains the words of the question.
   time: O(C * L + C log C) where C is candidate count and L is average passage length
   space: O(C) for scored results
 pitch_script: '**(Clarify)** "We need to rerank candidate passages retrieved by vector search using a deterministic cross-encoder

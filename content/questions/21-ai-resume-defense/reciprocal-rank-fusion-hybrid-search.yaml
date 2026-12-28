@@ -4,42 +4,30 @@ citadel_id: ai_resume
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: '"Why do pure vector search and pure keyword search both fail
-    in production enterprise RAG?" Dense vector embeddings excel at semantic paraphrasing
-    ("how do I turn on debug logs?"), but fail on exact acronyms, error codes, and
-    SKU identifiers (e.g., `ORA-01403: no data found`), blurring exact tokens into
-    broad conceptual clusters. Sparse BM25 keyword search excels at exact tokens,
-    but fails on synonyms.'
-  brute_force: 'Naively adding raw scores: `0.5 * bm25_score + 0.5 * vector_cosine_score`.
-    BM25 scores are unbounded $[0, \infty)$, while cosine scores are bounded $[-1,
-    1]$. Uncalibrated score addition lets arbitrary BM25 magnitudes completely dominate
-    semantic vector signals.'
+  problem_it_solves: "Vector search finds texts with a similar meaning, but it is weak for exact codes such as `ORA-01403`. Keyword search finds exact words but no synonyms. Hybrid search uses both, and then the two result lists must be combined."
+  brute_force: "Add the scores of both searches. But they have different scales: a cosine similarity is at most 1, and a keyword score can be 25. So the keyword score would always decide."
   brute_force_complexity: O(N) uncalibrated fusion that breaks ranking accuracy.
-  key_insight: 'Reciprocal Rank Fusion (RRF) discards uncalibrated raw scores entirely
-    and operates solely on ordinal rank positions: $$\text{RRF}(d) = \sum_{m \in \{\text{dense},
-    \text{sparse}\}} \frac{1}{k + \text{rank}_m(d)}$$ Where $\text{rank}_m(d)$ is
-    the 1-based rank of document $d$ in retriever $m$, and $k$ (typically 60) dampens
-    the impact of high-ranking outliers. Documents that appear near the top of both
-    retrieval lists receive a compounded score boost, achieving the best of lexical
-    precision and semantic depth.'
+  key_insight: "Ignore the scores and use only the **rank** (the position in the list). Each document gets `1 / (k + rank)` points from each list. With k = 60, rank 1 gives 1 ÷ 61 = 0.0164 and rank 2 gives 1 ÷ 62 = 0.0161. A document that is in both lists gets points twice, so it moves up."
   real_world: WisdomBot hybrid retrieval, Elasticsearch / OpenSearch RRF plugin, Pinecone
     hybrid search, and Azure AI Search.
 statement:
-  clean: "Implement hybrid search result merging using reciprocal rank fusion:\n`def\
-    \ reciprocal_rank_fusion(self, dense_ranks: list[str], sparse_ranks: list[str],\
-    \ k: int = 60) -> list[dict]`.\n\nGiven:\n- `dense_ranks`: list of document ID\
-    \ strings returned by dense vector search in descending order (index 0 is rank\
-    \ 1)\n- `sparse_ranks`: list of document ID strings returned by sparse BM25 search\
-    \ in descending order (index 0 is rank 1)\n- `k`: integer smoothing constant (default\
-    \ 60)\n\n1. If both lists are empty, return `[]`.\n2. Maintain a running accumulator\
-    \ of RRF scores for each document ID.\n3. For each document `doc` at 0-based index\
-    \ `i` in `dense_ranks`:\n   - `rank = i + 1`\n   - Add `1.0 / (k + rank)` to `doc`'s\
-    \ score.\n4. For each document `doc` at 0-based index `j` in `sparse_ranks`:\n\
-    \   - `rank = j + 1`\n   - Add `1.0 / (k + rank)` to `doc`'s score.\n5. For each\
-    \ unique document, round its score to 6 decimal places: `round(score, 6)`.\n6.\
-    \ Sort all unique documents by:\n   - Primary: RRF score descending\n   - Secondary\
-    \ (tie-breaker): document ID alphabetically ascending\n7. Return list of dicts:\
-    \ `[{\"doc_id\": doc, \"rrf_score\": score}, ...]`.\n"
+  clean: |
+    A **hybrid search** runs two searches for the same question: a vector search (dense) and a keyword search (sparse). Combine the two result lists with **reciprocal rank fusion** (RRF).
+
+    `reciprocal_rank_fusion(self, dense_ranks, sparse_ranks, k=60)`
+
+    - `dense_ranks`: document IDs from the vector search, best first
+    - `sparse_ranks`: document IDs from the keyword search, best first
+    - `k`: a constant that makes the differences between the ranks smaller, usually 60
+
+    **Rules:**
+
+    1. The first document in a list has rank 1, the second one rank 2, and so on.
+    2. For each list that contains a document, add `1.0 / (k + rank)` to its score.
+    3. At the end, round each score with `round(score, 6)`.
+    4. Sort by score, highest first. If two scores are equal, sort by document ID in alphabetical order.
+
+    Return a list of dicts: `[{"doc_id": doc, "rrf_score": score}, ...]`. If both lists are empty, return `[]`.
   oa_story: "**WisdomBot RAG Pipeline \u2014 Aerospace Part Number Retrieval**\n\n\
     When aircraft technicians searched for exact hardware specs like `MS21042-4 locknut\
     \ torque`,\npure vector search hallucinated general fastener passages without\
@@ -54,11 +42,10 @@ statement:
   - input: dense_ranks = ["docA", "docB"], sparse_ranks = ["docB", "docC"], k = 60
     output: '[{"doc_id": "docB", "rrf_score": 0.032522}, {"doc_id": "docA", "rrf_score":
       0.016393}, {"doc_id": "docC", "rrf_score": 0.016129}]'
-    explanation: docB appears in both lists (rank 2 dense + rank 1 sparse), receiving
-      the highest fused score.
+    explanation: "docB is in both lists, at rank 2 and rank 1: 1 ÷ 62 + 1 ÷ 61 = 0.016129 + 0.016393 = 0.032522. docA has only 1 ÷ 61, and docC only 1 ÷ 62."
   - input: dense_ranks = ["d1"], sparse_ranks = ["d1"], k = 60
     output: '[{"doc_id": "d1", "rrf_score": 0.032787}]'
-    explanation: 'Rank 1 in both: 1/61 + 1/61 = 2/61 ~ 0.032787.'
+    explanation: "d1 has rank 1 in both lists: 1 ÷ 61 + 1 ÷ 61 = 0.032787."
   constraints:
   - k >= 1
   - 0 <= len(dense_ranks), len(sparse_ranks) <= 100
@@ -216,11 +203,18 @@ drills:
     \        return sorted(items, key=lambda x: (-x[1], x[0]))\n"
   hint: Sort by -score then doc_id.
 hints:
-- If both lists are empty, return `[]` immediately.
-- Use a `scores = {}` dictionary. Iterate `dense_ranks` with `rank = i + 1`, adding
-  `1.0 / (k + rank)`. Do the same for `sparse_ranks`.
-- 'Round scores to 6 decimal places, sort by `(-score, doc_id)`, and return `[{''doc_id'':
-  doc, ''rrf_score'': score}, ...]`.'
+  - "How many points does the first document of a list get, with k = 60? And what happens if a document is in both lists?"
+  - "Use a dict from document ID to score. The index starts at 0, so the rank is `index + 1`."
+  - |-
+    ```text
+    scores = empty dict
+    for each of the two lists:
+        for index, doc in the list:
+            rank = index + 1
+            scores[doc] = (old score or 0) + 1.0 / (k + rank)
+    round each score to 6 decimal places
+    sort by score (highest first), then by ID
+    ```
 solution:
   code: "class Solution:\n    def reciprocal_rank_fusion(self, dense_ranks: list[str],\
     \ sparse_ranks: list[str], k: int = 60) -> list[dict]:\n        if not dense_ranks\
@@ -233,16 +227,12 @@ solution:
     \            for doc, score in scores.items()\n        ]\n\n        # Primary:\
     \ score desc, Secondary: doc_id asc\n        ranked.sort(key=lambda x: (-x[\"\
     rrf_score\"], x[\"doc_id\"]))\n\n        return ranked\n"
-  explanation: 'Reciprocal Rank Fusion converts arbitrary rank orders into normalized
-    reciprocal penalties.
+  explanation: |
+    Go through both lists and add `1 / (k + rank)` for each document in a dict. Then round and sort.
 
-    By iterating both candidate sets and accumulating `1.0 / (k + rank)`, items retrieved
-    near the top
+    The key `(-score, doc_id)` sorts by score from high to low, and by ID for equal scores.
 
-    of both dense and sparse pipelines achieve the highest compound score, balancing
-    lexical precision and semantic recall.
-
-    '
+    The method needs only the ranks. So it works although the two searches use different scales for their scores.
   time: O(N + M + U log U) where N is dense length, M is sparse length, U is unique
     docs
   space: O(U) for dictionary and ranked output

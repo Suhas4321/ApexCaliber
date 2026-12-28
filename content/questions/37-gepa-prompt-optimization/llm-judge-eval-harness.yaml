@@ -4,36 +4,35 @@ citadel_id: ai_resume
 brick_layer: 4
 runner_type: python_practical
 concept:
-  problem_it_solves: Shipping prompt or RAG changes by "vibe-checking" five examples misses retrieval drops and silent hallucinations. Worse, naive pairwise LLM-as-a-Judge checks suffer from Position Bias (favoring whichever candidate appears in Slot A). A deterministic eval harness separates Retrieval (`Context Recall`) from Generation (`Faithfulness`) and detects order-flipped judge verdicts.
-  brute_force: Computing one blended accuracy score or trusting single-order `(A, B)` LLM judge wins without swapping positions.
+  problem_it_solves: "After a change in a RAG app, you want to know if it got better. One total score doesn't show where the problem is. So measure the search and the answer separately. If a second model compares two answers, also check if only their order decided."
+  brute_force: "Calculate one average score, and ask a model once which of two answers is better. Then you don't know if the search or the model failed, and the judge may simply prefer the first answer."
   brute_force_complexity: Wastes weeks tuning prompts when retrieval is broken, and ships worse verbose prompts due to Slot-A position bias.
-  key_insight: Compute `context_recall` (found gold IDs / total gold IDs) and `faithfulness` (supported claims / total claims) separately to isolate retrieval vs. generation faults, and run swapped `(A, B)` / `(B, A)` judging so conflicting verdicts flag `"inconclusive_position_bias"`.
+  key_insight: "Use two measures. **Context recall** = found required documents ÷ all required documents. **Faithfulness** = supported statements ÷ all statements. Check the recall first. If the needed documents are missing, the answer can't be complete. For the comparison, ask twice with the order swapped."
   real_world: RAGAS CI evaluation gates, LangSmith/Arize Phoenix automated evals, and Chatbot Arena swapped pairwise judging.
 statement:
   clean: |
-    Implement a RAGAS & Pairwise LLM-as-a-Judge evaluation harness with position-bias detection:
-    `evaluate_rag_and_judge(self, retrieved_ids: list[str], gold_ids: list[str], claim_verdicts: list[bool], forward_winner: str, swapped_winner: str) -> dict`.
+    Write the function `evaluate_rag_and_judge`. It evaluates one answer of a RAG app, and it checks if the judge (a model that compares two answers) is reliable.
 
-    Inputs:
-    - `retrieved_ids`: document IDs returned by the retriever.
-    - `gold_ids`: ground-truth required document IDs.
-    - `claim_verdicts`: list of booleans (`True` if an answer claim is grounded in retrieved context, `False` if hallucinated).
-    - `forward_winner`: candidate winner (`"A"`, `"B"`, or `"tie"`) when evaluated in `(A, B)` order.
-    - `swapped_winner`: mapped candidate winner (`"A"`, `"B"`, or `"tie"`) when evaluated in swapped `(B, A)` order.
+    `evaluate_rag_and_judge(self, retrieved_ids, gold_ids, claim_verdicts, forward_winner, swapped_winner)`
 
-    Computation Rules:
-    1. `context_recall`: fraction of unique `gold_ids` present in `retrieved_ids`, rounded to 4 decimals (`1.0` if `gold_ids` is empty).
-    2. `faithfulness`: fraction of `True` values in `claim_verdicts`, rounded to 4 decimals (`0.0` if `claim_verdicts` is empty).
-    3. `diagnosis`:
-       - `"retrieval_gap"` if `context_recall < 0.7`
-       - else `"generation_hallucination"` if `faithfulness < 0.8`
-       - else `"healthy"`
-    4. `position_bias_detected` & `judge_verdict`:
-       - If `forward_winner == swapped_winner`: `position_bias_detected = False`, `judge_verdict = forward_winner`.
-       - Otherwise: `position_bias_detected = True`, `judge_verdict = "inconclusive_position_bias"`.
+    - `retrieved_ids`: the IDs of the documents that the search returned
+    - `gold_ids`: the IDs of the documents that are needed for the right answer
+    - `claim_verdicts`: one bool for each statement of the answer. `True` means that it is supported by the documents.
+    - `forward_winner`: the winner (`"A"`, `"B"` or `"tie"`) when the judge saw A first
+    - `swapped_winner`: the winner when the judge saw B first
 
-    Return dict:
-    `{"context_recall": float, "faithfulness": float, "diagnosis": str, "judge_verdict": str, "position_bias_detected": bool}`.
+    **Calculate:**
+
+    1. `context_recall`: how many different IDs of `gold_ids` are also in `retrieved_ids`, divided by the number of different IDs in `gold_ids`. If `gold_ids` is empty, it is `1.0`.
+    2. `faithfulness`: the number of `True` values divided by the number of all values in `claim_verdicts`. If the list is empty, it is `0.0`.
+    3. `diagnosis`, the first rule that is true:
+       - `context_recall < 0.7`: `"retrieval_gap"` (the search missed something)
+       - `faithfulness < 0.8`: `"generation_hallucination"` (the model invented something)
+       - otherwise: `"healthy"`
+    4. `position_bias_detected`: `True` if the two winners are different. Then the order has influenced the judge.
+    5. `judge_verdict`: the winner if both are equal, otherwise `"inconclusive_position_bias"`
+
+    Round `context_recall` and `faithfulness` to 4 decimal places. Return a dict with these five keys: `context_recall`, `faithfulness`, `diagnosis`, `judge_verdict` and `position_bias_detected`.
   oa_story: |
     **Enterprise AI Quality Gate — Catching Hallucinations & Judge Bias in CI**
 
@@ -47,7 +46,7 @@ statement:
   examples:
   - input: 'retrieved_ids = ["d1", "d2"], gold_ids = ["d1", "d3"], claim_verdicts = [True, True], forward_winner = "A", swapped_winner = "B"'
     output: '{"context_recall": 0.5, "faithfulness": 1.0, "diagnosis": "retrieval_gap", "judge_verdict": "inconclusive_position_bias", "position_bias_detected": true}'
-    explanation: Recall 0.5 < 0.7 flags retrieval_gap despite 100% faithfulness, and A vs B flip flags position bias.
+    explanation: "d1 was found but d3 was not, so the recall is 1 ÷ 2 = 0.5. This is below 0.7, so the diagnosis is `retrieval_gap`. All statements are supported: 2 ÷ 2 = 1.0. The judge first selected A and then B, so there is a position bias."
   constraints:
   - 0 <= len(retrieved_ids) <= 100
   - 0 <= len(claim_verdicts) <= 100
@@ -242,9 +241,22 @@ drills:
             return forward_winner if forward_winner == swapped_winner else "inconclusive_position_bias"
   hint: Compare the two orderings directly.
 hints:
-- Deduplicate `gold_ids` and `retrieved_ids` as sets to prevent duplicate chunks from inflating Context Recall > 1.0.
-- Check `context_recall < 0.7` before `faithfulness < 0.8` so broken retrieval is diagnosed first.
-- Compare `forward_winner == swapped_winner` to detect position bias.
+  - "Two documents are needed, and the search found one of them. What is the context recall?"
+  - "Convert both ID lists into sets. Then a duplicate counts only once. Check the recall before the faithfulness."
+  - |-
+    ```text
+    gold = set of gold_ids
+    recall = 1.0 if gold is empty
+             else (IDs in both sets) / (IDs in gold)
+    faithfulness = 0.0 if there are no statements
+                   else (number of True) / (all)
+    diagnosis = 'retrieval_gap' if recall < 0.7
+                else 'generation_hallucination' if faithfulness < 0.8
+                else 'healthy'
+    bias = the two winners are different
+    verdict = 'inconclusive_position_bias' if bias
+              else the winner
+    ```
 solution:
   code: |
     class Solution:
@@ -277,7 +289,12 @@ solution:
                 "judge_verdict": judge_verdict,
                 "position_bias_detected": position_bias,
             }
-  explanation: Decouples retrieval recall from claim-level generation faithfulness and catches pairwise order flips via swapped A/B consistency.
+  explanation: |
+    With sets, duplicate IDs count only once. `&` returns the IDs that are in both sets.
+
+    The order of the checks is important. If the needed documents are missing, first fix the search. A better prompt wouldn't help.
+
+    If the judge changes its decision when the order is swapped, the content didn't decide. So there is no reliable winner.
   time: O(R + G + C) over retrieved IDs, gold IDs, and claim verdicts
   space: O(R + G) for set intersection
 pitch_script: |

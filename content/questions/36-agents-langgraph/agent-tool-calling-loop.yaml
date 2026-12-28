@@ -4,29 +4,36 @@ citadel_id: ai_resume
 brick_layer: 5
 runner_type: python_practical
 concept:
-  problem_it_solves: How do AI agents interact with external APIs, search engines, and calculators autonomously without freezing
-    in infinite loops? The ReAct (Reason + Act) loop executes iterative cycles of Thought -> Tool Call -> Observation -> Answer.
-    A hard max-steps guard is essential in production to halt runaway loops when the model repeats queries.
-  brute_force: Unconstrained while True loops that call external APIs continuously until token budgets or cloud billing thresholds
-    collapse.
+  problem_it_solves: "A model can't calculate reliably or look up an order. So it requests a tool, your code runs it, and the model gets the result. This repeats until the model has the answer. A maximum number of steps prevents an endless loop."
+  brute_force: "Use `while True` until the model gives an answer. If it never does, the loop runs forever, and each step costs money."
   brute_force_complexity: Unbounded O(infinity) API invocations during reasoning failures.
-  key_insight: Instrumenting each iteration step with an execution trace and bounding execution with a max-steps guard ensures
-    deterministic termination and full observability.
+  key_insight: "Count the steps, and stop at `max_steps`. Store each step in a list, the **trace**. Then you can see later what the agent did."
   real_world: OpenAI Function Calling loops, LangChain ReAct agents, and Anthropic Tool Use SDK.
 statement:
-  clean: "Implement an agentic tool-calling loop with a max-steps guard:\n`execute_tool_loop(self, user_query: str, mock_llm_steps:\
-    \ list[dict], max_steps: int = 5) -> dict`.\n\nInputs:\n- `user_query`: initial user prompt string\n- `mock_llm_steps`:\
-    \ list of decision dicts emitted by the model at each reasoning step:\n  - Tool Call: `{'type': 'tool', 'tool_name': 'calculator'\
-    \ | 'search', 'tool_arg': '...'}`\n  - Final Answer: `{'type': 'finish', 'answer': '...'}`\n- `max_steps`: maximum allowable\
-    \ execution steps (`max_steps >= 1`)\n\nBuilt-in Tool Handlers:\n- `'calculator'`: If `tool_arg == '12 * 8'` returns `'96'`.\
-    \ If `tool_arg == '100 - 45'` returns `'55'`. Otherwise returns string length `str(len(tool_arg))`.\n- `'search'`: If\
-    \ `'order_status'` in `tool_arg`, returns `'Shipped: arriving tomorrow'`. If `'inventory'` in `tool_arg`, returns `'In\
-    \ Stock (14 units)'`. Otherwise returns `'No results found'`.\n\nExecution Logic:\n1. Maintain `trace`: list of step logs:\
-    \ `{'step': step_idx, 'action': action_dict, 'observation': obs_str}`.\n2. Iterate through `mock_llm_steps` up to `max_steps`:\n\
-    \   - If `action['type'] == 'finish'`: record step with `observation: None`, set `status = 'completed'`, and return immediately.\n\
-    \   - If `action['type'] == 'tool'`: dispatch tool to get `observation`, append to `trace`, and proceed.\n3. If loop finishes\
-    \ without reaching a `'finish'` action or hits `max_steps`:\n   set `status = 'max_steps_exceeded'` and `final_answer\
-    \ = None`.\n\nReturn dict:\n`{'status': status, 'final_answer': final_answer, 'steps_executed': step_idx, 'trace': trace}`."
+  clean: |
+    Write a **tool-calling loop with a max-steps guard**. In each step, the model either requests a tool or gives the final answer. The guard is a maximum number of steps, so that the loop always ends.
+
+    `execute_tool_loop(self, user_query, mock_llm_steps, max_steps=5)`
+
+    - `user_query`: the question of the user. You don't need it here, because the decisions of the model are given.
+    - `mock_llm_steps`: the decisions of the model in order. There are two types:
+      - `{'type': 'tool', 'tool_name': 'calculator' or 'search', 'tool_arg': '...'}`
+      - `{'type': 'finish', 'answer': '...'}`
+    - `max_steps`: the maximum number of steps, at least 1
+
+    **The tools return fixed values:**
+
+    - `'calculator'`: `'96'` for `'12 * 8'`, and `'55'` for `'100 - 45'`. For everything else, it returns the length of the text as a string, `str(len(tool_arg))`.
+    - `'search'`: `'Shipped: arriving tomorrow'` if the argument contains `'order_status'`. Otherwise `'In Stock (14 units)'` if it contains `'inventory'`. Otherwise `'No results found'`.
+
+    **For each decision,** as long as `max_steps` is not reached:
+
+    1. Add an entry to `trace`: `{'step': step number from 1, 'action': the decision, 'observation': the result of the tool}`. For `'finish'`, the observation is `None`.
+    2. If the type is `'finish'`, the status is `'completed'`, and the loop ends.
+
+    If there was no `'finish'`, the status is `'max_steps_exceeded'` and the answer is `None`. Return:
+
+    `{'status': ..., 'final_answer': ..., 'steps_executed': number of steps, 'trace': trace}`
   oa_story: '**Drizz Mobile AI — Autonomous App Interaction Loop**
 
 
@@ -47,7 +54,7 @@ statement:
     output: '{''status'': ''completed'', ''final_answer'': ''The answer is 96.'', ''steps_executed'': 2, ''trace'': [{''step'':
       1, ''action'': {''type'': ''tool'', ''tool_name'': ''calculator'', ''tool_arg'': ''12 * 8''}, ''observation'': ''96''},
       {''step'': 2, ''action'': {''type'': ''finish'', ''answer'': ''The answer is 96.''}, ''observation'': None}]}'
-    explanation: Calculates 12 * 8 on step 1 and finishes on step 2 with status completed.
+    explanation: "Step 1: the model requests the calculator, and the result is '96'. Step 2: the model gives the answer, so the status is `completed` after 2 steps."
   constraints:
   - 1 <= max_steps <= 20
   - 0 <= len(mock_llm_steps) <= 50
@@ -221,9 +228,22 @@ drills:
     \n"
   hint: Check action['type'] == 'finish'.
 hints:
-- Loop over mock_llm_steps while tracking step_idx < max_steps.
-- If action['type'] == 'finish', record observation None, set status completed, and break.
-- If action['type'] == 'tool', invoke the corresponding tool to retrieve observation.
+  - "In which two situations must the loop end?"
+  - "Go through the decisions with a counter. Check first if `max_steps` is reached. Then handle the two types separately."
+  - |-
+    ```text
+    status = 'max_steps_exceeded', answer = None
+    step = 0, trace = []
+    for each decision:
+        if step equals max_steps: stop
+        step = step + 1
+        if the type is 'finish':
+            answer = its answer, status = 'completed'
+            add the step with observation None, stop
+        else:
+            result = run the tool
+            add the step with this result
+    ```
 solution:
   code: "class Solution:\n    def execute_tool_loop(self, user_query: str, mock_llm_steps: list[dict], max_steps: int = 5)\
     \ -> dict:\n        trace = []\n        step_idx = 0\n        final_answer = None\n        status = \"max_steps_exceeded\"\
@@ -242,8 +262,12 @@ solution:
     \                    \"step\": step_idx,\n                    \"action\": action,\n                    \"observation\"\
     : obs,\n                })\n        return {\n            \"status\": status,\n            \"final_answer\": final_answer,\n\
     \            \"steps_executed\": step_idx,\n            \"trace\": trace,\n        }\n"
-  explanation: Iterates through model decisions, dispatching tools and collecting observations into an audit trace until a
-    finish action is encountered or max_steps is reached.
+  explanation: |
+    Start with the status `'max_steps_exceeded'`. Only a `'finish'` changes it to `'completed'`. So the status is right in every case, also if there are no more decisions.
+
+    Check the maximum before you count the next step. Otherwise there would be one step too many.
+
+    The trace contains each decision and its result, so you can follow the whole run later.
   time: O(K) where K is the number of executed steps (bounded by max_steps)
   space: O(K) for storing trace history
 pitch_script: '**(Clarify)** "We are implementing a ReAct agent execution loop that parses model decisions, dispatches tools,

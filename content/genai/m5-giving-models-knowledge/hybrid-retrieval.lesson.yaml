@@ -1,213 +1,315 @@
 id: genai-m5-hybrid-retrieval
 track: genai
 module: genai-m5
-title: 'Hybrid search, filters and re-ranking: finding the lost chunk'
-summary: Keyword search and vector search fail in different ways, so run both and merge them with reciprocal rank fusion. Then filter, re-rank, and debug stage by stage.
+title: 'Hybrid search and re-ranking: find the right chunk'
+summary: Keyword search finds the same words, vector search finds the same meaning. Use both, merge the results, and check each step when a chunk is missing.
 tier: A
 level: builder
 position: 5
 minutes: 8
-prereqs: [genai-m5-rag-end-to-end]
-legacy_ids: [ai-vector-hybrid-rag]
+prereqs:
+  - genai-m5-rag-end-to-end
+legacy_ids:
+  - ai-vector-hybrid-rag
 sources:
-- title: 'Cormack, Clarke and Büttcher, "Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods" (SIGIR 2009) (read 17 Dec 2026)'
-  url: https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf
-- title: 'Robertson and Zaragoza, "The Probabilistic Relevance Framework: BM25 and Beyond" (2009) (read 17 Dec 2026)'
-  url: https://www.staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf
-- title: 'Anthropic, "Introducing Contextual Retrieval" (19 Sep 2024) (read 17 Dec 2026)'
-  url: https://www.anthropic.com/engineering/contextual-retrieval
-- title: 'Sentence-Transformers docs, "Cross-Encoders" (Retrieve & Re-Rank section) (read 17 Dec 2026)'
-  url: https://www.sbert.net/examples/cross_encoder/applications/README.html
-
-question: The document with the answer is in your index, and the answer is still wrong. Which stage lost it?
-
+  - title: Cormack, Clarke and Büttcher, "Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods" (SIGIR 2009) (read 17 Dec 2026)
+    url: https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf
+  - title: 'Robertson and Zaragoza, "The Probabilistic Relevance Framework: BM25 and Beyond" (2009) (read 17 Dec 2026)'
+    url: https://www.staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf
+  - title: Anthropic, "Introducing Contextual Retrieval" (19 Sep 2024) (read 17 Dec 2026)
+    url: https://www.anthropic.com/engineering/contextual-retrieval
+  - title: Sentence-Transformers docs, "Cross-Encoders" (Retrieve & Re-Rank section) (read 17 Dec 2026)
+    url: https://www.sbert.net/examples/cross_encoder/applications/README.html
+question: Someone asks "What does error E42 mean?". The answer is in your documents, but vector search doesn't find it. Why?
 idea:
   text: |-
-    **Keyword search** (usually BM25) scores chunks by the words they share with the question, so it nails codes, names and IDs. **Vector search** scores by meaning, so it finds paraphrases but can blur an exact code like "E42".
+    "E42" is a code without a general meaning, so its embedding contains little useful information. A search for the exact word finds it easily.
 
-    **Hybrid search** runs both and merges the two ranked lists with **reciprocal rank fusion** (RRF). Then a filter removes chunks the user should not get, and a **re-ranker** reorders the shortlist before the top few reach the model.
+    - **Keyword search** finds the same words. Good for codes, names and numbers. The best-known algorithm is **BM25**.
+    - **Vector search** finds the same meaning. Good if people use different words.
+
+    **Hybrid search** uses both. Then three more steps follow:
+
+    - **Fusion:** merge the two result lists into one.
+    - **Filter:** remove chunks that must not be used, for example outdated ones.
+    - **Re-ranking:** a second model reads the best results again and sorts them by relevance.
   figure:
     kind: flow
-    alt: "The question goes to keyword search and to vector search; their two ranked lists are merged with RRF, then filtered and re-ranked, and the top chunks go to the model."
-    caption: Two searches, one merge, then a filter and a re-ranker.
+    alt: The question goes to keyword search and to vector search; their two ranked lists are merged with RRF, then filtered and re-ranked, and the top chunks go to the model.
+    caption: Two searches, fusion, filter, re-ranking.
     motion: dashes
     nodes:
-    - {id: q, label: Question}
-    - {id: both, label: Two searches, sub: BM25 + vectors}
-    - {id: rrf, label: Merge with RRF, sub: two ranked lists}
-    - {id: rerank, label: Filter + re-rank}
-    - {id: top, label: Top chunks, accent: true}
+      - id: q
+        label: Question
+      - id: both
+        label: Two searches
+        sub: words + meaning
+      - id: rrf
+        label: Fusion
+        sub: merge the lists
+      - id: rerank
+        label: Filter + re-rank
+      - id: top
+        label: Best chunks
+        accent: true
     edges:
-    - {from: q, to: both}
-    - {from: both, to: rrf}
-    - {from: rrf, to: rerank}
-    - {from: rerank, to: top}
-
+      - from: q
+        to: both
+      - from: both
+        to: rrf
+      - from: rrf
+        to: rerank
+      - from: rerank
+        to: top
 analogy:
   text: |-
-    Two librarians each bring you a ranked pile: one matched your exact words, the other matched what you meant. You combine the piles, favouring books both of them picked, then a specialist reads the top few closely and puts them in order.
-  breaks: |-
-    The specialist is a **cross-encoder**: it reads the question and a chunk together, which makes it more accurate than either librarian but far too slow to read the whole library. That is why it only ever sees the shortlist.
+    Two librarians search for books for you. One searches for your exact words, the other for your topic. Each gives you a list, best book first.
 
+    You merge the lists. Books on both lists move up. Then an expert reads the best few and sorts them.
+  breaks: |-
+    The expert is slow, because they read each book completely. A re-ranker is slow too, because it processes each chunk together with your question.
+
+    So give it only the best results. This type of model is called a **cross-encoder**.
 example:
   text: |-
-    RRF ignores the raw scores and uses only ranks. Each list a chunk appears in adds 1 ÷ (k + rank), with k = 60, the value the RRF paper fixed in a pilot and found near-optimal but not critical.
+    How do you merge two lists? You can't add the scores, because each search uses its own scale. So use only the **rank** (the position in the list).
 
-    A chunk ranked 1st by keywords and 3rd by vectors scores 1/61 + 1/63 ≈ 0.0323. A chunk ranked 1st by keywords alone scores 1/61 ≈ 0.0164, so being found by both lists counts for a lot.
+    For each list, a chunk gets 1 ÷ (60 + rank). Then add the results:
+
+    - Chunk A has rank 1 in keyword search and rank 3 in vector search: 1/61 + 1/63 = 0.0164 + 0.0159 = **0.0323**.
+    - Chunk B has rank 1 in keyword search only: 1/61 = **0.0164**.
+
+    A has the higher score, because both searches found it. This is called **reciprocal rank fusion (RRF)**. The constant 60 comes from the original paper and works well in most cases.
   figure:
     kind: bars
-    alt: "RRF scores: about 0.0323 for a chunk ranked 1st by keywords and 3rd by vectors, 0.0164 for one ranked 1st by keywords only, and 0.0159 for one ranked 3rd by vectors only."
-    caption: RRF scores with k = 60.
+    alt: 'RRF scores: about 0.0323 for a chunk ranked 1st by keywords and 3rd by vectors, 0.0164 for one ranked 1st by keywords only, and 0.0159 for one ranked 3rd by vectors only.'
+    caption: A chunk in both lists gets the highest score.
     unit: plain
     bars:
-    - {label: '#1 BM25, #3 vector', value: 0.0323}
-    - {label: '#1 BM25 only', value: 0.0164}
-    - {label: '#3 vector only', value: 0.0159}
-
+      - label: In both lists
+        value: 0.0323
+      - label: Only keywords (1)
+        value: 0.0164
+      - label: Only vectors (3)
+        value: 0.0159
 visual:
-  intro: Two cases from a help desk. Switch stages on and off and watch whether the answer chunk reaches the model, and if not, where it was lost. The ranks and re-ranker scores are made up for teaching; the RRF maths is real.
+  intro: |-
+    Here are two realistic cases. Switch the steps on and off. Does the right chunk reach the model?
+
+    If not, in which step is it lost? The ranks are invented, but the RRF scores are calculated from them.
   simulator:
     component: RetrievalPipelineSimulator
-    alt: "A retrieval pipeline with keyword and vector result lists, an RRF merge showing 1/(60+rank) per chunk, a metadata filter, a re-ranker and the top 3 chunks sent to the model. Checkboxes switch each stage on or off, and a status line says whether the answer chunk reaches the model or which stage lost it."
+    alt: A retrieval pipeline with keyword and vector result lists, an RRF merge showing 1/(60+rank) per chunk, a metadata filter, a re-ranker and the top 3 chunks sent to the model. Checkboxes switch each stage on or off, and a status line says whether the answer chunk reaches the model or which stage lost it.
     config:
       k: 60
       top_k: 3
       scenarios:
-      - label: Exact error code
-        query: What does error E42 mean on the X200 printer?
-        filter: {label: Only X200 documents, tag: X200}
-        chunks:
-        - {id: C1, text: 'E42: paper jam in the rear tray. Open flap B.', tag: X200, bm25: 1, dense: null, rerank: 0.95, gold: true}
-        - {id: C2, text: 'Clearing paper jams on the X100: open the front door.', tag: X100, bm25: null, dense: 1, rerank: 0.4}
-        - {id: C3, text: 'X200 error codes start with E; see the table below.', tag: X200, bm25: 2, dense: 3, rerank: 0.55}
-        - {id: C4, text: 'Printer showing an error? Restart it first.', tag: General, bm25: null, dense: 2, rerank: 0.3}
-        - {id: C5, text: 'E42 on the X100 means the toner is low.', tag: X100, bm25: 3, dense: null, rerank: 0.5}
-        - {id: C6, text: 'X200 setup: unpack, plug in, load paper.', tag: X200, bm25: null, dense: 4, rerank: 0.1}
-        - {id: C7, text: 'The X200 warranty lasts two years.', tag: X200, bm25: 4, dense: null, rerank: 0.05}
-        - {id: C8, text: 'How to check toner levels on any model.', tag: General, bm25: null, dense: 5, rerank: 0.08}
-      - label: Missing answer
-        query: How many leave days do new staff get in 2026?
-        filter: {label: Only HR policy documents, tag: HR policy}
-        chunks:
-        - {id: D1, text: '2026 leave policy: new staff get 22 days a year.', tag: Wiki, bm25: 2, dense: 1, rerank: 0.92, gold: true}
-        - {id: D2, text: '2025 leave policy: new staff get 20 days a year.', tag: HR policy, bm25: 1, dense: 2, rerank: 0.7}
-        - {id: D3, text: 'How to book leave in the HR portal.', tag: HR policy, bm25: 4, dense: 3, rerank: 0.35}
-        - {id: D4, text: 'Carry-over: up to 5 unused days into next year.', tag: HR policy, bm25: 3, dense: 4, rerank: 0.3}
-        - {id: D5, text: 'Parental leave: see the full parental policy.', tag: HR policy, bm25: null, dense: 5, rerank: 0.2}
-        - {id: D6, text: 'New staff checklist: laptop, badge, payroll.', tag: Wiki, bm25: 5, dense: null, rerank: 0.05}
+        - label: Exact error code
+          query: What does error E42 mean on the X200 printer?
+          filter:
+            label: Only X200 documents
+            tag: X200
+          chunks:
+            - id: C1
+              text: 'E42: paper jam in the rear tray. Open flap B.'
+              tag: X200
+              bm25: 1
+              dense: null
+              rerank: 0.95
+              gold: true
+            - id: C2
+              text: 'Clearing paper jams on the X100: open the front door.'
+              tag: X100
+              bm25: null
+              dense: 1
+              rerank: 0.4
+            - id: C3
+              text: X200 error codes start with E; see the table below.
+              tag: X200
+              bm25: 2
+              dense: 3
+              rerank: 0.55
+            - id: C4
+              text: Printer showing an error? Restart it first.
+              tag: General
+              bm25: null
+              dense: 2
+              rerank: 0.3
+            - id: C5
+              text: E42 on the X100 means the toner is low.
+              tag: X100
+              bm25: 3
+              dense: null
+              rerank: 0.5
+            - id: C6
+              text: 'X200 setup: unpack, plug in, load paper.'
+              tag: X200
+              bm25: null
+              dense: 4
+              rerank: 0.1
+            - id: C7
+              text: The X200 warranty lasts two years.
+              tag: X200
+              bm25: 4
+              dense: null
+              rerank: 0.05
+            - id: C8
+              text: How to check toner levels on any model.
+              tag: General
+              bm25: null
+              dense: 5
+              rerank: 0.08
+        - label: Missing answer
+          query: How many leave days do new staff get in 2026?
+          filter:
+            label: Only HR policy documents
+            tag: HR policy
+          chunks:
+            - id: D1
+              text: '2026 leave policy: new staff get 22 days a year.'
+              tag: Wiki
+              bm25: 2
+              dense: 1
+              rerank: 0.92
+              gold: true
+            - id: D2
+              text: '2025 leave policy: new staff get 20 days a year.'
+              tag: HR policy
+              bm25: 1
+              dense: 2
+              rerank: 0.7
+            - id: D3
+              text: How to book leave in the HR portal.
+              tag: HR policy
+              bm25: 4
+              dense: 3
+              rerank: 0.35
+            - id: D4
+              text: 'Carry-over: up to 5 unused days into next year.'
+              tag: HR policy
+              bm25: 3
+              dense: 4
+              rerank: 0.3
+            - id: D5
+              text: 'Parental leave: see the full parental policy.'
+              tag: HR policy
+              bm25: null
+              dense: 5
+              rerank: 0.2
+            - id: D6
+              text: 'New staff checklist: laptop, badge, payroll.'
+              tag: Wiki
+              bm25: 5
+              dense: null
+              rerank: 0.05
   predict:
-  - prompt: In "Exact error code", switch off keyword search. What happens to the answer chunk C1?
-    choices:
-    - It drops a few places but still reaches the model
-    - It is lost, because vector search never returned it
-    - Nothing changes
-    answer: 1
-    reveal: It is lost. In this case vector search ranked paraphrases like "clearing paper jams" higher and never returned the chunk with the exact code. Keyword search is what finds "E42".
-  - prompt: In "Missing answer", which stage loses the 2026 policy, D1?
-    choices:
-    - Keyword search
-    - The re-ranker
-    - The metadata filter
-    answer: 2
-    reveal: The metadata filter. D1 is tagged "Wiki" instead of "HR policy", so the filter drops it and the model gets the 2025 policy. Switch the filter off and D1 comes first. The real fix is the tag, not the filter.
-
+    - prompt: Take "Exact error code" and switch off keyword search. What happens to the right chunk, C1?
+      choices:
+        - It gets a lower rank but still reaches the model
+        - It is lost, because vector search didn't find it
+        - Nothing changes
+      answer: 1
+      reveal: It is lost. Vector search prefers texts about "paper jams" and doesn't return the one with E42.
+    - prompt: Take "Missing answer". Which step loses the rules for 2026, D1?
+      choices:
+        - Keyword search
+        - The re-ranker
+        - The filter
+      answer: 2
+      reveal: The filter. D1 has the wrong label, "Wiki" instead of "HR policy". So the filter removes it, and the model gets the old rules. The solution is to correct the label, not to remove the filter.
 real_life:
-  use: |-
-    When an answer is wrong, log what each stage returned for that question and find where the right chunk dropped out. Anthropic's tests point the same way as the simulator: adding contextual embeddings, contextual BM25 and a re-ranker cut top-20 retrieval failures from 5.7% to 1.9%.
+  use: When an answer is wrong, log the result of each step for this question. Find the first step where the right chunk is missing. That is the step you have to fix.
   story:
     label: illustrative
     text: |-
-      After a document migration, an HR bot began quoting last year's leave policy. The model was blamed and a bigger one was tried, with no change.
+      A company moved its documents to a new system. After that, the bot told everyone the holiday rules of last year.
 
-      Logging each stage showed the new policy was retrieved, then removed by the department filter: the migration had tagged it "Wiki". Fixing the tags fixed the bot.
+      The team blamed the model and changed to a larger one. The error stayed.
 
-engineer_note: Keep a set of questions with their known answer chunks, and check at every stage where they drop out. Most "the model is wrong" bugs in RAG are retrieval bugs.
-
+      Then they checked each step. The search had found the new rules, but the filter removed them, because they had got the wrong label during the move. With the correct label, the answers were right again.
+engineer_note: Keep a list of questions, each with its right chunk, and check at which step it gets lost. Many RAG errors come from the search and not from the model.
 checks:
-- prompt: Users search for part number "XR-7710" and vector search misses it. Why does adding BM25 help?
-  choices:
-  - BM25 matches the exact token, which embeddings can blur
-  - BM25 understands synonyms better than embeddings
-  - BM25 indexes build faster
-  answer: 0
-  explanation: Synonyms are vector search's strength, not BM25's. Exact strings like part numbers and error codes are where keyword search shines.
-- prompt: Why re-rank only the top 20 to 100 candidates instead of the whole index?
-  choices:
-  - Re-rankers accept at most 100 inputs
-  - Re-ranking the whole index gives worse results
-  - A cross-encoder reads each question and chunk together, which is accurate but too slow for everything
-  answer: 2
-  explanation: >-
-    There is no fixed input limit, and more candidates would not hurt quality. Cost is the issue: one full model pass per chunk, so it is kept for the shortlist.
-
+  - prompt: Users search for the part "XR-7710", and vector search doesn't find it. Why does BM25 help?
+    choices:
+      - BM25 finds the exact word, and embeddings are weak at codes
+      - BM25 knows more words with the same meaning
+      - BM25 is faster to build
+    answer: 0
+    explanation: BM25 searches for exactly this word. An embedding represents meaning, and a part number has almost none.
+  - prompt: Why do you re-rank only the best 20 to 100 chunks and not all of them?
+    choices:
+      - A re-ranker accepts only 100 chunks
+      - With all chunks the result would be worse
+      - It processes each chunk with the question, and that is too slow for all
+    answer: 2
+    explanation: The re-ranker processes each chunk together with the question. That is accurate but slow. For all chunks, it would take far too long.
 deck:
-- level: core
-  question: What is hybrid search, and why use it?
-  weak: It uses two databases for redundancy.
-  s15: Run keyword search (BM25) and vector search, then merge the ranked lists, often with reciprocal rank fusion. Keywords catch exact codes and names; vectors catch paraphrases. Together they miss less than either alone.
-  s45: |-
-    Keyword search like BM25 scores exact term overlap, so it is strong on IDs, error codes, names and rare words, and weak on paraphrases. Vector search compares meaning, so it handles paraphrases but can blur exact strings. Hybrid search runs both and fuses the ranked lists, usually with reciprocal rank fusion, which adds 1/(k + rank) per list and needs no score tuning. Then I filter by metadata and permissions and re-rank the shortlist with a cross-encoder. Anthropic's tests found adding BM25 and re-ranking to embeddings sharply cut retrieval failures.
-  followup:
-    question: How do you weight the two searches?
-    answer: Plain RRF weights them equally by rank. If one search is clearly better for your traffic, weight its RRF terms more, or tune a weighted score blend. Measure recall on real questions either way.
-- level: why
-  question: Why does RRF use ranks instead of the raw scores?
-  weak: Ranks are simpler to store.
-  s15: BM25 scores and cosine similarities are on different, query-dependent scales, so adding them is meaningless. Ranks are comparable. The constant k, 60 in the paper, damps the effect of any one list ranking an item very high.
-  s45: |-
-    A BM25 score can be 12 for one query and 30 for another, while cosine similarity sits between −1 and 1, so adding or averaging them lets one system dominate by accident. Ranks put both lists on the same footing: first is first. RRF scores each item by summing 1/(k + rank) over the lists it appears in. The k term, 60 in Cormack and colleagues' paper, keeps a single high rank from one outlier system from dominating, and rewards items that several lists agree on. The paper found it beat more complex fusion and learning methods.
-  followup:
-    question: What do BM25's k1 and b do?
-    answer: k1 controls term-frequency saturation, so the tenth mention of a word adds far less than the first. b controls length normalisation, so long documents do not win just by containing more words; b = 1 normalises fully.
-- level: tradeoff
-  question: Is a re-ranker worth the latency?
-  weak: Always add one, it is more accurate.
-  s15: Usually, for quality-sensitive answers. A cross-encoder reads question and chunk together, so it ranks better than either search, but it costs a model pass per candidate. Keep the shortlist small and measure the gain.
-  s45: |-
-    Bi-encoders embed question and chunks separately, which is what makes vector search fast, but they cannot compare words across the two. A cross-encoder reads them together, so it judges relevance better, and is too slow for a whole index. So retrieval casts a wide net, maybe 50 to 100 candidates, and the re-ranker orders them; only the top few reach the model. It adds tens to hundreds of milliseconds and some cost. I keep it if it measurably lifts recall at the top-k I send, and shrink the candidate list if latency hurts.
-  followup:
-    question: When would you skip re-ranking?
-    answer: When latency is tight and retrieval recall at the top few is already high on your evals, or when traffic is so high that the extra model calls cost more than the quality gain is worth.
-- level: core
-  question: The right document exists, but the answer is wrong. How do you debug it?
-  weak: Try a better model.
-  s15: Trace the question through each stage. Was the chunk indexed and parsed correctly, retrieved by either search, kept by the filter, ranked into the top k, and then used and cited by the model? Fix the first stage that lost it.
-  s45: |-
-    I take the failing question and its known answer chunk and walk the pipeline. Is the chunk in the index, and is its parsed text and metadata right? Does keyword or vector search return it, and at what rank? Does the fusion keep it, or does a filter or permission rule drop it? Does it make the top k after re-ranking? If it reaches the prompt and the answer is still wrong, it is a generation problem: prompt, conflicting sources, or position in the context. Then I add the case to the eval set so it stays fixed.
-  followup:
-    question: What do you log to make this possible?
-    answer: For each request, the query sent to each search, the IDs and ranks each stage returned, what the filters removed, the final chunks in the prompt, the answer and its citations, all under one request ID.
-
+  - level: core
+    question: What is hybrid search, and why use it?
+    weak: It uses two databases for redundancy.
+    s15: Run keyword search (BM25) and vector search, then merge the ranked lists, often with reciprocal rank fusion. Keywords catch exact codes and names; vectors catch paraphrases. Together they miss less than either alone.
+    s45: Keyword search like BM25 scores exact term overlap, so it is strong on IDs, error codes, names and rare words, and weak on paraphrases. Vector search compares meaning, so it handles paraphrases but can blur exact strings. Hybrid search runs both and fuses the ranked lists, usually with reciprocal rank fusion, which adds 1/(k + rank) per list and needs no score tuning. Then I filter by metadata and permissions and re-rank the shortlist with a cross-encoder. Anthropic's tests found adding BM25 and re-ranking to embeddings sharply cut retrieval failures.
+    followup:
+      question: How do you weight the two searches?
+      answer: Plain RRF weights them equally by rank. If one search is clearly better for your traffic, weight its RRF terms more, or tune a weighted score blend. Measure recall on real questions either way.
+  - level: why
+    question: Why does RRF use ranks instead of the raw scores?
+    weak: Ranks are simpler to store.
+    s15: BM25 scores and cosine similarities are on different, query-dependent scales, so adding them is meaningless. Ranks are comparable. The constant k, 60 in the paper, damps the effect of any one list ranking an item very high.
+    s45: 'A BM25 score can be 12 for one query and 30 for another, while cosine similarity sits between −1 and 1, so adding or averaging them lets one system dominate by accident. Ranks put both lists on the same footing: first is first. RRF scores each item by summing 1/(k + rank) over the lists it appears in. The k term, 60 in Cormack and colleagues'' paper, keeps a single high rank from one outlier system from dominating, and rewards items that several lists agree on. The paper found it beat more complex fusion and learning methods.'
+    followup:
+      question: What do BM25's k1 and b do?
+      answer: k1 controls term-frequency saturation, so the tenth mention of a word adds far less than the first. b controls length normalisation, so long documents do not win just by containing more words; b = 1 normalises fully.
+  - level: tradeoff
+    question: Is a re-ranker worth the latency?
+    weak: Always add one, it is more accurate.
+    s15: Usually, for quality-sensitive answers. A cross-encoder reads question and chunk together, so it ranks better than either search, but it costs a model pass per candidate. Keep the shortlist small and measure the gain.
+    s45: Bi-encoders embed question and chunks separately, which is what makes vector search fast, but they cannot compare words across the two. A cross-encoder reads them together, so it judges relevance better, and is too slow for a whole index. So retrieval casts a wide net, maybe 50 to 100 candidates, and the re-ranker orders them; only the top few reach the model. It adds tens to hundreds of milliseconds and some cost. I keep it if it measurably lifts recall at the top-k I send, and shrink the candidate list if latency hurts.
+    followup:
+      question: When would you skip re-ranking?
+      answer: When latency is tight and retrieval recall at the top few is already high on your evals, or when traffic is so high that the extra model calls cost more than the quality gain is worth.
+  - level: core
+    question: The right document exists, but the answer is wrong. How do you debug it?
+    weak: Try a better model.
+    s15: Trace the question through each stage. Was the chunk indexed and parsed correctly, retrieved by either search, kept by the filter, ranked into the top k, and then used and cited by the model? Fix the first stage that lost it.
+    s45: 'I take the failing question and its known answer chunk and walk the pipeline. Is the chunk in the index, and is its parsed text and metadata right? Does keyword or vector search return it, and at what rank? Does the fusion keep it, or does a filter or permission rule drop it? Does it make the top k after re-ranking? If it reaches the prompt and the answer is still wrong, it is a generation problem: prompt, conflicting sources, or position in the context. Then I add the case to the eval set so it stays fixed.'
+    followup:
+      question: What do you log to make this possible?
+      answer: For each request, the query sent to each search, the IDs and ranks each stage returned, what the filters removed, the final chunks in the prompt, the answer and its citations, all under one request ID.
 resources:
-- title: 'Anthropic, "Introducing Contextual Retrieval" (19 Sep 2024) (read 17 Dec 2026)'
-  url: https://www.anthropic.com/engineering/contextual-retrieval
-  kind: article
-  level: builder
-  minutes: 20
-- title: 'Sentence-Transformers docs, "Cross-Encoders" (Retrieve & Re-Rank section) (read 17 Dec 2026)'
-  url: https://www.sbert.net/examples/cross_encoder/applications/README.html
-  kind: docs
-  level: builder
-  minutes: 15
-
+  - title: Anthropic, "Introducing Contextual Retrieval" (19 Sep 2024) (read 17 Dec 2026)
+    url: https://www.anthropic.com/engineering/contextual-retrieval
+    kind: article
+    level: builder
+    minutes: 20
+  - title: Sentence-Transformers docs, "Cross-Encoders" (Retrieve & Re-Rank section) (read 17 Dec 2026)
+    url: https://www.sbert.net/examples/cross_encoder/applications/README.html
+    kind: docs
+    level: builder
+    minutes: 15
 deeper:
-  summary: Inside BM25, and where filters should run.
+  summary: How BM25 calculates its scores, and when to filter.
   minutes: 3
   text: |-
-    BM25 gives each query word a weight that is higher for rare words, then adds a term-frequency part that saturates (k1) and is normalised for document length (b). That is why one mention of "E42" in a short chunk scores well.
+    **What increases the BM25 score of a text:**
 
-    Filters can run before search, inside it, or after it. After is simplest but can leave too few results, as with approximate vector indexes; before or inside is safer for permissions. Never rely on the model to ignore chunks the user may not see.
+    - A rare word in the question counts more. "E42" is more informative than "the".
+    - If the word appears more often in the text, the score increases, but less with each repetition.
+    - A short text with the word scores higher than a long one.
 
+    **When to filter?** Filtering after the search is simple. But then you may have too few results left, as in the lesson on vector search. You can also filter before or during the search.
+
+    If the filter decides what a user is allowed to see, do it before or during the search. And never rely on the model to keep a text secret that is in its prompt.
 format: v3.1
 worked_scenario:
   domain: HR bot retrieval log
   story:
     label: illustrative
     text: |-
-      Take the HR bot from this lesson's "Missing answer" case, with the same chunk ranks and re-ranker scores. RRF merges the two searches, a filter keeps only "HR policy" chunks, and the re-ranker picks the top 3.
+      Here is the bot with the holiday rules, the same case as "Missing answer" above. D1 has the new rules, but its label is wrong: "Wiki".
 
-      D1 is the 2026 leave policy, wrongly tagged "Wiki". The program logs every stage and finds the first one that lost D1.
-  goal: Merge two ranked lists with RRF, log each stage, find where the answer chunk dropped out, then fix the tag and run again.
+      The program stores the result of each step. So it can find the step where D1 is lost.
+  goal: Merge two lists, store the result of each step, and find where D1 is lost. Then correct the label and run it again.
   code: |-
     KEYWORD = ["D2", "D1", "D4", "D3", "D6"]
     VECTOR = ["D1", "D2", "D3", "D4", "D5"]
@@ -242,35 +344,38 @@ worked_scenario:
         return [before["merged"], lost_at(before),
                 before["top 3"], after["top 3"], lost_at(after)]
   walkthrough:
-  - line: 12
-    note: Each list adds 1 ÷ (60 + rank). D1 is 2nd by keywords and 1st by vectors, so it scores 1/62 + 1/61 ≈ 0.0325.
-  - line: 13
-    note: D2 has the same two ranks the other way round, so it ties with D1. Ties are broken by name, so D1 comes first.
-  - line: 17
-    note: The filter keeps only "HR policy" chunks, so D1, tagged "Wiki", is dropped here.
-  - line: 18
-    note: The re-ranker orders the shortlist and the top 3 go to the model. Without D1, that is the 2025 policy and two chunks that don't give the new number.
-  - line: 24
-    note: The log is checked stage by stage. D1 is in both searches and in the merge, so the first stage without it is the filter.
-  - line: 29
-    note: The fix is the tag, not the filter, made on a copy so the program gives the same result every run. D1 then has the highest re-ranker score and comes first.
+    - line: 12
+      note: Each list adds 1 ÷ (60 + rank). D1 has rank 2 and rank 1, so it gets 1/62 + 1/61 = 0.0325.
+    - line: 13
+      note: D2 has the same score as D1. Then the name decides, so D1 comes first.
+    - line: 17
+      note: The filter keeps only "HR policy". D1 has the label "Wiki", so it is removed here.
+    - line: 18
+      note: The re-ranker sorts the remaining chunks, and the best 3 go to the model. D1 is not one of them.
+    - line: 24
+      note: Check the steps one by one. The first one without D1 is the filter.
+    - line: 29
+      note: Correct the label of D1, not the filter. Now D1 is ranked first.
 practice_scenario:
   domain: bookshop search
   story:
     label: illustrative
     text: |-
-      An online bookshop merges three result lists: title keywords, description vectors and the shop's best-seller list. The team trusts title matches most, so each list gets a weight.
+      A bookshop has three result lists for each search: from the titles, from the book descriptions, and from the best-sellers. The titles are the most important. So each list gets a weight.
 
-      Write the weighted RRF merge.
+      Write the function that merges them.
   task: |-
-    Write `fuse(lists, weights, k)`. Each list is ranked best first, and its weight is at the same position in `weights`. An item's rank is its position in a list, counting from 1.
+    Write `fuse(lists, weights, k)`. Each list has the best item first. The weight of a list is at the same index in `weights`.
 
-    Each list adds `weight / (k + rank)` to an item's score. If an item appears again later in the same list, ignore the later one.
+    An item with a certain rank in a list (counting from 1) gets the score `weight / (k + rank)` from this list. Add up its scores from all lists. If an item is in the same list twice, only the first rank counts.
 
-    Return `[item, score]` pairs with scores rounded to 4 decimals, highest score first. Break ties by the item's name, A to Z.
+    Return a list of `[item, score]`, highest score first. Round the scores to 4 decimal places. If two scores are equal, sort by name from A to Z.
   function:
     name: fuse
-    params: [lists, weights, k]
+    params:
+      - lists
+      - weights
+      - k
   starter: |-
     def fuse(lists, weights, k):
         scores = {}
@@ -280,25 +385,79 @@ practice_scenario:
         order = sorted(scores, key=lambda i: -scores[i])
         return [[i, round(scores[i], 4)] for i in order]
   tests:
-  - name: equal weights
-    args: [[["b1", "b2"], ["b2", "b3"]], [1, 1], 60]
-    expected: [["b2", 0.0325], ["b1", 0.0164], ["b3", 0.0161]]
-  - name: title matches count double
-    args: [[["b1", "b2"], ["b2", "b1"]], [2, 1], 60]
-    expected: [["b1", 0.0489], ["b2", 0.0487]]
-  - name: a tie is broken by name
-    args: [[["b2"], ["b1"]], [1, 1], 60]
-    expected: [["b1", 0.0164], ["b2", 0.0164]]
-  - name: a repeat in one list counts once
-    args: [[["b1", "b1", "b2"]], [1], 60]
-    expected: [["b1", 0.0164], ["b2", 0.0159]]
-  - name: a small k and an empty list
-    args: [[[], ["a"], ["b", "a"]], [1, 1, 1], 1]
-    expected: [["a", 0.8333], ["b", 0.5]]
+    - name: equal weights
+      args:
+        - - - b1
+            - b2
+          - - b2
+            - b3
+        - - 1
+          - 1
+        - 60
+      expected:
+        - - b2
+          - 0.0325
+        - - b1
+          - 0.0164
+        - - b3
+          - 0.0161
+    - name: title matches count double
+      args:
+        - - - b1
+            - b2
+          - - b2
+            - b1
+        - - 2
+          - 1
+        - 60
+      expected:
+        - - b1
+          - 0.0489
+        - - b2
+          - 0.0487
+    - name: a tie is broken by name
+      args:
+        - - - b2
+          - - b1
+        - - 1
+          - 1
+        - 60
+      expected:
+        - - b1
+          - 0.0164
+        - - b2
+          - 0.0164
+    - name: a repeat in one list counts once
+      args:
+        - - - b1
+            - b1
+            - b2
+        - - 1
+        - 60
+      expected:
+        - - b1
+          - 0.0164
+        - - b2
+          - 0.0159
+    - name: a small k and an empty list
+      args:
+        - - []
+          - - a
+          - - b
+            - a
+        - - 1
+          - 1
+          - 1
+        - 1
+      expected:
+        - - a
+          - 0.8333
+        - - b
+          - 0.5
   hints:
-  - Loop over zip(lists, weights), so each list keeps its own weight.
-  - Keep a list of the items already seen in the current list, and skip them, but let the rank keep counting.
-  - Sort with key=lambda i:(-scores[i], i) to put high scores first and break ties by name.
+    - Use `zip(lists, weights)`, so each list has its weight.
+    - Keep a list of the items that you have already seen in this list. Skip them, but continue counting the ranks.
+    - 'Sort with `key=lambda i: (-scores[i], i)`.'
   solution: |-
     def fuse(lists, weights, k):
         scores = {}
