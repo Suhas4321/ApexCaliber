@@ -1,59 +1,74 @@
 id: backend-m11-stream-held-measure-first
 track: backend
 module: backend-m11
-title: 'Before you change a timeout: measure where the stream is held'
-summary: A stream passes through the app, a proxy and the browser, and any of them can hold it back. Time the first chunk at each end, then change only the setting the measurement points to.
+title: 'Measure first: where does the stream get stuck?'
+summary: An answer arrives in blocks and not line by line. Learn how two measurements show you where it gets stuck, so that you change only one setting.
 tier: B
 level: builder
 position: 2
 minutes: 8
-prereqs: [backend-m11-stream-504-blocking]
+prereqs:
+  - backend-m11-stream-504-blocking
 as_of: 2026-12
 sources:
-- title: nginx, "Module ngx_http_proxy_module"
-  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
-- title: MDN, "504 Gateway Timeout"
-  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504
-- title: FastAPI, "Custom Response - HTML, Stream, File, others"
-  url: https://fastapi.tiangolo.com/advanced/custom-response/
-
-question: "A build log page should show each line as the job writes it, but behind the new proxy the lines arrive in bursts. Three fixes are proposed. How do you choose?"
-
+  - title: nginx, "Module ngx_http_proxy_module"
+    url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+  - title: MDN, "504 Gateway Timeout"
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504
+  - title: FastAPI, "Custom Response - HTML, Stream, File, others"
+    url: https://fastapi.tiangolo.com/advanced/custom-response/
+question: A page should show each line of a log immediately. Behind a new proxy, the lines arrive in blocks, and there are three ideas for a solution. How do you find the right one?
 idea:
   text: |-
-    A stream crosses several hops: the app, a proxy such as nginx, then the browser. Any hop can hold chunks back, and each one needs a different fix. So measure first: note when the first chunk leaves the app, and when it reaches the client.
+    A line goes from the app to the proxy and then to the browser. It can get stuck at each place, and each place needs another solution. So measure two times: when does the app send the first line, and when does the browser get it?
 
-    If the app's first chunk is late, the hold is in the app, and no proxy setting helps. If the app sent on time but the client got it late, something between them is holding it.
+    - The app sends it late: the problem is in the app. No setting of the proxy helps.
+    - The app sends it on time, but the browser gets it late: the problem is between them.
 
-    nginx is a common holder. Its `proxy_buffering` is on by default, so nginx reads the app's reply into buffers. With buffering off, nginx passes the response on "immediately as it is received".
+    Often, the proxy is the reason. nginx first collects the answer of the app and then sends larger blocks. This is called **buffering**, and it is on by default (`proxy_buffering`).
+
+    For normal pages, this is good. For a stream, you must switch it off.
   figure:
     kind: table
-    alt: "Three measured cases. Healthy: the app sends its first chunk at 0.4 seconds and the client gets it at 0.45, so it flows. Proxy buffers: app at 0.4, client at 6.1, so it is held between them. Sync call in the app: the app sends nothing, and the client gets a 504 at 60 seconds, so it is held in the app."
-    caption: "Illustrative timings. The gap tells you where to look."
+    alt: 'Everything is fine: the app sends at 0.4 s, the browser gets it at 0.45 s. The proxy collects: 0.4 s and 6.1 s, so between app and browser. A blocking call: the app sends nothing, 504 after 60 s, so in the app.'
+    caption: Example numbers. The difference shows you where to look.
     tables:
-    - title: first chunk, in seconds
-      columns: [case, app sends, client gets, held where]
-      highlight: [held where]
-      rows:
-      - cells: [healthy, "0.4", "0.45", nowhere]
-      - cells: [proxy buffers, "0.4", "6.1", between app and client]
-      - cells: [sync call, nothing, "504 at 60", in the app]
-
+      - title: The first line, in seconds
+        columns:
+          - case
+          - the app sends
+          - the browser gets
+          - stuck where
+        highlight:
+          - stuck where
+        rows:
+          - cells:
+              - everything is fine
+              - '0.4'
+              - '0.45'
+              - nowhere
+          - cells:
+              - the proxy collects
+              - '0.4'
+              - '6.1'
+              - between app and browser
+          - cells:
+              - a blocking call
+              - nothing
+              - 504 after 60
+              - in the app
 analogy:
-  text: |-
-    A late parcel. Before you complain to the courier, check when the warehouse handed it over. If it left the warehouse late, a faster courier won't help.
-  breaks: |-
-    A parcel gets scanned at every depot for free. A stream gets no scans: you add your own timing at each end, and clocks on different machines can disagree, so compare times taken on the same machine where you can.
-
+  text: A parcel arrives late. Before you complain to the delivery service, ask the shop when it sent the parcel. If the shop sent it late, a faster delivery service doesn't help.
+  breaks: A parcel is scanned at every station. For a stream, you must measure the times yourself. The clocks of two computers can be different, so measure on the same computer if possible.
 example:
   text: |-
-    Once the measurement points at nginx, change one route, not the whole server. The `X-Accel-Buffering` response header does that: with `no`, nginx turns buffering off for that response alone.
+    The measurement shows that nginx collects the lines. Then change only this one route and not the whole server.
 
-    In FastAPI you set it on the `StreamingResponse`. Other routes keep the default buffering.
+    For this, the app sends the header `X-Accel-Buffering: no`. nginx then forwards this one answer immediately. In FastAPI, you write it into the `StreamingResponse`. All other routes work as before.
   figure:
     kind: code
-    alt: "A FastAPI route that returns a StreamingResponse of log lines with the header X-Accel-Buffering set to no. A test client call shows status 200, the header value no, and three lines."
-    caption: "Real result from FastAPI 0.168.1 (Starlette 1.10.0) via TestClient, 16 Dec 2026, in a scratch venv. nginx itself was not run."
+    alt: A FastAPI route that returns a StreamingResponse of log lines with the header X-Accel-Buffering set to no. A test client call shows status 200, the header value no, and three lines.
+    caption: 'Real result of FastAPI 0.168.1 on 16 Dec 2026: status 200, the header with the value no, and the three lines. nginx was not part of this test.'
     lang: python
     code: |-
       async def lines():
@@ -68,116 +83,116 @@ example:
           )
 
       # 200 no 'step 0 done\nstep 1 done\nstep 2 done\n'
-
 visual:
-  intro: "Follow the build log's chunks from the app to the browser, and see where the gap opens."
+  intro: Follow the lines from the app to the browser. Watch where the delay starts.
   figure:
     kind: flow
-    alt: "The app sends a log line every half second to nginx. With proxy_buffering on, nginx reads the lines into its buffers. The browser receives them later, in bursts."
-    caption: "The app sends on time. The gap opens inside the proxy."
+    alt: The app sends a line every 0.5 seconds, on time. nginx collects the lines because proxy_buffering is on. The browser gets them late, in blocks.
+    caption: The app sends on time. The delay starts in the proxy.
     motion: dashes
     nodes:
-    - {id: app, label: App, sub: "a line every 0.5 s"}
-    - {id: proxy, label: nginx, sub: proxy_buffering on, accent: true}
-    - {id: browser, label: Browser, sub: lines in bursts}
+      - id: app
+        label: App
+        sub: 1 line every 0.5 s
+      - id: proxy
+        label: nginx
+        sub: collects the lines
+        accent: true
+      - id: browser
+        label: Browser
+        sub: gets blocks
     edges:
-    - {from: app, to: proxy, label: on time}
-    - {from: proxy, to: browser, label: late}
+      - from: app
+        to: proxy
+        label: on time
+      - from: proxy
+        to: browser
+        label: late
   predict:
-  - prompt: "The app logs its first chunk at 0.4 s. The browser shows nothing until 6.1 s, then several lines at once. Where is the stream held?"
-    choices:
-    - In the app, because the app is always the slow part
-    - Between the app and the browser, most likely in the proxy
-    - In the browser, because it renders slowly
-    answer: 1
-    reveal: "The app sent on time, so the time was lost after it. With `proxy_buffering` on by default, nginx reads the reply into buffers instead of passing each piece on as it arrives."
-  - prompt: "A stream sends one chunk every 20 seconds for 5 minutes. nginx keeps `proxy_read_timeout` at 60 s. Does nginx close the connection?"
-    choices:
-    - Yes, after 60 seconds, because the response takes 5 minutes
-    - No, because no gap between two chunks reaches 60 seconds
-    - Yes, unless buffering is off
-    answer: 1
-    reveal: "nginx documents that the read timeout applies between two successive reads, not to the whole response. A stream that sends something more often than every 60 seconds stays open."
-
+    - prompt: The app sends its first line after 0.4 seconds. The browser shows nothing until 6.1 seconds, and then several lines at once. Where does the stream get stuck?
+      choices:
+        - In the app, because the app is always the slowest part
+        - Between the app and the browser, most likely in the proxy
+        - In the browser, because it is slow
+      answer: 1
+      reveal: The app was on time, so the delay is after it. nginx collects lines by default, so it is the most likely reason.
+    - prompt: A stream sends something every 20 seconds, for 5 minutes in total. In nginx, `proxy_read_timeout` is 60 seconds. Does nginx close the connection?
+      choices:
+        - Yes, after 60 seconds, because the answer takes 5 minutes
+        - No, because there are never 60 seconds without data
+        - Yes, except if buffering is off
+      answer: 1
+      reveal: The 60 seconds are the maximum time between two parts of the answer and not for the whole answer. Here, there are only 20 seconds between them.
 real_life:
-  use: |-
-    Log viewers, chat replies and live dashboards stream through proxies. Teams that measure first change one header on one route, or fix one call in the app, instead of raising timeouts across the server.
+  use: Chats, logs and live data often go through a proxy. If you measure first, you usually change only one header or one call. If you guess, you change many settings, and nobody knows later why.
   story:
     label: illustrative
     text: |-
-      A team moved its build log viewer behind a new nginx. Lines started arriving in bursts, and the first proposal was to raise every proxy timeout.
+      A team put a new nginx in front of its page with logs. After this, the lines arrived in blocks. The first idea was to increase all waiting times.
 
-      One engineer timed the first line at both ends. The app sent it at 0.3 seconds; the browser saw it at 5. Setting `X-Accel-Buffering: no` on the log route fixed it, and no timeout changed.
-
-engineer_note: Time the first chunk where it leaves the app and where it reaches the client before you touch any setting. A late app needs an app fix; a late client with an on-time app points at a hop in between.
-
+      One developer measured the first line. The app sent it after 0.3 seconds, and the browser got it after 5 seconds. With `X-Accel-Buffering: no` for this route, the problem was solved, and no waiting time was changed.
+engineer_note: First measure when the app sends the first line and when the client gets it. If the app is late, change the app, and if not, look at what is between them.
 checks:
-- prompt: "The app logs its first chunk at 0.3 s. Users get the whole reply at once after 8 s. Which change matches that measurement?"
-  choices:
-  - "Set `X-Accel-Buffering: no` on that route's response"
-  - Raise `proxy_read_timeout` to 300 s
-  - Switch the app to an async SDK client
-  answer: 0
-  explanation: "The app sent on time, so the app's code and the read timeout aren't the problem. The reply was held after the app, and nginx buffering is the usual holder. The header turns buffering off for that one response."
-- prompt: "The app's route is still waiting on a call 70 s in, so it has sent nothing, and nginx's `proxy_read_timeout` is 60 s. Users see a 504. Which change matches?"
-  choices:
-  - Turn off proxy buffering, so chunks pass through
-  - Find and fix what the app is waiting on before its first chunk
-  - Add a CDN in front of nginx
-  answer: 1
-  explanation: "nginx had nothing to buffer or pass on: the app hadn't sent a chunk. Turning buffering off can't speed up a chunk that doesn't exist yet. The fix is inside the app, such as a blocking call from the previous lesson."
-
+  - prompt: The app sends its first line after 0.3 seconds. The users get the whole answer at once after 8 seconds. Which change is right?
+    choices:
+      - 'Set `X-Accel-Buffering: no` for this route'
+      - Increase `proxy_read_timeout` to 300 seconds
+      - Use an async library in the app
+    answer: 0
+    explanation: The app is on time, so the delay is after it. The header tells nginx to forward this answer immediately. A longer waiting time changes nothing.
+  - prompt: The app has been waiting for a call for 70 seconds and has sent nothing. nginx waits at most 60 seconds, and the users see a 504. Which change is right?
+    choices:
+      - Switch off the buffering, so that the lines are forwarded
+      - Find out what the app is waiting for
+      - Put another server in front of nginx
+    answer: 1
+    explanation: nginx has nothing that it could forward. So look in the app for the call that takes so long, as in the last lesson.
 deck:
-- level: core
-  question: A stream arrives late or in bursts. How do you find the cause?
-  weak: Turn off buffering and raise the timeouts everywhere.
-  s15: "Time the first chunk where it leaves the app and where it reaches the client. A late app means an app fix; an on-time app and a late client mean a hop in between is holding it."
-  s45: |-
-    Streams cross several hops, and each can hold chunks for a different reason. Measure the first chunk at the app and at the client. If the app is late, look inside it, for example for a blocking call on the event loop. If the app is on time and the client is late, look at the hops between: nginx buffers proxied responses by default. Then change only what the measurement points to, such as `X-Accel-Buffering: no` on one route. Changing settings first hides the cause and slows unrelated routes.
-  followup:
-    question: Why prefer the response header over turning proxy_buffering off for the server?
-    answer: The header changes only the streaming route. Other routes keep buffering, which nginx turns on by default.
-- level: why
-  question: Why doesn't a long stream hit proxy_read_timeout?
-  weak: Streams are exempt from timeouts.
-  s15: "nginx applies the read timeout between two successive reads, not to the whole response. A stream that sends something more often than the timeout stays open."
-  s45: |-
-    The nginx docs say `proxy_read_timeout` is set only between two successive read operations, not for the transmission of the whole response. So a five-minute stream that sends a chunk every 20 seconds never trips a 60-second timeout. What trips it is a long silence between reads, most often before the app sends anything. Then the proxy has no response to pass on, which MDN describes as a 504: a proxy that did not get a response in time. In the middle of a stream, nginx just closes the connection, so the reply ends early.
-  followup:
-    question: How can a slow but healthy stream avoid the timeout?
-    answer: Send something before the gap reaches the timeout, such as an early progress line, so each read happens in time.
-- level: tradeoff
-  question: Should you turn off proxy buffering for all routes?
-  weak: Yes, buffering only slows things down.
-  s15: "No. Turn it off only on routes that stream, with `X-Accel-Buffering: no`. Other routes keep nginx's default buffering."
-  s45: |-
-    With buffering on, nginx reads the whole reply from the app as soon as possible into its buffers. With it off, nginx passes each piece on as it arrives, which is what a live stream needs. The nginx docs let one response choose with the `X-Accel-Buffering` header, so a streaming route can opt out while every other route keeps the default. Turning it off for the whole server changes routes you didn't measure.
-  followup:
-    question: What is the first sign that a proxy is buffering a stream?
-    answer: The app's log shows chunks sent on time, but the client gets them late and several at once.
-
+  - level: core
+    question: A stream arrives late or in bursts. How do you find the cause?
+    weak: Turn off buffering and raise the timeouts everywhere.
+    s15: Time the first chunk where it leaves the app and where it reaches the client. A late app means an app fix; an on-time app and a late client mean a hop in between is holding it.
+    s45: 'Streams cross several hops, and each can hold chunks for a different reason. Measure the first chunk at the app and at the client. If the app is late, look inside it, for example for a blocking call on the event loop. If the app is on time and the client is late, look at the hops between: nginx buffers proxied responses by default. Then change only what the measurement points to, such as `X-Accel-Buffering: no` on one route. Changing settings first hides the cause and slows unrelated routes.'
+    followup:
+      question: Why prefer the response header over turning proxy_buffering off for the server?
+      answer: The header changes only the streaming route. Other routes keep buffering, which nginx turns on by default.
+  - level: why
+    question: Why doesn't a long stream hit proxy_read_timeout?
+    weak: Streams are exempt from timeouts.
+    s15: nginx applies the read timeout between two successive reads, not to the whole response. A stream that sends something more often than the timeout stays open.
+    s45: 'The nginx docs say `proxy_read_timeout` is set only between two successive read operations, not for the transmission of the whole response. So a five-minute stream that sends a chunk every 20 seconds never trips a 60-second timeout. What trips it is a long silence between reads, most often before the app sends anything. Then the proxy has no response to pass on, which MDN describes as a 504: a proxy that did not get a response in time. In the middle of a stream, nginx just closes the connection, so the reply ends early.'
+    followup:
+      question: How can a slow but healthy stream avoid the timeout?
+      answer: Send something before the gap reaches the timeout, such as an early progress line, so each read happens in time.
+  - level: tradeoff
+    question: Should you turn off proxy buffering for all routes?
+    weak: Yes, buffering only slows things down.
+    s15: 'No. Turn it off only on routes that stream, with `X-Accel-Buffering: no`. Other routes keep nginx''s default buffering.'
+    s45: With buffering on, nginx reads the whole reply from the app as soon as possible into its buffers. With it off, nginx passes each piece on as it arrives, which is what a live stream needs. The nginx docs let one response choose with the `X-Accel-Buffering` header, so a streaming route can opt out while every other route keeps the default. Turning it off for the whole server changes routes you didn't measure.
+    followup:
+      question: What is the first sign that a proxy is buffering a stream?
+      answer: The app's log shows chunks sent on time, but the client gets them late and several at once.
 resources:
-- title: nginx, "Module ngx_http_proxy_module"
-  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
-  kind: docs
-  level: builder
-  minutes: 20
-- title: MDN, "504 Gateway Timeout"
-  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504
-  kind: docs
-  level: beginner
-  minutes: 5
-
+  - title: nginx, "Module ngx_http_proxy_module"
+    url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+    kind: docs
+    level: builder
+    minutes: 20
+  - title: MDN, "504 Gateway Timeout"
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504
+    kind: docs
+    level: beginner
+    minutes: 5
 format: v3.1
 worked_scenario:
   domain: build log streaming
   story:
     label: illustrative
     text: |-
-      A build log viewer streams each line as the job writes it. After a move behind a new proxy, three teams report three different symptoms.
+      After a change of the proxy, three teams report three different problems with their streams.
 
-      The program below turns each report's two measurements into the place to look.
-  goal: Sort three measured cases into "flows", "held in the app" or "held between app and client".
+      The program uses both measurements to show where to look.
+  goal: Decide for three cases if the stream works, if it gets stuck in the app, or between the app and the client.
   code: |-
     def diagnose(app_first, client_first, budget):
         if app_first is None or app_first > budget:
@@ -198,29 +213,31 @@ worked_scenario:
             found[name] = diagnose(app, client, budget=1.0)
         return found
   walkthrough:
-  - line: 2
-    note: Look at the app first. If its first chunk never left, or left late, nothing downstream can fix it.
-  - line: 4
-    note: Only when the app was on time does the gap to the client matter. A big gap means a hop in between held the chunk.
-  - line: 11
-    note: In the sync call case the app sent nothing, and the client's 60 s is the proxy giving up.
-  - line: 17
-    note: Each case gets its own verdict, so each team changes a different thing.
+    - line: 2
+      note: First look at the app. If it sent nothing or was late, no other setting helps.
+    - line: 4
+      note: The app was on time. If the difference is large, something between them holds the data.
+    - line: 11
+      note: The app sent nothing. The 60 seconds are the moment when the proxy gave up.
+    - line: 17
+      note: Each case gets its own result, so each team changes something else.
 practice_scenario:
   domain: live score feed
   story:
     label: illustrative
     text: |-
-      A live score feed passes through the app, a gateway, a CDN and the browser. A test records when the first update reached each hop.
+      Live results of a match go through the app, a gateway, a CDN (servers near the users) and the browser. A test measures when the first message arrives at each station.
 
-      Find the first hop that held the update for too long.
+      Find the first station that held it for too long.
   task: |-
-    Write `first_held_hop(hops, budget)`. `hops` is a list of `[name, seconds]` in path order: when the first update reached that hop, counted from the start.
+    Write `first_held_hop(hops, budget)`. `hops` is a list of `[name, seconds]`, in the order of the way. `seconds` is the time since the start.
 
-    A hop holds the update when the time since the hop before it is more than `budget`. The first hop's previous time is 0. Return the name of the first hop that holds it, or `"flows"` if none does.
+    A station holds the message if the difference to the station before it is greater than `budget`. For the first station, the time before is 0. Return the name of the first such station, or `"flows"` if there is none.
   function:
     name: first_held_hop
-    params: [hops, budget]
+    params:
+      - hops
+      - budget
   starter: |-
     def first_held_hop(hops, budget):
         for name, seconds in hops:
@@ -228,21 +245,57 @@ practice_scenario:
                 return name
         return "flows"
   tests:
-  - name: everything flows
-    args: [[["app", 0.2], ["gateway", 0.3], ["cdn", 0.4], ["browser", 0.5]], 1.0]
-    expected: flows
-  - name: the gateway buffers
-    args: [[["app", 0.2], ["gateway", 4.0], ["cdn", 4.1], ["browser", 4.2]], 1.0]
-    expected: gateway
-  - name: the app is slow
-    args: [[["app", 3.0], ["gateway", 3.1], ["cdn", 3.2], ["browser", 3.3]], 1.0]
-    expected: app
-  - name: small gaps add up but none is held
-    args: [[["app", 0.6], ["gateway", 1.2], ["cdn", 1.8], ["browser", 2.4]], 1.0]
-    expected: flows
+    - name: everything flows
+      args:
+        - - - app
+            - 0.2
+          - - gateway
+            - 0.3
+          - - cdn
+            - 0.4
+          - - browser
+            - 0.5
+        - 1.0
+      expected: flows
+    - name: the gateway buffers
+      args:
+        - - - app
+            - 0.2
+          - - gateway
+            - 4.0
+          - - cdn
+            - 4.1
+          - - browser
+            - 4.2
+        - 1.0
+      expected: gateway
+    - name: the app is slow
+      args:
+        - - - app
+            - 3.0
+          - - gateway
+            - 3.1
+          - - cdn
+            - 3.2
+          - - browser
+            - 3.3
+        - 1.0
+      expected: app
+    - name: small gaps add up but none is held
+      args:
+        - - - app
+            - 0.6
+          - - gateway
+            - 1.2
+          - - cdn
+            - 1.8
+          - - browser
+            - 2.4
+        - 1.0
+      expected: flows
   hints:
-  - Compare each hop with the hop before it, not with the start. Keep the previous time in a variable.
-  - Start the previous time at 0, and update it after you check each hop.
+    - Keep the time of the last station in a variable, and calculate `seconds - previous`.
+    - Update this variable after each station.
   solution: |-
     def first_held_hop(hops, budget):
         previous = 0
