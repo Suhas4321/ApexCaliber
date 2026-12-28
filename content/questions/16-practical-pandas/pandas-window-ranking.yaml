@@ -5,39 +5,26 @@ brick_layer: 5
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we solve the classic 'Nth Highest Salary per Department' question purely in Python using Pandas without writing custom nested loops?"
-    SQL analytical window functions (`DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC)`) have a direct, high-performance
-    equivalent in Pandas: `df.groupby('dept')['salary'].rank(method='dense', ascending=False)`.
-  brute_force: >-
-    Looping through departments, converting salaries into sets to eliminate duplicates, sorting, finding the second element,
-    and running another loop to find which employees match that salary.
+  problem_it_solves: "Who has the second highest salary in each department, if two people share the highest one? `rank` with `method='dense'` gives equal salaries the same place and leaves out no place after them."
+  brute_force: "For each department, collect the different salaries, sort them and take the second one. Then use another loop to find the people who earn it. This is correct, but it needs several loops."
   brute_force_complexity: O(D * N log N) manual Python loops and sets.
-  key_insight: >-
-    `method='dense'` assigns consecutive integer ranks without gaps when values tie.
-    For example, if salaries are `[120k, 120k, 95k]`, standard `rank(method='min')` assigns ranks `[1, 1, 3]`, completely skipping rank 2!
-    `method='dense'` assigns ranks `[1, 1, 2]`, correctly identifying 95k as the 2nd highest salary.
+  key_insight: "For the salaries 120, 120 and 95, `method='min'` gives the places 1, 1, 3, so nobody has place 2. `method='dense'` gives 1, 1, 2, so 95 is the second highest salary. `groupby` before `rank` starts the places again in every department."
   real_world: >-
     Payroll analytics, identifying top-performing sales regions, and calculating tier-2 latency percentiles across microservices.
 
 statement:
   clean: |
-    Implement department-level rank filtering using dense rank window:
-    `get_second_highest_salaries(employees: list[dict]) -> list[dict]`.
-    
-    Given a list of employee records with keys:
-    `emp_id` (int), `name` (str), `department` (str), and `salary` (int).
-    
-    Requirements:
-    1. If `employees` is empty, return `[]`.
-    2. Convert `employees` into a `pandas.DataFrame`.
-    3. Calculate the dense rank of `salary` within each `department` in descending order:
-       `df["rank"] = df.groupby("department")["salary"].rank(method="dense", ascending=False)`.
-    4. Filter for employees who have `rank == 2` (the 2nd highest salary in their department).
-       If a department has no 2nd highest salary (e.g. only 1 distinct salary exists), that department produces no output rows.
-    5. Project columns: `["department", "name", "salary"]`.
-    6. Sort the final DataFrame by `department` ascending, then `salary` descending, then `name` ascending.
-    7. Return the result as a list of dictionaries via `.to_dict(orient='records')`.
+    Write `get_second_highest_salaries(employees: list[dict]) -> list[dict]`. It finds the people with the second highest salary in each department. Use a **dense rank** (equal values get the same place, and no place is left out after them).
+
+    Each record has the keys `emp_id` (int), `name` (str), `department` (str) and `salary` (int).
+
+    - If `employees` is empty, return `[]`. Otherwise, create a `pandas.DataFrame`.
+    - "Calculate the place of each salary inside its department, highest first: `df.groupby(\"department\")[\"salary\"].rank(method=\"dense\", ascending=False)`."
+    - Keep only the rows with place 2. If everybody in a department earns the same, no row of this department is in the result.
+    - Take the columns `["department", "name", "salary"]`.
+    - Sort by `department`, and then by `name`.
+
+    Return a list of dictionaries with `.to_dict(orient='records')`.
   oa_story: |
     **Drizz Compensation Analytics — Department Benchmarks**
     
@@ -46,14 +33,14 @@ statement:
     the next distinct salary tier must still be correctly recognized as Rank 2.
     
     Implement this analytical calculation using vectorized Pandas window ranking.
-  trigger_keywords: ["dense rank window", "get_second_highest_salaries", "employees"]
+  trigger_keywords: [dense rank, "get_second_highest_salaries", "employees"]
   examples:
     - input: "employees = [{'emp_id': 1, 'name': 'Alice', 'department': 'Eng', 'salary': 100}, {'emp_id': 2, 'name': 'Bob', 'department': 'Eng', 'salary': 90}]"
       output: "[{'department': 'Eng', 'name': 'Bob', 'salary': 90}]"
-      explanation: "Bob has rank 2 in Eng with salary 90."
+      explanation: "In Eng, 100 has place 1 and 90 has place 2, so Bob is in the result."
     - input: "employees = [{'emp_id': 1, 'name': 'A', 'department': 'HR', 'salary': 50}]"
       output: "[]"
-      explanation: "Only 1 salary exists, so no rank 2 employee."
+      explanation: "HR has only one salary, so there is no place 2."
   constraints:
     - "employees contains between 0 and 20,000 items"
     - "salary is a positive integer"
@@ -209,9 +196,9 @@ drills:
     hint: "Use `df.loc[df['rank'] == 2]`."
 
 hints:
-  - "If `employees` is empty, return `[]`."
-  - "Compute dense rank: `df['rank'] = df.groupby('department')['salary'].rank(method='dense', ascending=False)`."
-  - "Filter with `df.loc[df['rank'] == 2]`, project `['department', 'name', 'salary']`, and sort by `['department', 'salary', 'name']` with `ascending=[True, False, True]`."
+  - "Two people share the highest salary. Which place must the next salary get, 2 or 3?"
+  - "Use `rank` with `method='dense'` and `ascending=False`, and write `groupby('department')` before it."
+  - "Select the rows with `df.loc[df['rank'] == 2]`, take the three columns, and use `sort_values`."
 
 solution:
   code: |
@@ -241,12 +228,11 @@ solution:
 
             return sorted_df.to_dict(orient="records")
   explanation: |
-    We utilize Pandas's `.groupby('department')['salary'].rank(method='dense', ascending=False)`.
-    Because `method='dense'` does not leave gaps after tied values, any salary that is immediately below
-    the department's top salary receives `rank == 2`.
-    
-    Filtering by `rank == 2` isolates the target employees across all departments simultaneously.
-    Sorting with `ascending=[True, False, True]` produces deterministic, ordered results.
+    `groupby("department")` makes sure that the places start again at 1 in every department. `ascending=False` gives place 1 to the highest salary.
+
+    With `method="dense"`, equal salaries get the same place, and the next salary gets the next number. So place 2 is always the second highest salary, if there is one.
+
+    The mask `df["rank"] == 2` selects these rows. If several people earn this salary, all of them are in the result, sorted by name.
   time: O(N log N) dominated by sorting
   space: O(N) for DataFrame memory
 

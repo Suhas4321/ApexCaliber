@@ -4,29 +4,31 @@ citadel_id: python_data
 brick_layer: 4
 runner_type: python_practical
 concept:
-  problem_it_solves: Why do average response times hide critical production service slowdowns? In LLM inference serving, 95%
-    of queries may complete in 200ms while the slowest 5% stall for 12 seconds due to queue queuing and model timeouts. Mean
-    metrics completely mask this tail latency. Production telemetry analysis requires calculating the 95th percentile (P95)
-    latency per model provider using Pandas relational joins and group-by quantiles.
-  brute_force: Writing custom Python nested loops with sorting to manually compute quantiles across disparate relational lists.
+  problem_it_solves: "The mean duration looks good, but some users wait very long. The mean hides this. The 95th percentile (P95) shows it: 95 percent of the requests are not slower than this value."
+  brute_force: "Loop over all requests, search for the model of each one, collect the durations in lists, sort them, and calculate the percentile yourself. This is a lot of code, and it is easy to make a mistake."
   brute_force_complexity: High memory consumption and slow non-vectorized Python execution.
-  key_insight: Combining pd.merge with groupby(['model_name', 'provider']) and quantile(0.95) computes per-model
-    percentiles without hand-written loops. The built-in groupby(...)['latency_ms'].quantile(0.95) runs in compiled
-    code; .apply(func), as in the reference solution, calls a Python function once per group, which is fine for
-    about 100 models.
+  key_insight: "First join the tables, so that each request has the name of its model. Then one group per model is enough for all three results. `quantile(0.95)` calculates the P95. If it lies between two values, pandas calculates a value between them."
   real_world: Datadog APM metrics, Langfuse LLM observability dashboards, and Arize AI model monitoring.
 statement:
-  clean: "Implement Pandas relational merge and group-by percentile latency aggregation:\n`compute_model_p95_latencies(self,\
-    \ requests_data: list[dict], models_data: list[dict]) -> list[dict]`.\n\nInputs:\n- `requests_data`: list of inference\
-    \ request records:\n  `[{'request_id': str, 'model_id': str, 'latency_ms': float}, ...]`\n- `models_data`: list of model\
-    \ metadata records:\n  `[{'model_id': str, 'model_name': str, 'provider': str}, ...]`\n\nAnalytics Workflow:\n1. If either\
-    \ `requests_data` or `models_data` is empty, return `[]`.\n2. Convert records into Pandas DataFrames `req_df` and `mod_df`.\n\
-    3. Perform an inner merge on `'model_id'`. If merged result is empty, return `[]`.\n4. Group by `['model_name', 'provider']`.\n\
-    5. Aggregate metrics for each group:\n   - `'request_count'`: total request count (`int`)\n   - `'p95_latency'`: 95th\
-    \ percentile of `latency_ms` using `quantile(0.95)`, rounded to 2 decimal places (`float`)\n   - `'mean_latency'`: average\
-    \ of `latency_ms`, rounded to 2 decimal places (`float`)\n6. Sort result DataFrame:\n   - Primary: `'p95_latency'` descending\n\
-    \   - Secondary (tie-breaker): `'model_name'` alphabetically ascending\n7. Return records as list of dicts:\n   `[{'model_name':\
-    \ ..., 'provider': ..., 'request_count': ..., 'p95_latency': ..., 'mean_latency': ...}, ...]`."
+  clean: |
+    Write `compute_model_p95_latencies(self, requests_data: list[dict], models_data: list[dict]) -> list[dict]`. It calculates for each AI model how long its requests take, with pandas.
+
+    **P95 latency** means the 95th **percentile** of the duration: 95 percent of the requests are not slower than this value.
+
+    - "Each entry of `requests_data` is one request: `{'request_id': str, 'model_id': str, 'latency_ms': float}`."
+    - "Each entry of `models_data` is one model: `{'model_id': str, 'model_name': str, 'provider': str}`."
+
+    Work in this order:
+
+    - If one of the lists is empty, return `[]`.
+    - Create two DataFrames, and join them with an inner **merge** on `'model_id'`. Only requests with a known model stay. If no row is left, return `[]`.
+    - "Group by `['model_name', 'provider']`, and calculate for each group:"
+      - "`'request_count'`: the number of requests (int)"
+      - "`'p95_latency'`: `quantile(0.95)` of `latency_ms`, rounded to 2 decimal places"
+      - "`'mean_latency'`: the mean of `latency_ms`, rounded to 2 decimal places"
+    - Sort by `'p95_latency'`, highest first. If two are equal, sort by `'model_name'` alphabetically.
+
+    Return a list of dictionaries with the keys `'model_name'`, `'provider'`, `'request_count'`, `'p95_latency'` and `'mean_latency'`.
   oa_story: '**Drizz Vision AI — Mobile Farm Inference Latency Analytics**
 
 
@@ -38,7 +40,7 @@ statement:
     engineer wrote a Pandas pipeline to merge request telemetry with model metadata and calculate P95 latencies. Implement
     this analytical pipeline.'
   trigger_keywords:
-  - Pandas relational merge and group-by percentile latency aggregation
+  - P95 latency
   - compute_model_p95_latencies
   - requests_data
   examples:
@@ -47,7 +49,7 @@ statement:
       ''provider'': ''Anthropic''}]'
     output: '[{''model_name'': ''Claude-Sonnet'', ''provider'': ''Anthropic'', ''request_count'': 2, ''p95_latency'': 243.5,
       ''mean_latency'': 185.0}]'
-    explanation: Calculates 2 requests, 95th percentile 243.5ms, and mean 185.0ms.
+    explanation: "The durations are 120 and 250. The mean is (120 + 250) / 2 = 185. The P95 is 95 percent of the way from 120 to 250: 120 + 0.95 * 130 = 243.5."
   constraints:
   - 0 <= len(requests_data) <= 10^4
   - 0 <= len(models_data) <= 100
@@ -231,9 +233,9 @@ drills:
     records\")\n"
   hint: Sort by p95_latency desc, model_name asc.
 hints:
-- Check for empty inputs and return [] immediately.
-- Convert to DataFrames and merge on 'model_id'.
-- Group by ['model_name', 'provider'] and compute count, quantile(0.95), and mean.
+  - "The names of the models are in another table. What do you have to do before you can group by the name?"
+  - "Use `pd.merge(req_df, mod_df, on='model_id', how='inner')`. Then group by `['model_name', 'provider']`."
+  - "For each group, you need `len(group)`, `group['latency_ms'].quantile(0.95)` and `group['latency_ms'].mean()`. Then sort with `ascending=[False, True]`."
 solution:
   code: "import pandas as pd\n\nclass Solution:\n    def compute_model_p95_latencies(self, requests_data: list[dict], models_data:\
     \ list[dict]) -> list[dict]:\n        if not requests_data or not models_data:\n            return []\n            \n\
@@ -247,8 +249,12 @@ solution:
     \                \"model_name\": str(row[\"model_name\"]),\n                \"provider\": str(row[\"provider\"]),\n  \
     \              \"request_count\": int(row[\"request_count\"]),\n                \"p95_latency\": float(row[\"p95_latency\"\
     ]),\n                \"mean_latency\": float(row[\"mean_latency\"]),\n            })\n        return result\n"
-  explanation: Merges request telemetry with metadata in Pandas, grouping by model and provider to compute statistical tail
-    latency percentiles.
+  explanation: |
+    `pd.merge` connects each request with its model. Requests with an unknown `model_id` disappear, because the merge is `inner`.
+
+    `agg_stats` gets the rows of one group and returns the number of requests, the P95 and the mean. `apply` calls it once per group.
+
+    After sorting, the last loop turns each row into a dictionary. `int(...)` and `float(...)` convert the pandas values into normal Python numbers.
   time: O(N + M + G log G) where N is requests, M is models, and G is grouped models
   space: O(N + M) for dataframes and grouped aggregations
 pitch_script: '**(Clarify)** "We need to analyze AI inference request telemetry by merging it with model metadata and calculating

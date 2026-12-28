@@ -5,40 +5,28 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we generate an aggregated A/B testing benchmark leaderboard across multiple LLMs from 500,000 raw API execution logs?"
-    Writing manual nested dictionaries with sums and counts in pure Python is verbose and slow.
-    Pandas's Split-Apply-Combine pattern (`df.groupby().agg()`) vectorizes multi-metric reductions across categories simultaneously.
-  brute_force: >-
-    Looping over all rows, using a `defaultdict(list)` to store latencies and success booleans per model,
-    then running secondary loops to compute means and rates.
+  problem_it_solves: "You have thousands of test results and want one row per AI model: how many tests, how fast, how often successful. pandas divides the table into groups and calculates all of this in one step."
+  brute_force: "Loop over all rows, collect the values of each model in a dictionary of lists, and calculate the mean and the rate in a second loop. This is correct, but it is longer and slower."
   brute_force_complexity: O(N) operations, but multiple intermediate list allocations and high memory churn.
-  key_insight: >-
-    `.groupby('model').agg(...)` splits the underlying columnar index into group buckets, applies C-optimized reduction kernels
-    (`count`, `mean`, `quantile`), and recombines the results into a unified summary DataFrame.
-    Boolean columns cast to integers (`df['success'].astype(int)`) allow computing percentage success rates via a simple mean.
+  key_insight: "`True` counts as 1 and `False` as 0. So the mean of this column is the share of successful tests. If you multiply by 100 first, the mean is the percentage. Then `agg` can calculate all three results together."
   real_world: >-
     Generating model performance leaderboards (prompt evals and Drizz test metrics), cloud service SLA tracking, and financial risk dashboards.
 
 statement:
   clean: |
-    Implement an automated model performance aggregator using split-apply-combine agg:
-    `compute_model_leaderboard(records: list[dict]) -> list[dict]`.
-    
-    Given a list of LLM test execution logs where each dictionary contains:
-    `model` (str), `latency_ms` (float), and `success` (bool).
-    
-    Aggregation requirements:
-    1. If `records` is empty, return `[]`.
-    2. Convert `records` into a `pandas.DataFrame`.
-    3. Group rows by `model` and compute the following metrics for each model:
-       - `run_count`: total number of test runs for this model (int).
-       - `avg_latency`: arithmetic mean of `latency_ms`, rounded to 1 decimal place (float).
-       - `success_rate`: percentage of runs where `success == True` (i.e. `mean(success) * 100`), rounded to 1 decimal place (float).
-    4. Sort the summary DataFrame:
-       - Primarily by `success_rate` in **descending** order (higher reliability first).
-       - Secondarily by `avg_latency` in **ascending** order (faster speed first on ties).
-    5. Return the resulting leaderboard as a list of dictionaries with keys `model`, `run_count`, `avg_latency`, and `success_rate`.
+    Write `compute_model_leaderboard(records: list[dict]) -> list[dict]`. It compares AI models by their test results, with one row per model. Use `groupby` and `agg` (**split-apply-combine**: divide the table into groups, calculate for each group, and put the results together).
+
+    Each record has the keys `model` (str), `latency_ms` (float, the duration of the answer) and `success` (bool).
+
+    If `records` is empty, return `[]`. Otherwise, calculate for each model:
+
+    - "`run_count`: the number of its tests (int)"
+    - "`avg_latency`: the mean (average) of `latency_ms`, rounded to 1 decimal place"
+    - "`success_rate`: the percentage of tests with `success == True`, rounded to 1 decimal place"
+
+    Sort by `success_rate`, highest first. If two models have the same rate, the one with the lower `avg_latency` comes first.
+
+    Return a list of dictionaries with the keys `model`, `run_count`, `avg_latency` and `success_rate`.
   oa_story: |
     **LLM Eval Platform — Model Leaderboard Rollup**
     
@@ -47,11 +35,11 @@ statement:
     team requires a unified leaderboard sorting candidate models by highest success rate and lowest latency.
     
     Build a vectorized Pandas aggregation pipeline that computes group metrics and outputs the sorted leaderboard.
-  trigger_keywords: ["split-apply-combine agg", "compute_model_leaderboard", "records"]
+  trigger_keywords: [split-apply-combine, "compute_model_leaderboard", "records"]
   examples:
     - input: "records = [{'model': 'gpt-4o', 'latency_ms': 200, 'success': True}, {'model': 'gpt-4o', 'latency_ms': 300, 'success': False}]"
       output: "[{'model': 'gpt-4o', 'run_count': 2, 'avg_latency': 250.0, 'success_rate': 50.0}]"
-      explanation: "Computes count 2, mean latency 250.0, and 50.0% success rate."
+      explanation: "There are 2 tests. The mean latency is (200 + 300) / 2 = 250. One of 2 tests was successful: 1 / 2 * 100 = 50 percent."
   constraints:
     - "records contains between 0 and 20,000 items"
     - "latency_ms is a positive float"
@@ -211,9 +199,9 @@ drills:
     hint: "Use `df.sort_values(by=['score', 'id'], ascending=[False, True])`."
 
 hints:
-  - "If `records` is empty, return `[]`."
-  - "Add a helper column `success_int = df['success'].astype(int) * 100`."
-  - "Group by `model` and call `.agg(run_count=('latency_ms', 'count'), avg_latency=('latency_ms', 'mean'), success_rate=('success_int', 'mean'))`."
+  - "What is one row of the result? This tells you by which column you have to group."
+  - "Create a column with `df['success'].astype(int) * 100`. It contains 100 for a success and 0 for a failure. What is its mean?"
+  - "Use `.agg(run_count=('latency_ms', 'count'), ...)`, where each entry is the new name, the old column and the calculation. Then call `reset_index()`, round, and sort with `ascending=[False, True]`."
 
 solution:
   code: |
@@ -245,12 +233,11 @@ solution:
 
             return sorted_df.to_dict(orient="records")
   explanation: |
-    We convert the `success` boolean series to float percentages (`0.0` or `100.0`).
-    Using named aggregation inside `.groupby('model').agg(...)` calculates the sample count,
-    mean latency, and success percentage in a single vectorized pass.
-    
-    Rounding normalizes decimal precision, and `sort_values` organizes models by highest reliability
-    and lowest latency.
+    The new column `success_val` contains 100.0 for each successful test and 0.0 for each failed one. So its mean is the success rate in percent.
+
+    `groupby("model").agg(...)` calculates the number of rows, the mean latency and the success rate for each model. `reset_index()` turns the model back into a normal column.
+
+    `sort_values` gets two columns. `ascending=[False, True]` means: the highest rate first, and for equal rates, the lowest latency first.
   time: O(N log K) where N is records and K is distinct models
   space: O(N) for DataFrame structures
 

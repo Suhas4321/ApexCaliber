@@ -5,33 +5,21 @@ brick_layer: 1
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we feed complex, deeply nested JSON API payloads from third-party services into relational tables, Pandas DataFrames, or parquet files?"
-    Hierarchical JSON contains arbitrarily nested sub-dictionaries and lists. Flattening unwraps nested structures into a flat,
-    one-level dictionary using composite dot-separated keys (e.g. `client.device.os: 'iOS'`).
-  brute_force: >-
-    Writing dozens of hardcoded nested dictionary gets: `val = data.get('a', {}).get('b', {}).get('c')`.
-    Any slight variation in schema throws `AttributeError` or produces incomplete columns.
+  problem_it_solves: "JSON data often has dictionaries inside dictionaries, but a table has only simple columns. Flattening gives each value one long name, such as `client.device.os`, so that it can become a column."
+  brute_force: "Write one line for each value that you expect, such as `data.get('a', {}).get('b')`. If the data gets a new key or a new level, the value is missing in your result."
   brute_force_complexity: O(N) operations, but brittle manual extraction code.
-  key_insight: >-
-    Recursively traverse the dictionary with a running prefix path. When the value is another dictionary,
-    recurse with `f"{prefix}.{key}"`. When the value is a primitive (or empty collection), write the compound key
-    to the output dictionary.
+  key_insight: "Use recursion (a function that calls itself). If a value is a dictionary, call the function again and pass the name so far. If not, store the value under its full name. So the function works for any number of levels."
   real_world: >-
     OpenTelemetry trace export, Segment/Snowplow event flattening, and BigQuery JSON column ingestion pipelines.
 
 statement:
   clean: |
-    Implement a hierarchical telemetry flattener to flatten nested json structures:
-    `flatten_telemetry(payload: dict) -> dict`.
-    
-    Given a deeply nested JSON object (dictionary), flatten it so that all values exist in a single flat dictionary.
-    
-    Rules:
-    1. Keys of nested dictionaries must be joined with a period `.` (e.g. `{"meta": {"env": "prod"}}` becomes `{"meta.env": "prod"}`).
-    2. If a dictionary is empty `{}`, it can be omitted from output.
-    3. Primitive values (strings, integers, floats, booleans, and lists) are preserved as terminal values under the flattened key.
-    4. If the input dictionary is empty, return an empty dictionary `{}`.
+    Write `flatten_telemetry(payload: dict) -> dict`. It **flattens nested JSON** (dictionaries inside dictionaries), so that all values are in one dictionary with only one level.
+
+    - "Join the keys of the levels with a period. So `{\"meta\": {\"env\": \"prod\"}}` becomes `{\"meta.env\": \"prod\"}`."
+    - Every value that is not a dictionary stays as it is, for example a string, a number or `True`. A list also stays as one value.
+    - An empty dictionary `{}` doesn't appear in the result.
+    - If `payload` is empty, return `{}`.
   oa_story: |
     **Drizz Telemetry Collector — Log Normalization Engine**
     
@@ -41,14 +29,14 @@ statement:
     flattened into top-level columns.
     
     Implement a robust flattening algorithm that transforms arbitrary hierarchical dictionaries into dot-delimited flat records.
-  trigger_keywords: ["flatten nested json", "flatten_telemetry", "payload"]
+  trigger_keywords: [flattens nested JSON, "flatten_telemetry", "payload"]
   examples:
     - input: "payload = {'device': {'os': 'Android', 'version': 14}, 'status': 'PASS'}"
       output: "{'device.os': 'Android', 'device.version': 14, 'status': 'PASS'}"
-      explanation: "Nested keys under 'device' are flattened using dot notation."
+      explanation: "os and version are inside device, so their names become device.os and device.version. status is already on the first level."
     - input: "payload = {'meta': {'run': {'id': 101, 'agent': {'name': 'BotA'}}}}"
       output: "{'meta.run.id': 101, 'meta.run.agent.name': 'BotA'}"
-      explanation: "Multiple levels of nesting are flattened into compound keys."
+      explanation: "id is two levels down: meta, then run. name is three levels down: meta, run, agent."
   constraints:
     - "payload is a valid JSON dictionary"
     - "nesting depth is between 1 and 10 levels"
@@ -188,9 +176,9 @@ drills:
     hint: "Use dict comprehension with `if not isinstance(v, dict)`."
 
 hints:
-  - "Use a recursive helper `_flatten(current_dict, prefix)`."
-  - "If `isinstance(v, dict)`, recurse with the new prefix `f'{prefix}.{k}' if prefix else k`."
-  - "Otherwise, store `flat_dict[new_prefix] = v`."
+  - "There are two kinds of values: dictionaries and all others. What do you do with each kind?"
+  - "Write a helper function with two parameters: the current dictionary and the name so far, which is called the prefix. `isinstance(v, dict)` checks if a value is a dictionary."
+  - "Create the name with `f\"{prefix}.{k}\" if prefix else k`. For a dictionary, call the helper with this name. For any other value, store `flat[name] = v`. Start with an empty prefix."
 
 solution:
   code: |
@@ -211,10 +199,11 @@ solution:
             _recurse(payload, "")
             return flat
   explanation: |
-    The `_recurse` helper traverses the JSON tree using Depth-First Search.
-    For each key-value pair, it constructs the composite dot-delimited key name.
-    If the value is a nested dictionary, it dives deeper with the new prefix.
-    When a leaf primitive is reached, it assigns the value directly into `flat`.
+    `_recurse` goes through all keys of a dictionary. It creates the full name from the prefix and the key. On the first level, the prefix is empty, so the name is only the key.
+
+    If the value is a dictionary with entries, the function calls itself with the full name as the new prefix. An empty dictionary is skipped.
+
+    Every other value is stored in `flat`. All calls write into the same dictionary, so at the end, it contains all values.
   time: O(N) where N is total nodes in the dictionary
   space: O(D) recursion stack where D is maximum nesting depth
 

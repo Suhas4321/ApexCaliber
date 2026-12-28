@@ -5,41 +5,30 @@ brick_layer: 4
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "What happens when a 50GB telemetry CSV dump contains random corrupted rows, extra commas, or malformed numbers?"
-    Standard parsers crash the entire batch halfway through with `ValueError` or `IndexError`, aborting hours of ETL progress.
-    A resilient streaming CSV pipeline parses records sequentially, casts types safely, and drops malformed records into a dead-letter log.
-  brute_force: >-
-    Using `csv.reader` without defensive schema validation. A single misplaced comma or missing integer field halts the entire pipeline.
+  problem_it_solves: "A large CSV file nearly always has some broken rows. One of them must not stop the whole import. So you check every row before you use it, and skip the ones that don't fit."
+  brute_force: "Split each line and use the values directly. The first row with a missing value or a word in place of a number stops the whole import with an error."
   brute_force_complexity: O(N) operations, but zero error tolerance.
-  key_insight: >-
-    Read the header row first to establish the expected column count and names. For each subsequent row, verify that the column
-    count matches exactly before attempting type casting. Use safe scalar conversion helpers (`try int -> try float -> bool -> str`)
-    so valid rows are ingested cleanly even if corrupted lines are present.
+  key_insight: "The header tells you how many values a row must have. So compare the numbers first, and convert the values only after that. Convert from the strictest type to the loosest: bool, int, float, string. A string always works."
   real_world: >-
     Data warehouse ingestion (Snowflake Snowpipe, BigQuery CSV imports), telemetry log ETL, and Stripe transaction exports.
 
 statement:
   clean: |
-    Implement a fault-tolerant CSV log parser using csv streaming:
-    `ingest_csv_stream(csv_lines: list[str]) -> list[dict]`.
-    
-    Given a list of strings representing lines from an incoming CSV stream:
-    1. The first non-empty line represents the header row containing comma-separated column names.
-       Strip whitespace from each column name.
-    2. If `csv_lines` is empty or contains no valid header, return `[]`.
-    3. For each subsequent line:
-       - Strip leading and trailing whitespace. If the line is empty, skip it.
-       - Split the line by commas `,` and strip whitespace from each value.
-       - If the number of values does NOT match the number of header columns, skip the row as corrupted.
-       - Convert each value to its appropriate Python type:
-         - If value lowercased is `"true"`, cast to `True`.
-         - If value lowercased is `"false"`, cast to `False`.
-         - Otherwise, try casting to `int`.
-         - If that fails, try casting to `float`.
-         - If all numeric casts fail, retain the value as a trimmed `str`.
-       - Create a dictionary mapping header names to the parsed typed values.
-    4. Return the list of valid, typed row dictionaries in order.
+    Write `ingest_csv_stream(csv_lines: list[str]) -> list[dict]`. It reads the lines of a **CSV** file (a table as text, with commas between the values), and it must not stop at a broken row.
+
+    - The first line that is not empty is the **header**. It contains the names of the columns. Remove spaces at both ends of each name.
+    - If there is no header, return `[]`.
+    - Skip empty lines.
+    - Split every other line at the commas, and remove spaces at both ends of each value. In this task, quotes have no special meaning.
+    - If a row doesn't have the same number of values as the header, it is broken, so skip it.
+
+    Convert each value in this order:
+
+    - "`\"true\"` and `\"false\"` become `True` and `False`. Upper and lower case don't matter."
+    - Try `int`. If this fails, try `float`.
+    - If both fail, keep the string.
+
+    Return one dictionary per good row, from the column name to the value, in the same order.
   oa_story: |
     **Drizz Device Farm — Telemetry CSV Ingestion**
     
@@ -48,11 +37,11 @@ statement:
     The daily analytics ingestion job crashed every morning on these truncated lines.
     
     Build a resilient streaming parser that validates row schemas and gracefully filters out corrupted records.
-  trigger_keywords: ["csv streaming", "ingest_csv_stream", "csv_lines"]
+  trigger_keywords: [CSV, "ingest_csv_stream", "csv_lines"]
   examples:
     - input: "csv_lines = ['id, device, latency, success', '101, Pixel 8, 320, true', '102, S23, invalid_line', '103, iPhone 15, 210, false']"
       output: "[{'id': 101, 'device': 'Pixel 8', 'latency': 320, 'success': True}, {'id': 103, 'device': 'iPhone 15', 'latency': 210, 'success': False}]"
-      explanation: "Row 102 has only 3 values instead of 4, so it is filtered out as corrupted."
+      explanation: "The header has 4 names, but the row of 102 has only 3 values, so it is skipped. In the other rows, 101 and 320 become integers, and \"true\" becomes True."
   constraints:
     - "csv_lines contains between 0 and 1000 lines"
     - "column names are non-empty strings"
@@ -215,9 +204,9 @@ drills:
     hint: "Return len(tokens) == expected_len."
 
 hints:
-  - "Find the first non-empty line and split by `,` to establish the header names."
-  - "Write a helper `_cast(val)` that checks bool, then `int()`, then `float()`, else `str`."
-  - "Iterate over remaining lines: split, strip, verify length equals `len(headers)`, and build dictionary."
+  - "What do you have to know about a row before you may use its values?"
+  - "Write a small function that converts one value. Python raises a `ValueError` if `int(v)` is not possible. Catch it and try the next type."
+  - "For each line: `strip()`, skip it if it is empty, `split(\",\")`, compare the length with the header. Then create the dictionary with `zip(headers, parts)`, which gives you each name together with its value."
 
 solution:
   code: |
@@ -269,13 +258,11 @@ solution:
 
             return results
   explanation: |
-    The parser safely isolates header extraction from row parsing.
-    Empty lines are ignored. Each subsequent data line is checked for schema conformance:
-    if a line contains more or fewer columns than the header, it is immediately discarded
-    without throwing an unhandled exception.
-    
-    Valid lines have each token cast to `bool`, `int`, `float`, or `str` before being packaged
-    into a typed row record.
+    The first loop searches for the header, and `data_start` stores where the data begins.
+
+    `_cast` converts one value. It checks for true and false first, then tries `int` and then `float`. If both raise a `ValueError`, it returns the string.
+
+    The second loop skips empty lines and rows with a different number of values than the header. For the others, `zip` connects each column name with its value.
   time: O(N * C) where N is line count and C is column count
   space: O(N * C) for the resulting row dictionaries
 

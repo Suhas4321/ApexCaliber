@@ -4,34 +4,34 @@ citadel_id: python_data
 brick_layer: 4
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Public APIs (Atlassian, Swiggy, Stripe) must enforce strict per-user request quotas (`X` requests per `Y` milliseconds) and support swapping algorithms (`"TOKEN_BUCKET"` for bursty clients vs `"SLIDING_WINDOW"` for strict rolling limits) without rewriting the API gateway.'
-  brute_force: Hardcoding one fixed-window counter (`minute_bucket`) inside gateway middleware—allowing 2x boundary bursts at `:59` and `:00` and locking into one policy.
+  problem_it_solves: "A service allows each user only a certain number of requests in a certain time. There are several ways to count them. With the strategy pattern, you can change the way without changing the rest of the program."
+  brute_force: "Count the requests in each full minute. Then a user can send all requests at the end of one minute and all again at the start of the next. So twice as many requests as allowed arrive in a few seconds."
   brute_force_complexity: Boundary traffic spikes crash downstream DBs and swapping rate-limit policies breaks middleware code.
-  key_insight: Separate algorithm choice via a `RateLimiterStrategy` contract (`allow(user_id, now_ms) -> bool`) with per-user state isolated inside each strategy (`deque` of timestamps for Sliding Window; `(tokens, last_ms)` for Token Bucket).
+  key_insight: "Both classes have the method `allow(user_id, ts_ms)`, so the main code only chooses one of them. The sliding window stores the times of the last requests. The token bucket stores only two numbers per user: the tokens and the time of the last request."
   real_world: Atlassian Code Design Rate Limiter, API Gateway quota middleware, and per-tenant LLM token throttling.
 statement:
   clean: |
-    Implement a Strategy-Pattern Rate Limiter supporting `"SLIDING_WINDOW"` and `"TOKEN_BUCKET"`:
-    `evaluate_requests(self, strategy: str, capacity: int, window_ms: int, requests: list[dict]) -> list[bool]`.
+    Write `evaluate_requests(self, strategy: str, capacity: int, window_ms: int, requests: list[dict]) -> list[bool]`. It is a **rate limiter**: it decides for each request if the user is still allowed to send it.
 
-    Inputs:
-    - `strategy`: `"SLIDING_WINDOW"` or `"TOKEN_BUCKET"`.
-    - `capacity`: max requests / max burst tokens (`capacity >= 1`).
-    - `window_ms`: window duration in milliseconds (`window_ms >= 1`).
-    - `requests`: chronological list of `{"user_id": str, "ts_ms": int}` (`ts_ms` non-decreasing).
+    - "`strategy` is `\"SLIDING_WINDOW\"` or `\"TOKEN_BUCKET\"`."
+    - "`capacity` is the number of allowed requests."
+    - "`window_ms` is the length of the time window in milliseconds."
+    - "`requests` is a list of `{\"user_id\": str, \"ts_ms\": int}`. `ts_ms` is the time of the request, and the times never go down."
 
-    Algorithm Rules (Per `user_id`):
-    1. `"SLIDING_WINDOW"`:
-       - Evict timestamps `t <= ts_ms - window_ms` from the user's `deque`.
-       - Allow (`True`) iff `len(timestamps) < capacity`; if allowed, append `ts_ms`. Else `False`.
-    2. `"TOKEN_BUCKET"`:
-       - Each user starts with `float(capacity)` tokens at their first request timestamp.
-       - Refill rate = `capacity / window_ms` tokens per ms:
-         `tokens = min(float(capacity), tokens + (ts_ms - last_ms) * (capacity / window_ms))`.
-       - Update `last_ms = ts_ms`.
-       - Allow (`True`) iff `tokens >= 1.0 - 1e-9` (then subtract `1.0`); else `False`.
+    Write one class for each **strategy**, both with the same method. Count each user separately.
 
-    Return a `list[bool]` of allow/deny verdicts matching `requests` order.
+    `"SLIDING_WINDOW"` stores the times of the allowed requests:
+
+    - Remove all stored times `t` with `t <= ts_ms - window_ms`. They are too old.
+    - If fewer than `capacity` times are left, allow the request (`True`) and store its time. Otherwise, refuse it (`False`).
+
+    `"TOKEN_BUCKET"` gives each user tokens, and each allowed request costs 1 token:
+
+    - A user starts with `float(capacity)` tokens at their first request.
+    - "Over time, new tokens are added, `capacity / window_ms` per millisecond, but never more than `capacity` in total: `tokens = min(float(capacity), tokens + (ts_ms - last_ms) * (capacity / window_ms))`. Then store the new time, `last_ms = ts_ms`."
+    - If `tokens >= 1.0 - 1e-9`, allow the request and subtract `1.0`. Otherwise, refuse it. `1e-9` is a very small number (0.000000001). It is needed because floats are not always exact.
+
+    Return a list with `True` or `False` for each request, in the same order.
   oa_story: |
     **Atlassian API Gateway — Swappable Rate Limiter Without Boundary Bursts**
 
@@ -45,7 +45,7 @@ statement:
   examples:
   - input: 'strategy = "SLIDING_WINDOW", capacity = 2, window_ms = 1000, requests = [{"user_id": "u1", "ts_ms": 100}, {"user_id": "u1", "ts_ms": 500}, {"user_id": "u1", "ts_ms": 900}, {"user_id": "u1", "ts_ms": 1100}]'
     output: '[True, True, False, True]'
-    explanation: At 900ms, 100 and 500 are still inside (900 - 1000, 900], so 3rd request fails; at 1100ms, 100 expires (100 <= 100), so request passes.
+    explanation: "At 900, the times 100 and 500 are still stored, so 2 of 2 are used and the request is refused. At 1100, all times up to 1100 - 1000 = 100 are removed. Only 500 is left, so the request is allowed."
   constraints:
   - 0 <= len(requests) <= 200
   - 1 <= capacity <= 100
@@ -257,9 +257,9 @@ drills:
             return tokens >= 1.0 - 1e-9
   hint: Use epsilon `1e-9` so exact `0.9999999999` float division refills cleanly.
 hints:
-- Implement `SlidingWindowLimiter` and `TokenBucketLimiter` sharing `.allow(user_id, ts_ms) -> bool`.
-- Track separate per-user state inside `self._users` dict (`deque` for Sliding Window, `[tokens, last_ms]` for Token Bucket).
-- Use `1e-9` epsilon tolerance when checking `tokens >= 1.0` in Token Bucket to prevent float rounding denials.
+  - "What does each strategy have to store about a user? Use a dictionary with the `user_id` as the key."
+  - "Sliding window: use a `deque` (a list from which you can quickly remove the first value). Remove old times from the front while `dq[0] <= ts_ms - window_ms`."
+  - "Token bucket: calculate the new tokens first, and use `min` for the upper limit. Then check `tokens >= 1.0 - 1e-9`. Store the tokens and the time in both cases, also if you refuse the request."
 solution:
   code: |
     from collections import deque
@@ -308,7 +308,12 @@ solution:
                 else TokenBucketLimiter(capacity, window_ms)
             )
             return [limiter.allow(req["user_id"], req["ts_ms"]) for req in requests]
-  explanation: Swaps `SlidingWindowLimiter` and `TokenBucketLimiter` cleanly behind one `.allow(user_id, ts_ms)` Strategy interface.
+  explanation: |
+    Both classes store their data in `self._users`, separately for each user. The main function creates one object and calls `allow` for each request.
+
+    The sliding window first removes the old times from the front of the `deque`. The times are sorted, so the oldest one is always at the front. Then it compares the number of stored times with the capacity.
+
+    The token bucket doesn't need a timer. At each request, it calculates how many tokens were added since the last one. If there is at least 1, it allows the request and subtracts 1.
   time: O(N) amortized over N requests
   space: O(U * C) bounded by active users and capacity
 pitch_script: |

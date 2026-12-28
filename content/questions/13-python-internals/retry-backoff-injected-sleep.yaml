@@ -4,27 +4,36 @@ citadel_id: python_data
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: How do distributed backend systems handle intermittent network hiccups without blocking unit tests for
-    seconds or minutes? An exponential backoff retry decorator retries failed operations with escalating delays (1s, 2s, 4s).
-    Injecting a mock sleep function allows unit tests to execute instantaneously and verify the exact delay sequence deterministically.
-  brute_force: Hardcoding time.sleep() directly inside business logic, making automated unit tests painfully slow and flaky.
+  problem_it_solves: "A program should try again after an error and wait longer each time, for example 1, 2 and 4 seconds. How do you test this without waiting? You pass in the function that waits. In a test, it only writes down the time."
+  brute_force: "Call `time.sleep()` directly in the code. Then every test really waits: with 1, 2 and 4 seconds, one test takes 7 seconds."
   brute_force_complexity: High test execution time with non-deterministic test flakiness.
-  key_insight: Dependency injection of the sleep function makes time-dependent retry policies 100% deterministic and instantaneous
-    to test.
+  key_insight: "The code calls a function that it was given, and doesn't know if this function really waits. In a test, the function only stores the time. So the test runs immediately, and you can check every wait."
   real_world: Tenacity library in Python, Stripe API SDK retries, and AWS boto3 client retry configurations.
 statement:
-  clean: "Implement a deterministic retry decorator with exponential backoff and injected sleep:\n`execute_retry_workflow(self,\
-    \ failures_before_success: int, max_attempts: int, initial_delay: float, backoff_factor: float) -> dict`.\n\nInputs:\n\
-    - `failures_before_success`: number of failures before the target operation succeeds (`failures_before_success >= 0`)\n\
-    - `max_attempts`: maximum attempts allowed (`max_attempts >= 1`)\n- `initial_delay`: initial sleep duration in seconds\
-    \ (e.g. `1.0`)\n- `backoff_factor`: multiplication factor applied per retry (e.g. `2.0`)\n\nExecution Rules:\n1. Maintain\
-    \ an injected `sleep_log` list to record sleep durations without blocking:\n   `def injected_sleep(duration): sleep_log.append(round(duration,\
-    \ 2))`\n2. Track attempts starting at `attempts = 0` and `current_delay = initial_delay`.\n3. In each attempt:\n   - Increment\
-    \ `attempts += 1`.\n   - If `attempts <= failures_before_success`:\n     - The operation fails.\n     - If `attempts <\
-    \ max_attempts`, call `injected_sleep(current_delay)` and update `current_delay *= backoff_factor`.\n   - If `attempts\
-    \ > failures_before_success`:\n     - The operation succeeds: set `success = True`, `result = 'Success'`, and break.\n\
-    4. If attempts reach `max_attempts` without succeeding:\n   - Set `success = False` and `result = None`.\n5. Return dict:\n\
-    \   `{'success': success, 'attempts': attempts, 'delays': sleep_log, 'result': result}`."
+  clean: |
+    Write `execute_retry_workflow(self, failures_before_success: int, max_attempts: int, initial_delay: float, backoff_factor: float) -> dict`.
+
+    It simulates an action that fails a few times and then works. After each failure, the program waits before it tries again, and each wait is longer than the one before. This is called **exponential backoff**.
+
+    Don't really wait. Use an **injected sleep** (a function for waiting that is passed in, so that a test can replace it). Here, it only writes the time into a list:
+
+    `def injected_sleep(duration): sleep_log.append(round(duration, 2))`
+
+    Input:
+
+    - "`failures_before_success`: how many times the action fails before it works"
+    - "`max_attempts`: how many attempts are allowed"
+    - "`initial_delay`: the first wait in seconds"
+    - "`backoff_factor`: each wait is multiplied by this number to get the next one"
+
+    Rules:
+
+    - Start with `attempts = 0`, and add 1 at the start of each attempt.
+    - If `attempts <= failures_before_success`, the attempt fails. If another attempt is allowed, call `injected_sleep(current_delay)`, and then multiply `current_delay` by `backoff_factor`.
+    - Otherwise, the attempt works. Stop with `success = True` and `result = 'Success'`.
+    - If no attempt works, `success` is `False` and `result` is `None`.
+
+    Return `{'success': success, 'attempts': attempts, 'delays': sleep_log, 'result': result}`.
   oa_story: '**PayLoop Payment Switch — Flaky Bank Gateway Retry Handler**
 
 
@@ -36,16 +45,16 @@ statement:
     The Principal Engineer instructed the team to refactor the retry decorator to accept an injected sleep function. Implement
     this deterministic retry workflow.'
   trigger_keywords:
-  - retry decorator with exponential backoff and injected sleep
+  - exponential backoff
   - execute_retry_workflow
   - failures_before_success
   examples:
   - input: failures_before_success = 0, max_attempts = 3, initial_delay = 1.0, backoff_factor = 2.0
     output: '{''success'': True, ''attempts'': 1, ''delays'': [], ''result'': ''Success''}'
-    explanation: Operation succeeds on first attempt with 0 sleep calls.
+    explanation: "The first attempt works, so the program never waits."
   - input: failures_before_success = 2, max_attempts = 3, initial_delay = 1.0, backoff_factor = 2.0
     output: '{''success'': True, ''attempts'': 3, ''delays'': [1.0, 2.0], ''result'': ''Success''}'
-    explanation: Operation fails twice, sleeps 1.0s and 2.0s, and succeeds on 3rd attempt.
+    explanation: "Attempt 1 fails: wait 1.0. Attempt 2 fails: wait 1.0 * 2.0 = 2.0. Attempt 3 works."
   constraints:
   - 0 <= failures_before_success <= 10
   - 1 <= max_attempts <= 10
@@ -195,9 +204,9 @@ drills:
     \ < max_attempts\n"
   hint: Check attempts < max_attempts.
 hints:
-- Initialize sleep_log = [] and current_delay = initial_delay.
-- Loop while attempts < max_attempts.
-- If attempts <= failures_before_success and attempts < max_attempts, sleep and scale delay.
+  - "Which values change from one attempt to the next? Create a variable for each of them before the loop."
+  - "Use `while attempts < max_attempts`. After a failure, check if another attempt is allowed. Only then do you wait."
+  - "In the loop: add 1 to `attempts`. If `attempts <= failures_before_success`, wait and multiply the delay, but only if `attempts < max_attempts`. Otherwise, set the success and `break`."
 solution:
   code: "class Solution:\n    def execute_retry_workflow(self, failures_before_success: int, max_attempts: int, initial_delay:\
     \ float, backoff_factor: float) -> dict:\n        sleep_log = []\n        def injected_sleep(duration):\n            sleep_log.append(round(duration,\
@@ -207,8 +216,12 @@ solution:
     \                    current_delay *= backoff_factor\n            else:\n                success = True\n            \
     \    result = \"Success\"\n                break\n                \n        return {\n            \"success\": success,\n\
     \            \"attempts\": attempts,\n            \"delays\": sleep_log,\n            \"result\": result,\n        }\n"
-  explanation: Executes exponential backoff retry logic with zero wall-clock delay by recording backoff intervals via an injected
-    sleep function.
+  explanation: |
+    The loop runs at most `max_attempts` times. If an attempt fails and another one is allowed, the code writes the wait into `sleep_log` and multiplies the delay by `backoff_factor`.
+
+    After the last attempt, there is no wait, because no attempt follows.
+
+    `injected_sleep` only adds a number to a list. So the function finishes immediately, and a test can compare the list with the expected waits.
   time: O(A) where A is max_attempts (bounded, typically <= 10)
   space: O(A) to store the sleep delay log
 pitch_script: '**(Clarify)** "We need to implement an exponential backoff retry workflow with an injected sleep function that

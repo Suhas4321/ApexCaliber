@@ -5,41 +5,33 @@ brick_layer: 4
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we correlate incident alerts with user accounts across multiple normalized datasets without exporting everything to SQL?"
-    Production data is normalized across entity boundaries (users, test runs, incident alerts).
-    Pandas `pd.merge()` provides relational join semantics (`inner`, `left`, `right`, `outer`), matching foreign keys in C-speed hash joins.
-  brute_force: >-
-    Writing nested loops in Python: looping through incidents, scanning test runs to match `run_id`,
-    and scanning users to match `user_id`.
+  problem_it_solves: "The errors are in one table, the tests in a second one and the customers in a third one. To find out which customers are affected, you have to join all three. pandas does this with `merge`."
+  brute_force: "Use three loops inside each other: for each problem, search for its test, and for each test, search for its user. With 10,000 rows in each table, this takes very long."
   brute_force_complexity: O(I * R * U) polynomial runtime — completely unscalable beyond a few hundred records.
-  key_insight: >-
-    `pd.merge(left, right, on='key', how='inner')` builds an in-memory hash table of the join key,
-    executing relational joins in linear O(N + M) time. Chaining two merges connects `incidents -> test_runs -> users`
-    in two quick hash-join passes.
+  key_insight: "`incidents` and `users` have no common column. The table `test_runs` connects them, because it contains `run_id` and `user_id`. So you need two merges. After that, a customer with several problems appears several times, so remove the duplicates."
   real_world: >-
     Post-incident customer blast radius analysis, customer billing audits, and joining clickstream sessions with user CRM records.
 
 statement:
   clean: |
-    Implement a multi-table relational join pipeline using relational merge:
-    `find_affected_customers(users: list[dict], test_runs: list[dict], incidents: list[dict]) -> list[dict]`.
-    
-    Given three relational datasets:
-    1. `users`: list of user records `{"user_id": int, "name": str, "email": str}`.
-    2. `test_runs`: list of device test runs `{"run_id": int, "user_id": int, "device": str}`.
-    3. `incidents`: list of platform alerts `{"run_id": int, "severity": str, "description": str}`.
-    
-    Processing steps:
-    1. If any of the three input lists is empty, return `[]`.
-    2. Load each dataset into a `pandas.DataFrame`.
-    3. Perform an inner join between `test_runs` and `incidents` on `run_id`.
-    4. Perform an inner join between the resulting DataFrame and `users` on `user_id`.
-    5. Filter the joined rows to keep only those with `severity == "P1"`.
-    6. Select the customer columns `["user_id", "name", "email"]`.
-    7. Deduplicate so each unique `user_id` appears at most once in the output.
-    8. Sort the resulting customer list by `user_id` in ascending order.
-    9. Return the result as a list of dictionaries via `.to_dict(orient='records')`.
+    Write `find_affected_customers(users: list[dict], test_runs: list[dict], incidents: list[dict]) -> list[dict]`. It finds all customers who had a serious problem. Use a **relational merge** (joining tables by a column that both have).
+
+    There are three tables:
+
+    - "`users`: `{\"user_id\": int, \"name\": str, \"email\": str}`"
+    - "`test_runs`: `{\"run_id\": int, \"user_id\": int, \"device\": str}`. Each test belongs to one user."
+    - "`incidents`: `{\"run_id\": int, \"severity\": str, \"description\": str}`. Each entry is a problem in one test."
+
+    Work in this order:
+
+    - If one of the lists is empty, return `[]`. Otherwise, create a DataFrame for each list.
+    - Join `test_runs` and `incidents` with an inner merge on `run_id`.
+    - Join the result with `users` with an inner merge on `user_id`.
+    - Keep only the rows with `severity == "P1"`, the most serious level.
+    - Take the columns `["user_id", "name", "email"]`, and keep each `user_id` only once.
+    - Sort by `user_id`, smallest first.
+
+    Return a list of dictionaries with `.to_dict(orient='records')`.
   oa_story: |
     **Drizz Operations Center — P1 Customer Blast Radius**
     
@@ -52,7 +44,7 @@ statement:
   examples:
     - input: "users = [{'user_id': 1, 'name': 'Acme', 'email': 'a@acme.com'}], test_runs = [{'run_id': 10, 'user_id': 1, 'device': 'Pixel'}], incidents = [{'run_id': 10, 'severity': 'P1', 'description': 'OOM'}]"
       output: "[{'user_id': 1, 'name': 'Acme', 'email': 'a@acme.com'}]"
-      explanation: "Run 10 had a P1 incident and belongs to user 1 (Acme)."
+      explanation: "The problem belongs to test 10, and test 10 belongs to user 1. The level is P1, so Acme is in the result."
   constraints:
     - "users, test_runs, and incidents contain between 0 and 10,000 items each"
     - "severity is a string (e.g. 'P1', 'P2', 'P3')"
@@ -224,9 +216,9 @@ drills:
     hint: "Use `.drop_duplicates(subset=['user_id']).sort_values(by='user_id')`."
 
 hints:
-  - "Check if any of `users`, `test_runs`, or `incidents` is empty; if so, return `[]`."
-  - "Merge `test_runs` and `incidents` on `run_id`, then merge with `users` on `user_id`."
-  - "Filter where `severity == 'P1'`, select columns `['user_id', 'name', 'email']`, deduplicate on `user_id`, and sort."
+  - "Which column connects the problems with the tests? Which one connects the tests with the users?"
+  - "Write two merges, one after the other: first on `run_id`, then on `user_id`. Then filter by the level."
+  - "After the filter: take the three columns, `drop_duplicates(subset=['user_id'])`, `sort_values(by='user_id')`, and `to_dict(orient='records')`."
 
 solution:
   code: |
@@ -259,13 +251,11 @@ solution:
 
             return result_df.to_dict(orient="records")
   explanation: |
-    We perform relational hash joins using `pd.merge(..., how='inner')`.
-    First, `runs_incidents` correlates each test run with its recorded incident alerts.
-    Next, joining with `df_users` maps the incident back to the owning customer.
-    
-    Filtering by `severity == 'P1'` isolates critical failures.
-    Finally, `.drop_duplicates(subset=['user_id'])` collapses multiple failed runs by the same customer
-    into a single notification record, and `sort_values` provides ordered output.
+    The first merge connects each problem with its test. The second one adds the name and the email of the user. With `how="inner"`, only rows with a match in both tables stay.
+
+    Then a mask keeps only the rows with the level P1. If none is left, the function returns `[]`.
+
+    A user can have several serious problems and would appear several times. `drop_duplicates(subset=["user_id"])` keeps one row per user.
   time: O(U + R + I) hash join complexity
   space: O(U + R + I) for DataFrames
 

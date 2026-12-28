@@ -5,38 +5,31 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "What happens to database connections, file locks, and state when an exception crashes midway through a function?"
-    Without deterministic cleanup, sockets leak, transactions hang uncommitted, and in-memory caches remain corrupted.
-    Context managers implement the `__enter__` and `__exit__` protocol to guarantee cleanup regardless of unhandled exceptions.
-  brute_force: >-
-    Wrapping every single database write or critical section in repetitive `try...finally` blocks manually.
-    Engineers frequently forget the `finally` block or fail to rollback corrupted intermediate mutations.
+  problem_it_solves: "Your code changes some data in several steps, and one step fails. How do you make sure that no half-finished change stays? A context manager (an object for the `with` statement) saves the old data at the start and restores it after an error."
+  brute_force: "Write `try` and `except` around every place that changes data, and undo each change by hand. This works, but it is easy to forget one place or one change."
   brute_force_complexity: O(1) runtime, but high maintenance overhead and prone to resource leak bugs.
-  key_insight: >-
-    By implementing `__enter__` to create a snapshot of state and `__exit__(self, exc_type, exc_val, exc_tb)` to inspect
-    whether an exception occurred, the context manager can restore the snapshot on failure and return `True` to suppress
-    or cleanly propagate the error.
+  key_insight: "Store a copy of the dictionary in `__enter__`. Python always calls `__exit__` at the end of the block. Its first argument is the type of the error, or `None` if there was none. After an error, write the copy back and return `True`, which tells Python that the error has been handled."
   real_world: >-
     SQLAlchemy session management (`with session.begin():`), file handling (`with open() as f:`), Redis distributed lock
     acquisition/release, and PyTorch inference mode (`with torch.no_grad():`).
 
 statement:
   clean: |
-    Implement a safe in-memory transaction runner `simulate_transaction(initial_state: dict, operations: list[dict]) -> dict`
-    using a custom context manager.
-    
-    You need to manage state mutations against a dictionary.
-    Each operation in `operations` is a dictionary:
-    - `{"op": "set", "key": str, "val": any}`: updates `state[key] = val`
-    - `{"op": "delete", "key": str}`: deletes `key` from `state` if present
-    - `{"op": "abort", "reason": str}`: simulates an unexpected failure by raising a `RuntimeError(reason)`
-    
+    Write `simulate_transaction(initial_state: dict, operations: list[dict]) -> dict`. It runs a list of changes on a dictionary as one **transaction** (either all changes happen, or none).
+
+    Use your own **context manager** (an object for the `with` statement, with the methods `__enter__` and `__exit__`).
+
+    Each entry of `operations` is a dictionary:
+
+    - "`{\"op\": \"set\", \"key\": str, \"val\": any}` stores `val` under `key`."
+    - "`{\"op\": \"delete\", \"key\": str}` removes `key` if it exists."
+    - "`{\"op\": \"abort\", \"reason\": str}` stands for an unexpected failure. Raise a `RuntimeError(reason)`."
+
     Rules:
-    1. If all operations complete without errors, the transaction commits, and the final mutated dictionary is returned.
-    2. If any operation raises an exception (such as `op == "abort"`), your context manager must automatically rollback
-       all mutations and restore `initial_state` exactly as it was prior to the transaction.
-    3. The function should safely suppress the error and return the restored initial state.
+
+    - If all operations work, return the changed dictionary.
+    - If one operation raises an error, undo all changes. The context manager does this. Then return the values as they were in `initial_state`.
+    - The error must not leave your function.
   oa_story: |
     **Drizz Billing Engine — Idempotent Credit Ledger**
     
@@ -50,10 +43,10 @@ statement:
   examples:
     - input: "initial_state = {'credits': 100}, operations = [{'op': 'set', 'key': 'credits', 'val': 80}]"
       output: "{'credits': 80}"
-      explanation: "Transaction succeeded, updated state committed."
+      explanation: "The only operation works, so the change stays: credits is now 80."
     - input: "initial_state = {'credits': 100}, operations = [{'op': 'set', 'key': 'credits', 'val': 50}, {'op': 'abort', 'reason': 'timeout'}]"
       output: "{'credits': 100}"
-      explanation: "Transaction aborted midway, state rolled back to original snapshot."
+      explanation: "First, credits becomes 50. Then \"abort\" raises an error, so the old value 100 is restored."
   constraints:
     - "initial_state is a valid dictionary"
     - "operations contains between 0 and 100 operations"
@@ -201,9 +194,9 @@ drills:
     hint: "Use current.clear() then current.update(snapshot)."
 
 hints:
-  - "Take a shallow copy of initial_state before modifying it: snapshot = initial_state.copy()."
-  - "Implement a context manager class with __enter__ returning the state dict."
-  - "In __exit__, if exc_type is not None, clear state and update it with the snapshot, then return True to suppress the exception."
+  - "What do you need to go back to the old values after an error? When do you have to store it?"
+  - "Store a copy in `__enter__` with `self.target.copy()`, and return the dictionary. In `__exit__`, check if the first argument is `None`."
+  - "In `__exit__`: if the first argument is not `None`, call `self.target.clear()`, then `self.target.update(self.snapshot)`, and `return True`."
 
 solution:
   code: |
@@ -237,10 +230,11 @@ solution:
                         raise RuntimeError(op.get("reason", "transaction failed"))
             return state
   explanation: |
-    The `Transaction` context manager records `self.snapshot = self.target.copy()` when entering the `with` block.
-    If any operation raises a `RuntimeError`, Python transfers control directly into `__exit__`.
-    `__exit__` detects that `exc_type is not None`, clears the corrupted target dictionary, restores the original
-    snapshot, and returns `True` to prevent the exception from propagating outward.
+    `__enter__` stores a copy of the dictionary in `self.snapshot`. Then the block changes the dictionary step by step.
+
+    If an operation raises a `RuntimeError`, Python leaves the block and calls `__exit__`. There, `exc_type is not None` is true. So the code empties the dictionary and fills it with the copy.
+
+    `return True` tells Python that the error has been handled. So the program continues after the `with` block and returns the old values.
   time: O(K) where K is number of operations
   space: O(S) where S is size of the dictionary snapshot
 

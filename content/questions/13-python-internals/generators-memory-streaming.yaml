@@ -4,33 +4,30 @@ citadel_id: python_data
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: '"How do we process a 10GB log file on a server with only 1GB
-    of RAM?" Calling .readlines() or loading everything into a list attempts to allocate
-    all 10GB at once on the heap, instantly triggering an Out-Of-Memory (OOM) kill
-    from the OS kernel. Generators using yield retain O(1) memory overhead by producing
-    one item at a time.'
-  brute_force: Reading the entire file into a massive list, running a list comprehension
-    to filter errors, and running another comprehension to parse strings into dicts.
-    This creates multiple redundant 10GB intermediate lists.
+  problem_it_solves: "A server has 1 GB of memory, and a log file has 10 GB. Loading the whole file is impossible. A generator (a function with `yield`) reads one line at a time, so only one line is in memory."
+  brute_force: "Load all lines into a list, create a second list with only the errors, and then a third one with the dictionaries. This is correct, but a file of 10 GB would need more than 10 GB of memory."
   brute_force_complexity: "O(N) time, O(N) memory \u2014 fails with OOM when N exceeds\
     \ physical RAM."
-  key_insight: A generator function freezes its local stack frame at the `yield` expression
-    and yields control back to the caller. By chaining generator pipelines (read line
-    -> filter 5xx -> parse json), each record moves through the entire pipeline before
-    the next line is read from disk, consuming O(1) working memory.
+  key_insight: "`yield` returns one value and pauses the function until the next one is needed. So each line is read, checked and converted before the next line is read. The memory only has to hold one line, and the results."
   real_world: Large-scale log ingestion in Datadog or ELK pipelines, streaming large
     CSV/Parquet dumps in data engineering, and streaming tokens from LLMs (OpenAI,
     Anthropic, Gemini) via server-sent events (SSE).
 statement:
-  clean: "Implement an error log streaming parser `parse_error_logs(raw_lines: list[str])\
-    \ -> list[dict]`.\n\nIn a high-throughput backend, raw web logs arrive in the\
-    \ format:\n`\"TIMESTAMP STATUS_CODE PATH LATENCY_MS\"` (e.g. `\"2026-10-15T10:00:00\
-    \ 500 /api/v1/predict 142\"`).\n\nYou need to build a generator streaming pipeline\
-    \ that:\n1. Iterates over each log line.\n2. Strips whitespace and skips empty\
-    \ lines.\n3. Identifies lines where `STATUS_CODE` is a 5xx server error (`500\
-    \ <= int(STATUS_CODE) <= 599`).\n4. Parses these matching lines into a dictionary:\n\
-    \   `{\"status\": int, \"path\": str, \"latency\": int}`.\n5. Returns the collected\
-    \ list of parsed error dictionaries in chronological order.\n"
+  clean: |
+    Write `parse_error_logs(raw_lines: list[str]) -> list[dict]`. It finds the server errors in the log of a web server.
+
+    Each line has four parts with spaces between them: the time, the status code, the path and the duration in milliseconds. For example:
+
+    `"2026-10-15T10:00:00 500 /api/v1/predict 142"`
+
+    Use a **generator** (a function that returns one value at a time with `yield`), as in a program for a huge file. This is called **generator streaming**.
+
+    - Go through the lines in order, and remove spaces at both ends.
+    - Skip empty lines, and lines that don't have exactly 4 parts.
+    - Keep only lines with a status code from 500 to 599. These codes mean that the server had an error.
+    - "Turn each of these lines into `{\"status\": int, \"path\": str, \"latency\": int}`. The latency is the duration."
+
+    Return a list of these dictionaries in the same order.
   oa_story: "**FitLabs ZeroGPU Pipeline \u2014 Memory Crash Recovery**\n\nDuring peak\
     \ traffic for virtual try-on models, our inference gateway began crashing with\
     \ OS kernel OOM kills.\nAn engineer had written an analytics utility that read\
@@ -46,14 +43,14 @@ statement:
   - input: raw_lines = ['2026-10-15T10:00:00 200 /health 5', '2026-10-15T10:00:01
       500 /api/try-on 1250']
     output: '[{''status'': 500, ''path'': ''/api/try-on'', ''latency'': 1250}]'
-    explanation: Only the 500 error line is captured and parsed.
+    explanation: "The first line has status 200, which means success, so it is skipped. The second one has 500, so it is in the result."
   - input: raw_lines = ['2026-10-15T10:00:02 503 /api/model 3200', '', '2026-10-15T10:00:03
       404 /unknown 12']
     output: '[{''status'': 503, ''path'': ''/api/model'', ''latency'': 3200}]'
-    explanation: The 503 line is included; empty line and 404 client error are skipped.
+    explanation: "503 is between 500 and 599, so this line stays. The empty line is skipped, and so is 404, because it is smaller than 500."
   constraints:
-  - raw_lines contains between 0 and 10^5 string records
-  - valid lines contain 4 whitespace-separated tokens
+  - "raw_lines contains between 0 and 10^5 lines"
+  - "a complete line has 4 parts with spaces between them"
 constraint_quiz:
   prompt: What is the space complexity of a Python generator that yields items one-by-one
     from an iterator?
@@ -220,9 +217,9 @@ drills:
     \            res.append(items[i : i + k])\n        return res\n"
   hint: Use range(0, len(items), k) to slice items[i:i+k].
 hints:
-- Split each line with `.strip().split()` and verify it has 4 tokens.
-- Check if 500 <= int(tokens[1]) <= 599.
-- Create a generator function that yields parsed dicts, then collect into a list.
+  - "Which checks does **one** line need before you can use its values?"
+  - "`line.split()` gives a list of the parts. Check that it has 4 values, and that `int(parts[1])` is from 500 to 599."
+  - "Write an inner function with a loop. For each line that passes the checks, `yield` the dictionary. At the end, return `list(...)` of this generator."
 solution:
   code: "class Solution:\n    def parse_error_logs(self, raw_lines: list[str]) ->\
     \ list[dict]:\n        def _stream_errors():\n            for raw in raw_lines:\n\
@@ -233,18 +230,12 @@ solution:
     \                   \"status\": status,\n                        \"path\": parts[2],\n\
     \                        \"latency\": int(parts[3]),\n                    }\n\
     \        return list(_stream_errors())\n"
-  explanation: 'The internal generator `_stream_errors` processes the incoming lines
-    sequentially.
+  explanation: |
+    The inner function `_stream_errors` is a generator. It takes one line, removes the spaces at both ends, and skips the line if it is empty or doesn't have 4 parts.
 
-    Empty strings and malformed records are cleanly ignored without raising uncaught
-    exceptions.
+    Then it turns the status code into an integer. If it is from 500 to 599, `yield` returns the dictionary, and the function pauses until the next one is needed.
 
-    Matching 5xx records are yielded lazily, decoupling the parsing mechanics from
-    the downstream
-
-    consumption.
-
-    '
+    `list(...)` asks for all values and collects them. Here, the input is already a list. With a file, only one line at a time would be in memory.
   time: "O(N) \u2014 each line is scanned and split once"
   space: O(K) where K is the number of 5xx errors returned
 pitch_script: '**(Clarify)** "We need to parse incoming log records, filter for 5xx

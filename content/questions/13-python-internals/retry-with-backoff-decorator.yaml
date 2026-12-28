@@ -5,37 +5,26 @@ brick_layer: 4
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we handle transient network glitches when calling external LLMs or third-party APIs without polluting every function with while loops?"
-    Decorators wrap function behavior using lexical closures. An adaptive retry decorator intercepts exceptions, records latency,
-    and applies exponential backoff delays transparently.
-  brute_force: >-
-    Writing an inline `for attempt in range(3): try... except:` loop around every individual API call across the entire codebase.
-    This creates massive code duplication and violates the DRY (Don't Repeat Yourself) principle.
+  problem_it_solves: "Calls over the network sometimes fail and work a moment later. You don't want to write the same loop around each call. A decorator adds this loop to any function, and you write it only once."
+  brute_force: "Write a loop with `try` and `except` around every single call. This works, but the same lines are in many places, and each place may do it a little differently."
   brute_force_complexity: O(1) runtime, but extreme boilerplate and inconsistent retry policies across services.
-  key_insight: >-
-    A parameterized decorator is a function that returns a decorator, which in turn returns a wrapper.
-    Using `@functools.wraps(fn)` preserves function docstrings and signatures. The wrapper catches transient exceptions,
-    retries up to `max_attempts`, and computes exponential delays (`base_delay * 2 ** (attempt - 1)`).
+  key_insight: "A decorator with a setting has three functions inside each other. The outer one gets the setting, the middle one gets the function, and the inner one runs on every call. The loop with `try` and `except` belongs in the inner one."
   real_world: >-
     FitLabs GPU inference cold-start retries, LLM API rate-limit backoffs (HTTP 429), and Stripe/Razorpay webhook delivery retry queues.
 
 statement:
   clean: |
-    Implement an adaptive retry wrapper using a custom decorator:
-    `execute_resilient_call(attempts_needed: int, max_retries: int) -> dict`.
-    
-    In a distributed microservice architecture, API calls occasionally encounter transient network failures.
-    You need to simulate this behavior:
-    1. Define a flaky worker function that raises `ConnectionError("transient network drop")` for the first
-       `attempts_needed - 1` invocations, and returns `"SUCCESS"` on the `attempts_needed`-th invocation.
-    2. Write a parameterized decorator `@retry(max_attempts=max_retries)` using `@functools.wraps`.
-    3. The decorator must catch `ConnectionError`, record each attempted retry, and compute the cumulative backoff delays
-       where each backoff delay equals `2 ** (attempt - 1)` (e.g. attempt 1 fails -> delay 1s, attempt 2 fails -> delay 2s).
-    4. If the worker succeeds within `max_retries`, return:
-       `{"success": True, "attempts": attempts_taken, "delays": list_of_delays}`.
-    5. If all `max_retries` fail, suppress the final exception and return:
-       `{"success": False, "attempts": max_retries, "delays": list_of_delays}`.
+    Write `execute_resilient_call(attempts_needed: int, max_retries: int) -> dict`. It uses a **custom decorator** (a function that takes a function and returns a changed one) to try again after an error.
+
+    - Write a small worker function that simulates a bad connection. The first `attempts_needed - 1` calls raise `ConnectionError("transient network drop")`. After that, it returns `"SUCCESS"`.
+    - Write a decorator with a setting, `@retry(max_attempts=max_retries)`. Use `@functools.wraps`, so that the function keeps its name.
+    - The decorator catches a `ConnectionError` and tries again. After failed attempt number `attempt`, the wait is `2 ** (attempt - 1)` seconds (`**` means "to the power of"). So the waits are 1, 2, 4 and so on.
+    - Don't really wait. Only write each wait into a list. The last failed attempt is also in this list.
+
+    Return one of these:
+
+    - "If an attempt works: `{\"success\": True, \"attempts\": attempts_taken, \"delays\": list_of_delays}`"
+    - "If all attempts fail: `{\"success\": False, \"attempts\": max_retries, \"delays\": list_of_delays}`. The error must not leave your function."
   oa_story: |
     **LLM Eval Runner — Resilient LLM Invocation**
     
@@ -48,10 +37,10 @@ statement:
   examples:
     - input: "attempts_needed = 2, max_retries = 3"
       output: "{'success': True, 'attempts': 2, 'delays': [1]}"
-      explanation: "Attempt 1 fails and backs off by 1s (2^0). Attempt 2 succeeds."
+      explanation: "Attempt 1 fails: the wait is 2 ** 0 = 1. Attempt 2 works, so 2 attempts were needed."
     - input: "attempts_needed = 4, max_retries = 3"
       output: "{'success': False, 'attempts': 3, 'delays': [1, 2, 4]}"
-      explanation: "Attempts 1, 2, and 3 all fail with delays [1, 2, 4]. Max retries reached."
+      explanation: "Attempts 1, 2 and 3 fail. The waits are 2 ** 0 = 1, 2 ** 1 = 2 and 2 ** 2 = 4. No other attempt is allowed."
   constraints:
     - "attempts_needed >= 1"
     - "max_retries >= 1"
@@ -188,9 +177,9 @@ drills:
     hint: "Wrap call in try: ... except ConnectionError: return 'CAUGHT'."
 
 hints:
-  - "Track state: current attempt counter and a list to record delays."
-  - "The worker raises ConnectionError until count reaches attempts_needed."
-  - "Loop up to max_retries: if exception occurs, calculate delay = 2 ** (attempt - 1), append to delays, and continue."
+  - "How does the worker know which call it is? It needs a counter outside the function, and `nonlocal` to change it."
+  - "Build it from the outside to the inside: `retry(max_attempts)` returns `decorator(fn)`, and this returns `wrapper()`."
+  - "In `wrapper`, loop over `range(1, max_attempts + 1)`. Call `fn()` in `try` and return the success. In `except ConnectionError`, add `2 ** (attempt - 1)` to the list. After the loop, return the failure."
 
 solution:
   code: |
@@ -234,13 +223,11 @@ solution:
             wrapped_call = retry(max_attempts=max_retries)(flaky_worker)
             return wrapped_call()
   explanation: |
-    The parameterized decorator `retry(max_attempts)` provides clean encapsulation.
-    The outer factory receives `max_attempts`, the middle decorator takes `fn`, and the inner `wrapper`
-    manages the retry loop.
-    
-    Inside `wrapper`, each failure appends `2 ** (attempt - 1)` to the delay log. If the worker succeeds,
-    it returns immediately with `"success": True`. If the loop finishes without success, it safely returns
-    `"success": False` with all recorded delays.
+    `retry(max_attempts)` gets the setting and returns `decorator`. `decorator(fn)` gets the function and returns `wrapper`. The loop is in `wrapper`, because this function runs on every call.
+
+    If `fn()` works, `wrapper` returns the result immediately, and this also ends the loop. If it raises a `ConnectionError`, the code adds the wait `2 ** (attempt - 1)` to the list and tries again.
+
+    If the loop ends without success, `wrapper` returns `"success": False` with all the waits.
   time: O(M) where M is max_retries
   space: O(M) for the delay history
 

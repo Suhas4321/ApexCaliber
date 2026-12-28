@@ -4,26 +4,24 @@ citadel_id: python_data
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Exposing raw public fields like `account.balance` or `order.status` lets distant services credit negative values, skip payment checks, or mutate returned item lists via reference aliasing. Encapsulating state transitions and defensive copies inside domain methods guarantees invariants hold under every caller.'
-  brute_force: Storing plain public dicts/attributes and expecting every API endpoint to remember `if amount > 0` and legal status checks.
+  problem_it_solves: "If every part of a program can write to `account.balance`, sooner or later one of them forgets a check. Encapsulation means that all changes go through methods of the object, and these methods check the values first."
+  brute_force: "Use normal attributes and write the checks in every place that changes them. One place without the check is enough for a wrong balance."
   brute_force_complexity: Silent negative balances, double-confirmed expired holds, and stale totals caused by mutated list references.
-  key_insight: Guard every balance mutation (`deposit`, `withdraw`) and status jump (`CREATED -> CONFIRMED -> DELIVERED`) inside domain methods, and return defensive copies (`list(...)` / `tuple(...)`) of internal collections.
+  key_insight: "Each method checks first and changes the values afterwards. A dictionary stores the allowed steps, `{\"CREATED\": \"CONFIRMED\", \"CONFIRMED\": \"DELIVERED\"}`, so one comparison is enough. At the end, return copies of the lists."
   real_world: Fintech wallet ledgers (Razorpay/PhonePe), BookMyShow seat hold TTL vaults, and Swiggy order state guards.
 statement:
   clean: |
-    Implement an encapsulated `AccountLedger` processor that guards balances, legal order transitions, and defensive snapshots:
-    `simulate_ledger(self, operations: list[dict]) -> dict`.
+    Write `simulate_ledger(self, operations: list[dict]) -> dict`. It uses a class `AccountLedger` for an account that also has an order status. Every change goes through a method that checks it first. This is called **encapsulation**.
 
-    State Invariants:
-    - Initial `balance = 0`, `status = "CREATED"`, and internal `_audit_log = []`.
-    - Operations list contains sequential dicts:
-      - `{"op": "deposit", "amount": int}`: Reject if `amount <= 0` (`"invalid_amount"`). Otherwise credit `balance` and record `"DEPOSIT:<amount>"`.
-      - `{"op": "withdraw", "amount": int}`: Reject if `amount <= 0` (`"invalid_amount"`) or `amount > balance` (`"insufficient_funds"`). Otherwise deduct `balance` and record `"WITHDRAW:<amount>"`.
-      - `{"op": "transition", "next_status": str}`: Allowed transitions only:
-        - `"CREATED" -> "CONFIRMED"`
-        - `"CONFIRMED" -> "DELIVERED"`
-        Any other jump (e.g., `"CREATED" -> "DELIVERED"` or `"DELIVERED" -> "CONFIRMED"`) is rejected as `"illegal_transition"`.
-    - Return `{"balance": balance, "status": status, "audit_log": list(audit_log), "rejected": rejected_errors}`.
+    At the start, `balance` is 0, `status` is `"CREATED"`, and the log of changes is empty.
+
+    - "`{\"op\": \"deposit\", \"amount\": int}` adds money. If `amount <= 0`, refuse it with `\"invalid_amount\"`. Otherwise, write `\"DEPOSIT:<amount>\"` into the log."
+    - "`{\"op\": \"withdraw\", \"amount\": int}` takes money out. If `amount <= 0`, refuse it with `\"invalid_amount\"`. If the amount is larger than the balance, refuse it with `\"insufficient_funds\"`. Otherwise, write `\"WITHDRAW:<amount>\"` into the log."
+    - "`{\"op\": \"transition\", \"next_status\": str}` changes the status. Only two steps are allowed: `\"CREATED\" -> \"CONFIRMED\"` and `\"CONFIRMED\" -> \"DELIVERED\"`. Refuse all others with `\"illegal_transition\"`."
+
+    A refused operation changes nothing. Its error text goes into the list `rejected`.
+
+    Return `{"balance": balance, "status": status, "audit_log": list(audit_log), "rejected": rejected_errors}`.
   oa_story: |
     **PayLedger Wallet — Preventing Negative Balances & Illegal Order Jumps**
 
@@ -37,7 +35,7 @@ statement:
   examples:
   - input: 'operations = [{"op": "deposit", "amount": 500}, {"op": "withdraw", "amount": 600}, {"op": "transition", "next_status": "DELIVERED"}]'
     output: '{"balance": 500, "status": "CREATED", "audit_log": ["DEPOSIT:500"], "rejected": ["insufficient_funds", "illegal_transition"]}'
-    explanation: Overdraft and skipping CONFIRMED are both blocked; balance stays 500 and status remains CREATED.
+    explanation: "Deposit: 0 + 500 = 500. The withdrawal of 600 is refused, because 600 > 500. From CREATED, only CONFIRMED is allowed, so DELIVERED is refused too."
   constraints:
   - 0 <= len(operations) <= 100
 constraint_quiz:
@@ -235,9 +233,9 @@ drills:
             return list(log)
   hint: Return `list(log)` instead of returning `log` directly.
 hints:
-- Create an inner `AccountLedger` class with private `_balance`, `_status`, `_audit_log`, and `_rejected` fields.
-- Validate `amount <= 0` and `amount > self._balance` inside `deposit()` and `withdraw()` rather than mutating fields directly.
-- 'Map allowed transitions with `ALLOWED = {"CREATED": "CONFIRMED", "CONFIRMED": "DELIVERED"}`.'
+  - "Which rule can each operation break? Check this rule before you change anything."
+  - "Write one method per operation. If a check fails, add the error text to the list and `return`."
+  - "For the status: `if ALLOWED.get(self._status) != next_status`, add `\"illegal_transition\"` and return. Otherwise, store the new status."
 solution:
   code: |
     class AccountLedger:
@@ -292,7 +290,12 @@ solution:
                 elif op == "transition":
                     ledger.transition(item.get("next_status", ""))
             return ledger.snapshot()
-  explanation: Encapsulates balance bounds, allowed lifecycle transitions, and defensive snapshot copies inside `AccountLedger`.
+  explanation: |
+    The attributes start with an underscore, which means "don't use this from outside". Only the methods `deposit`, `withdraw` and `transition` change them, and each one checks its rule first.
+
+    `ALLOWED_NEXT.get(self._status)` gives the only allowed next status. For `"DELIVERED"`, there is none, so `get` returns `None`, and every step is refused.
+
+    `snapshot` returns copies of both lists. So nobody can change the lists inside the object.
   time: O(N) over N ledger operations
   space: O(N) for audit and rejection logs
 pitch_script: |

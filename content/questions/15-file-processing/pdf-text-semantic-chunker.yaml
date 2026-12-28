@@ -5,40 +5,25 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does feeding raw extracted PDF text into vector databases produce terrible retrieval search results?"
-    PDF extractors return broken words split across line breaks (e.g. `multi-\npage` becomes `multi-` and `page`),
-    meaning search queries for `multipage` fail to match. Additionally, fixed-token chunking without overlap splits
-    critical context in half right in the middle of sentences.
-  brute_force: >-
-    Splitting raw text with `text.split('.')` or arbitrary character slicing `text[i:i+500]`.
-    This cuts words in half, leaves hyphenated word fragments unmerged, and loses semantic continuity across chunk borders.
+  problem_it_solves: "An AI search works with small pieces of text. Text from a PDF often has words that are broken at the end of a line, and a fixed cut can separate two parts that belong together. So you repair the words first and let the pieces overlap."
+  brute_force: "Cut the text after every 500 characters. Then words are cut in the middle, broken words stay broken, and a sentence may be divided between two chunks."
   brute_force_complexity: O(N) operations, but severely degrades embedding quality and RAG recall.
-  key_insight: >-
-    A production RAG ingestion pipeline cleans OCR/PDF artifacts first by regex-merging hyphenated word breaks
-    (`re.sub(r'(?<=\w)-\s*\n\s*(?=\w)', '', text)`). Then it tokenizes into words and applies a sliding window
-    with `step = chunk_size - overlap`, ensuring adjacent chunks share enough context so semantic boundaries aren't lost.
+  key_insight: "First repair the text, then count in words and not in characters. Each chunk starts `chunk_size - overlap` words after the one before. So the last words of a chunk are also the first words of the next one, and the connection isn't lost."
   real_world: >-
     WisdomBot enterprise PDF ingestion, LangChain/LlamaIndex RecursiveCharacterTextSplitter, and ChromaDB vector indexing.
 
 statement:
   clean: |
-    Implement a RAG document preprocessor using pdf semantic chunking:
-    `chunk_document(raw_text: str, chunk_size: int, overlap: int) -> list[dict]`.
-    
-    Given raw extracted document text:
-    1. **Clean Hyphenation**: Detect words split across line breaks by a hyphen (e.g. `"multi-\npage"` or `"trans-\n action"`)
-       and merge them into a single word (e.g. `"multipage"`, `"transaction"`).
-    2. **Normalize Whitespace**: Replace all remaining newline characters and multiple whitespace sequences with a single space.
-    3. **Tokenize**: Split the cleaned text into words (tokens) by whitespace.
-    4. **Sliding Window Chunking**:
-       - Slide a window of size `chunk_size` over the tokens.
-       - The step size between consecutive chunk start positions is `chunk_size - overlap`.
-       - If `len(tokens) <= chunk_size`, produce a single chunk containing all tokens.
-       - For each chunk, construct:
-         `{"chunk_id": int, "text": " ".join(tokens), "token_count": len(tokens)}`.
-       - `chunk_id` starts at 0 and increments by 1.
-    5. Return the list of chunk dictionaries. If `raw_text` contains no words after cleaning, return `[]`.
+    Write `chunk_document(raw_text: str, chunk_size: int, overlap: int) -> list[dict]`. It prepares the text of a **PDF** for an AI search and cuts it into pieces, called **chunks**.
+
+    - "**Repair broken words.** A PDF often breaks a word at the end of a line with a hyphen (`-`). Join both parts: `\"multi-\\npage\"` becomes `\"multipage\"`, and `\"trans-\\n action\"` becomes `\"transaction\"`. `\\n` is the sign for a new line."
+    - "**Clean the spaces.** Replace every new line and every group of several spaces with one space."
+    - "**Split** the text into words."
+    - "**Cut the words into chunks.** Each chunk has up to `chunk_size` words. The next one starts `chunk_size - overlap` words later, so `overlap` words appear in both chunks. Stop when a chunk reaches the last word."
+
+    Each chunk is a dictionary: `{"chunk_id": int, "text": " ".join(tokens), "token_count": len(tokens)}`. Here, `tokens` is the list of its words, and `chunk_id` counts from 0.
+
+    If there are at most `chunk_size` words, the result is one chunk. If there are no words, return `[]`.
   oa_story: |
     **WisdomBot Knowledge Base — PDF RAG Ingestion Engine**
     
@@ -48,14 +33,14 @@ statement:
     
     Build a resilient preprocessor that de-hyphenates broken tokens and chunks the document into overlapping
     semantic slices for embedding ingestion.
-  trigger_keywords: ["pdf semantic chunking", "chunk_document", "raw_text"]
+  trigger_keywords: [chunks, "chunk_document", "raw_text"]
   examples:
     - input: "raw_text = 'The algo-\nrithm runs in linear time.', chunk_size = 3, overlap = 1"
       output: "[{'chunk_id': 0, 'text': 'The algorithm runs', 'token_count': 3}, {'chunk_id': 1, 'text': 'runs in linear', 'token_count': 3}, {'chunk_id': 2, 'text': 'linear time.', 'token_count': 2}]"
-      explanation: "De-hyphenates 'algorithm', then slides window of size 3 with step 2 (3 - 1)."
+      explanation: "\"algo-\" and \"rithm\" become \"algorithm\". There are 6 words now. The step is 3 - 1 = 2, so the chunks start at the words 0, 2 and 4."
     - input: "raw_text = 'Short document', chunk_size = 5, overlap = 1"
       output: "[{'chunk_id': 0, 'text': 'Short document', 'token_count': 2}]"
-      explanation: "Total tokens (2) <= chunk_size (5), so only one chunk is generated."
+      explanation: "There are only 2 words, and 5 fit into one chunk, so there is only one."
   constraints:
     - "chunk_size >= 1"
     - "0 <= overlap < chunk_size"
@@ -212,9 +197,9 @@ drills:
     hint: "Use `' '.join(tokens)` and `len(tokens)`."
 
 hints:
-  - 'Use regex substitution to merge hyphenated words across line breaks.'
-  - "Split the normalized string by whitespace into a list of word tokens."
-  - "Step through indices with `step = chunk_size - overlap`, slicing `tokens[start:start+chunk_size]`."
+  - "In which order do you have to work? The words can only be counted after the broken ones are repaired."
+  - "`re.sub(pattern, '', text)` removes every place that fits a pattern. You need a hyphen, then a new line with possible spaces, between two letters. After that, `split()` handles all other spaces."
+  - "Use `range(0, len(tokens), step)` with `step = chunk_size - overlap`. Each chunk is `tokens[start:start + chunk_size]`. Stop as soon as `start + chunk_size >= len(tokens)`."
 
 solution:
   code: |
@@ -246,12 +231,11 @@ solution:
 
             return chunks
   explanation: |
-    The pipeline begins by healing broken words split across lines with a regular expression whose lookarounds only check for a word character on each side, so a word broken across two lines in a row is joined too.
-    Next, it splits the normalized string into word tokens.
-    
-    A sliding window then moves across the token sequence with `step = chunk_size - overlap`.
-    Each window slice is packaged into a structured dictionary with metadata (`chunk_id`, `text`, `token_count`),
-    providing clean document ingestion for vector database embedding models.
+    `re.sub` removes each hyphen that is followed by a new line, together with the spaces around the new line. `(?<=\w)` and `(?=\w)` only check that there is a letter or digit before and after it. They don't remove it.
+
+    `split()` without an argument splits at spaces and new lines of any length. So it also cleans the text.
+
+    The loop moves forward by `chunk_size - overlap` words each time. The `break` stops it when a chunk contains the last word. Without it, there could be one more chunk that only repeats old words.
   time: O(N) where N is text length
   space: O(N) for tokens and generated chunks
 
