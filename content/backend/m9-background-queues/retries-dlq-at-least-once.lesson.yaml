@@ -1,249 +1,277 @@
 id: backend-m9-retries-dlq-at-least-once
 track: backend
 module: backend-m9
-title: "At-least-once delivery, idempotent consumers, and DLQs"
-summary: "Brokers deliver messages at least once, meaning duplicates arrive after restarts. Ack strictly after committing, deduplicate message IDs in the DB transaction, and park poison messages in a DLQ."
+title: Messages that arrive twice, and messages that always fail
+summary: A queue sends a message again if it isn't sure that it was handled. Learn how to notice duplicates, when to confirm a message, and what to do with one that always fails.
 tier: B
 level: builder
 fast_track: true
 position: 2
 minutes: 8
-prereqs: [backend-m8-idempotency-keys]
-as_of: "2026-12"
+prereqs:
+  - backend-m8-idempotency-keys
+as_of: 2026-12
 sources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-- title: 'FastAPI docs, "Handling Errors" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/handling-errors/
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - title: FastAPI docs, "Handling Errors" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
 lifecycle: handler
 lifecycle_note: Consumers commit business state and processed message IDs atomically before acknowledging delivery, parking repeated failures in a DLQ.
-
-question: "Your email worker grabs a message from the queue, marks it acknowledged first, and crashes a millisecond later before calling SMTP—or re-delivers the same confirmation message twice. How do you guarantee every valid order sends once without looping broken messages forever?"
-
+question: A worker reads a message, adds 100 to an account, and crashes before it confirms the message. The queue sends the message again. How do you prevent that 100 is added twice?
 idea:
   text: |-
-    **At-least-once delivery** promises no valid message is silently dropped, at the price that brokers **will redeliver** the same message if an acknowledgment is lost or a worker restarts (DDIA Ch 12).
+    Another program manages the queue, the **broker** (for example RabbitMQ). It sends a message to a worker and waits for a confirmation, the **ack**.
 
-    Three consumer rules prevent data loss and duplicate effects: **ack strictly after committing** (never mark done before executing), make consumers **idempotent** by recording `msg_id` atomically inside the same SQL transaction as the business write, and enforce a **retry ceiling (`max_attempts = 3`)** that moves persistent poison messages into a **Dead-Letter Queue (DLQ)**.
+    If no ack arrives, it sends the message again. So each message arrives **at least once**, but sometimes twice.
 
-    Without a DLQ, one malformed payload ("poison pill") fails forever, starving healthy messages stacked behind it cleanly.
+    Three rules make this safe:
+
+    - **Ack only at the end.** If you confirm first and then crash, the message is lost.
+    - **Remember each ID.** Store the ID of the message in the same transaction as the change. If the ID is already there, do nothing.
+    - **Limit the attempts.** Some messages always fail, for example because an address is wrong. After 3 attempts, move the message to a separate list, the **dead-letter queue** (DLQ). There, a person can look at it.
   figure:
     kind: table
-    alt: "Queue consumer patterns compared: ack-before-process drops events on crash; at-least-once without deduplication double-applies side effects on redelivery; infinite retry blocks workers on poison messages; transactional dedupe + post-commit ack + DLQ at attempt 3 guarantees once-only effect and queue progress."
-    caption: "Deduplicate inside the transaction, ack last, and route repeat failures to a DLQ."
+    alt: 'Ack too early: after a crash, the message is lost, so confirm at the end. No ID stored: the money is added twice, so store the ID in the same transaction. No limit: a wrong message is repeated forever, so move it to the DLQ after 3 attempts.'
+    caption: Three mistakes and their solutions.
     tables:
-    - title: "at-least-once consumer invariants"
-      columns: [flaw, runtime failure, fix]
-      highlight: [fix]
-      rows:
-      - cells: ["ack before effect", "crash drops message forever", "ack only after DB commit succeeds"]
-      - cells: ["no msg_id dedupe", "redelivery credits account twice", "INSERT msg_id in processed table inside same tx"]
-      - cells: ["unbounded retries", "poison pill stalls queue endlessly", "move to dlq table and ack after 3 attempts"]
-
+      - title: Handling messages safely
+        columns:
+          - mistake
+          - what happens
+          - solution
+        highlight:
+          - solution
+        rows:
+          - cells:
+              - ack before the work
+              - the message is lost
+              - ack at the end
+          - cells:
+              - the ID is not stored
+              - the money is added twice
+              - store it in the same transaction
+          - cells:
+              - no maximum of attempts
+              - it is repeated forever
+              - DLQ after 3 attempts
 analogy:
   text: |-
-    Imagine sorting incoming checks onto a bank desk: you never stamp `COMPLETED` on the envelope *before* depositing the money (`ack` before effect loses work on fire drills), and you record each check serial number (`msg_id`) in the same deposit ledger page so a photocopied check gets stamped `DUPLICATE` instead of paying twice.
+    An employee in a bank gets paper transfers. They write the number of each paper into the book, together with the amount. If a copy of the same paper arrives, they find the number and put the copy away.
 
-    If a damaged check bounces three times (`attempts == 3`), set it aside in the Exception Tray (`DLQ`) so the rest of the mail keeps moving.
-  breaks: Paper trays rely on human memory; putting `INSERT INTO processed_msgs` and `UPDATE accounts` inside one ACID `labdb.transaction()` makes deduplication atomic even if crashes strike mid-step.
-
+    If a paper can't be read, they try it three times. Then they put it into a box for the manager, so the other papers don't have to wait.
+  breaks: A person writes the number and the amount in two steps and could be interrupted between them. A transaction saves both or nothing.
 example:
   text: |-
-    In an e-commerce email confirmation consumer, each delivery carries `msg_id` (`"em-1"`). Inside one `labdb.transaction()`, the worker inserts `msg_id` into `processed_msgs`; if `rowcount == 0`, it returns `200 {"status": "duplicate_ack"}` without sending a second email.
+    A worker sends confirmations for orders. The message `em-1` arrives:
 
-    If rendering fails due to bad user input, an explicit `attempts` counter increments outside the rolled-back effect transaction: attempts `1` and `2` return `503` (redeliver), while attempt `3` inserts into `dlq` and retires cleanly (`200 {"status": "dlq"}`).
+    - In one transaction, it stores the ID `em-1` and the entry that the email is sent.
+    - `em-1` arrives again. The ID already exists, so 0 rows are inserted. The worker confirms it and does nothing.
+
+    Another message has a wrong address:
+
+    - Attempts 1 and 2 fail. The answer is 503, so the broker sends it again.
+    - Attempt 3 fails too. The worker moves it to the DLQ and confirms it.
   figure:
     kind: flow
-    alt: "Consumer checks msg_id in processed_msgs inside tx: duplicate skips work cleanly (duplicate_ack); new message runs write + saves msg_id before returning 200 ack; repeated failures increment attempts and route to DLQ on attempt 3."
-    caption: "Idempotent consumer dedupe and bounded 3-attempt DLQ routing."
+    alt: Check the ID. If it is new, save the change and the ID together. If the work fails, count the attempt. After 3 attempts, move the message to the DLQ.
+    caption: A known ID is only confirmed, and nothing is done twice.
     motion: dot
     nodes:
-    - {id: chk, label: check msg_id in tx, sub: "seen -> dup ack"}
-    - {id: do, label: write + save id, sub: "commit -> ack 200"}
-    - {id: fail, label: increment tries, sub: "tries < 3 -> 503", accent: true}
-    - {id: dlq, label: tries >= 3 -> DLQ, sub: "insert dlq & retire"}
+      - id: chk
+        label: Check the ID
+        sub: known → only ack
+      - id: do
+        label: Do the work
+        sub: save, then ack
+      - id: fail
+        label: It failed
+        sub: '1 or 2 times: again'
+        accent: true
+      - id: dlq
+        label: DLQ
+        sub: after 3 attempts
     edges:
-    - {from: chk, to: do, label: new msg_id}
-    - {from: chk, to: fail, label: target fails}
-    - {from: fail, to: dlq, label: max 3 attempts}
-
+      - from: chk
+        to: do
+        label: new ID
+      - from: chk
+        to: fail
+        label: error
+      - from: fail
+        to: dlq
+        label: 3rd time
 annotated_example:
   title: Idempotent queue consumer with bounded retries and DLQ
   domain: e-commerce emails
   lines:
-  - code: "from fastapi import FastAPI, HTTPException"
-    note: Builds worker consume endpoint and HTTP retry responses.
-  - code: "from pydantic import BaseModel"
-  - code: "import labdb"
-  - code: "app = FastAPI()"
-  - code: "MAX_TRIES = 3"
-  - code: "class MsgIn(BaseModel):"
-  - code: "    msg_id: str"
-  - code: "    order_id: str"
-  - code: "    email: str"
-  - code: "@app.post(\"/worker/emails\")"
-  - code: "async def handle_email(body: MsgIn):"
-  - code: "    async with labdb.transaction() as tx:"
-    note: Keeps dedupe insert and email-out write in one ACID tx.
-  - code: "        sql_ins = \"INSERT OR IGNORE INTO processed VALUES (?)\""
-  - code: "        rc = await tx.execute(sql_ins, (body.msg_id,))"
-    note: Inserts msg_id only if unseen; SQLite OR IGNORE detects duplicates.
-  - code: "        if rc == 0:"
-    note: Skips side effects completely when broker redelivers seen msg_id.
-  - code: "            return {\"status\": \"dup_ack\", \"id\": body.msg_id}"
-  - code: "        if \"@\" in body.email:"
-    note: Validates payload only after deduplicating msg_id cleanly.
-  - code: "            sql_ok = \"INSERT INTO sent VALUES (?, ?)\""
-  - code: "            args = (body.msg_id, body.order_id)"
-  - code: "            await tx.execute(sql_ok, args)"
-    note: Records confirmation send inside the exact same transaction.
-  - code: "            return {\"status\": \"acked\", \"id\": body.msg_id}"
-  - code: "        await tx.rollback()"
-    note: Clears processed row on validation error so retries stay live.
-  - code: "    async with labdb.transaction() as tx:"
-    note: Tracks failure attempts separately after work transaction rolls back.
-  - code: "        q = \"SELECT tries FROM msg_tries WHERE msg_id = ?\""
-  - code: "        cur = await tx.fetchone(q, (body.msg_id,))"
-  - code: "        tries = (cur[0] + 1) if cur else 1"
-    note: Computes new attempt count cleanly from pre-write read.
-  - code: "        up = \"INSERT INTO msg_tries VALUES (?, ?) \""
-  - code: "        up += \"ON CONFLICT(msg_id) DO UPDATE SET tries = ?\""
-  - code: "        await tx.execute(up, (body.msg_id, tries, tries))"
-  - code: "        if tries >= MAX_TRIES:"
-    note: Moves persistent poison messages into DLQ once 3 attempts fail.
-  - code: "            ins_d = \"INSERT INTO dlq VALUES (?, ?)\""
-  - code: "            await tx.execute(ins_d, (body.msg_id, \"bad email\"))"
-  - code: "            return {\"status\": \"dlq\", \"id\": body.msg_id}"
-    note: Retires poison delivery once DLQ insert commits cleanly.
-  - code: "    raise HTTPException(503, detail=\"retry later\")"
-    note: Signals broker to redeliver while attempts remain under cap.
-
+    - code: from fastapi import FastAPI, HTTPException
+      note: FastAPI for the route, and the answer 503 for "please send it again".
+    - code: from pydantic import BaseModel
+    - code: import labdb
+    - code: app = FastAPI()
+    - code: MAX_TRIES = 3
+    - code: 'class MsgIn(BaseModel):'
+    - code: '    msg_id: str'
+    - code: '    order_id: str'
+    - code: '    email: str'
+    - code: '@app.post("/worker/emails")'
+    - code: 'async def handle_email(body: MsgIn):'
+    - code: '    async with labdb.transaction() as tx:'
+      note: One transaction for the ID and the email entry.
+    - code: '        sql_ins = "INSERT OR IGNORE INTO processed VALUES (?)"'
+    - code: '        rc = await tx.execute(sql_ins, (body.msg_id,))'
+      note: Inserts the ID. If it already exists, nothing happens.
+    - code: '        if rc == 0:'
+      note: 0 rows, so the message was already handled.
+    - code: '            return {"status": "dup_ack", "id": body.msg_id}'
+    - code: '        if "@" in body.email:'
+      note: Only a very simple check of the address.
+    - code: '            sql_ok = "INSERT INTO sent VALUES (?, ?)"'
+    - code: '            args = (body.msg_id, body.order_id)'
+    - code: '            await tx.execute(sql_ok, args)'
+      note: Saves the entry in the same transaction as the ID.
+    - code: '            return {"status": "acked", "id": body.msg_id}'
+    - code: '        await tx.rollback()'
+      note: The message failed, so the ID is removed again.
+    - code: '    async with labdb.transaction() as tx:'
+      note: A new transaction only for counting the attempts.
+    - code: '        q = "SELECT tries FROM msg_tries WHERE msg_id = ?"'
+    - code: '        cur = await tx.fetchone(q, (body.msg_id,))'
+    - code: '        tries = (cur[0] + 1) if cur else 1'
+      note: One more attempt than before.
+    - code: '        up = "INSERT INTO msg_tries VALUES (?, ?) "'
+    - code: '        up += "ON CONFLICT(msg_id) DO UPDATE SET tries = ?"'
+    - code: '        await tx.execute(up, (body.msg_id, tries, tries))'
+    - code: '        if tries >= MAX_TRIES:'
+      note: The third attempt has failed too.
+    - code: '            ins_d = "INSERT INTO dlq VALUES (?, ?)"'
+    - code: '            await tx.execute(ins_d, (body.msg_id, "bad email"))'
+    - code: '            return {"status": "dlq", "id": body.msg_id}'
+      note: The message is in the DLQ, so confirm it.
+    - code: '    raise HTTPException(503, detail="retry later")'
+      note: Not finished yet. The broker should send it again.
 visual:
-  intro: "Database counts after delivering message `m-1` twice (`duplicate_ack`) and delivering poison message `bad-1` three times (`retry -> retry -> dlq`)."
+  intro: The message `m-1` arrives twice. The message `bad-1` fails three times. The bars show what is in the database after that.
   figure:
     kind: bars
-    alt: "Side-effect payouts vs DLQ count after duplicate delivery of m-1 and 3 failures of bad-1: payouts stay 1 (deduplicated) and dlq reaches 1 (bounded retries parked bad-1 safely)."
-    caption: "Outcomes after duplicate m-1 and 3 failed attempts of bad-1."
+    alt: Bar chart. 1 payment was made for m-1. 1 message is in the DLQ.
+    caption: The payment was made once, and the wrong message is in the DLQ.
     unit: plain
     bars:
-    - {label: "payouts applied", value: 1}
-    - {label: "dlq parked count", value: 1}
+      - label: payments of m-1
+        value: 1
+      - label: messages in DLQ
+        value: 1
   predict:
-  - prompt: "A queue consumer runs `await mark_acked(msg_id)` in a separate committed step *before* executing `await tx.execute(\"UPDATE accounts ...\")`. On attempt 1, `UPDATE` fails transiently with `503`. The broker tries again or inspects `processed`—what happens?"
-    choices:
-    - "Silent message loss: attempt 1 already committed the ack/processed row before failing, so retry sees `'already acked'` and drops the payout forever"
-    - "SQLite rolls back `mark_acked` across separate transactions automatically"
-    - "The message automatically jumps to `dlq` on attempt 1"
-    answer: 0
-    reveal: "Never commit acknowledgment before the effect commits. Placing `processed` insertion and business write inside one single transaction guarantees failed executions roll back the `processed` row too so retries actually retry."
-
+    - prompt: A worker first saves "message handled" in its own transaction. Then it wants to change the account, but this fails. The broker sends the message again. What happens?
+      choices:
+        - The message is skipped, and the money is never added
+        - SQLite also reverts the first transaction
+        - The message goes to the DLQ after the first attempt
+      answer: 0
+      reveal: The ID is already saved, so the worker thinks that everything is done. If the ID and the change are in the same transaction, both are reverted, and the second attempt works.
 real_life:
   use: |-
-    Design every background worker assuming messages **will arrive out of order and multiple times** (at-least-once). Keep `INSERT INTO processed_msgs` and business writes inside **one ACID database transaction**, and always acknowledge *after* commit completes cleanly (DDIA Ch 8 & Ch 12).
+    Always expect that a message can arrive twice or in another order. This is true for almost every queue.
 
-    Cap transient retries with backoff and route exhausted failures (`attempts >= 3`) to a queryable **Dead-Letter Queue (`dlq`)** alongside an alert so ops can inspect and replay poison payloads safely.
+    Set an alarm for the DLQ. A person should find out why the message failed. After the correction, you can send it again, and the stored IDs prevent double work.
   story:
     label: illustrative
     text: |-
-      In an illustrative webhook dispatcher outage, the worker skipped checking `processed_events` on redeliveries, committed acknowledgment before confirming target updates, and retried malformed events up to `999` times with no DLQ routing. Duplicate webhooks double-processed orders while poison payloads clogged the worker pool.
+      A service forwarded messages to the systems of its customers. It didn't check IDs, so some orders were created twice. It also confirmed messages before the work was finished, and it repeated wrong messages up to 999 times.
 
-      Adding transactional `msg_id` deduplication, moving ack inside the single commit, and parking failed deliveries in `dlq` on attempt 3 resolved both problems.
-
-engineer_note: 'Put `INSERT OR IGNORE INTO processed (msg_id)` inside the same transaction as the side effect, ack strictly after commit, and move messages hitting max attempts to a DLQ.'
-
+      The team stored the IDs in the same transaction, confirmed only at the end, and moved a message to the DLQ after the third attempt.
+engineer_note: Store the ID of the message in the same transaction as the change, and confirm it only after that. Move a message to the DLQ after a fixed number of attempts.
 checks:
-- prompt: "Why put `INSERT OR IGNORE INTO processed (msg_id)` inside the **same** database transaction as the wallet credit `UPDATE`?"
-  choices:
-  - "If the credit succeeds, both commit atomically (`200 acked`); if the credit fails, rollback erases `msg_id` from `processed` so retries are not skipped"
-  - "Because SQLite requires `INSERT` before every `UPDATE`"
-  - "Because `OR IGNORE` speeds up `SELECT` queries"
-  answer: 0
-  explanation: "Coupling the dedupe marker and business mutation inside one transaction ensures crash/error rollbacks never mark failed deliveries as completed."
-- prompt: "What happens to a queue without a Dead-Letter Queue (DLQ) when a malformed payload keeps raising exceptions forever?"
-  choices:
-  - "The poison message gets redelivered endlessly, consuming worker concurrency and starving valid messages"
-  - "Brokers silently fix malformed JSON after 5 tries"
-  - "The database automatically deletes bad messages after 1 failure"
-  answer: 0
-  explanation: "Routing unrecoverable payloads to a DLQ after bounded retries isolates faults and lets healthy backlog drain."
-
+  - prompt: Why are the ID and the change of the account in the same transaction?
+    choices:
+      - Either both are saved or none. So a failed message can be repeated
+      - SQLite needs an `INSERT` before each `UPDATE`
+      - '`OR IGNORE` makes a `SELECT` faster'
+    answer: 0
+    explanation: If the change fails, the ID is removed too. So the next attempt is not skipped by mistake.
+  - prompt: A message contains wrong data and always fails. There is no DLQ. What happens?
+    choices:
+      - It is repeated forever and takes time from the other messages
+      - The broker corrects the data after 5 attempts
+      - The database deletes it after the first error
+    answer: 0
+    explanation: The broker sends it again and again. The worker is busy with it, and the correct messages have to wait.
 deck:
-- level: core
-  question: How do at-least-once delivery, idempotent consumers, and dead-letter queues fit together?
-  weak: At-least-once queues guarantee each callback executes at most once without dedupe code.
-  s15: "At-least-once brokers retry whenever acks drop, so consumers deduplicate `msg_id` inside one DB transaction, ack strictly *after* commit, and move poison messages to a DLQ after bounded attempts."
-  s45: |-
-    Distributed queues cannot offer zero-duplicate transport cheaply over unreliable networks, so they default to at-least-once delivery: keep re-sending until the worker explicitly ACKs. Safe workers handle duplicates by checking/inserting `msg_id` atomically inside the same SQL transaction that updates balances (`rc == 0 -> duplicate_ack`), returning ACK only once commit succeeds. For deterministic failures, a retry ceiling (`MAX_TRIES = 3`) shunts broken messages to a Dead-Letter Queue so healthy traffic keeps flowing.
-  followup:
-    question: Can you achieve an exactly-once *effect* over an at-least-once queue?
-    answer: Yes—DDIA Ch 8 & Ch 12 explain that at-least-once delivery combined with transactional idempotent consumers yields effectively-once side effects.
-- level: why
-  question: Why does an exception inside `async with labdb.transaction()` require tracking `tries` in a *second* transaction (or broker metadata) rather than inside the rolled-back transaction?
-  weak: Because Python forbids integer additions inside transactions.
-  s15: "When the work transaction rolls back on failure, any `tries + 1` increment inside that same transaction rolls back too, leaving retries stuck at attempt 1 forever."
-  s45: |-
-    If you increment `attempts` inside the exact transaction that rolls back on failure, SQL discards the incremented counter alongside the failed write—so the poison message appears as attempt #1 on every retry! Real brokers track delivery counts in queue metadata outside the consumer's DB transaction (or increment attempts/park into `dlq` in a separate committed error-handling transaction).
-  followup:
-    question: What makes an external non-DB side effect (like Stripe or email) harder than pure SQL dedupe?
-    answer: Sending an email cannot roll back cleanly with SQL; either pass an `Idempotency-Key` to the external provider or record completion cleanly using an outbox/state flag.
-- level: tradeoff
-  question: How do you choose between immediate retry vs exponential backoff + DLQ?
-  weak: Tight zero-delay loops recover faster when an upstream is overloaded.
-  s15: "Tight retries amplify outages (retry storms); exponential backoff + jitter gives transient blips time to heal before routing permanent failures to a DLQ after ~3–5 attempts."
-  s45: |-
-    Immediate zero-delay redelivery hammers already-struggling downstream services and burns queue worker CPU. Adding exponential backoff (`base * 2^attempt + jitter`, DDIA Ch 2) lets brief network blips pass while capping total attempts (`3`–`5`) before parking dead messages into the DLQ for manual inspection and replay.
-  followup:
-    question: Should a malformed JSON schema error (`422`) retry 3 times or go straight to DLQ?
-    answer: Non-transient bad payloads cannot succeed on retry, so routing unrecoverable schema errors immediately to the DLQ skips wasted retries.
-
+  - level: core
+    question: How do at-least-once delivery, idempotent consumers, and dead-letter queues fit together?
+    weak: At-least-once queues guarantee each callback executes at most once without dedupe code.
+    s15: At-least-once brokers retry whenever acks drop, so consumers deduplicate `msg_id` inside one DB transaction, ack strictly *after* commit, and move poison messages to a DLQ after bounded attempts.
+    s45: 'Distributed queues cannot offer zero-duplicate transport cheaply over unreliable networks, so they default to at-least-once delivery: keep re-sending until the worker explicitly ACKs. Safe workers handle duplicates by checking/inserting `msg_id` atomically inside the same SQL transaction that updates balances (`rc == 0 -> duplicate_ack`), returning ACK only once commit succeeds. For deterministic failures, a retry ceiling (`MAX_TRIES = 3`) shunts broken messages to a Dead-Letter Queue so healthy traffic keeps flowing.'
+    followup:
+      question: Can you achieve an exactly-once *effect* over an at-least-once queue?
+      answer: Yes—DDIA Ch 8 & Ch 12 explain that at-least-once delivery combined with transactional idempotent consumers yields effectively-once side effects.
+  - level: why
+    question: Why does an exception inside `async with labdb.transaction()` require tracking `tries` in a *second* transaction (or broker metadata) rather than inside the rolled-back transaction?
+    weak: Because Python forbids integer additions inside transactions.
+    s15: When the work transaction rolls back on failure, any `tries + 1` increment inside that same transaction rolls back too, leaving retries stuck at attempt 1 forever.
+    s45: 'If you increment `attempts` inside the exact transaction that rolls back on failure, SQL discards the incremented counter alongside the failed write—so the poison message appears as attempt #1 on every retry! Real brokers track delivery counts in queue metadata outside the consumer''s DB transaction (or increment attempts/park into `dlq` in a separate committed error-handling transaction).'
+    followup:
+      question: What makes an external non-DB side effect (like Stripe or email) harder than pure SQL dedupe?
+      answer: Sending an email cannot roll back cleanly with SQL; either pass an `Idempotency-Key` to the external provider or record completion cleanly using an outbox/state flag.
+  - level: tradeoff
+    question: How do you choose between immediate retry vs exponential backoff + DLQ?
+    weak: Tight zero-delay loops recover faster when an upstream is overloaded.
+    s15: Tight retries amplify outages (retry storms); exponential backoff + jitter gives transient blips time to heal before routing permanent failures to a DLQ after ~3–5 attempts.
+    s45: Immediate zero-delay redelivery hammers already-struggling downstream services and burns queue worker CPU. Adding exponential backoff (`base * 2^attempt + jitter`, DDIA Ch 2) lets brief network blips pass while capping total attempts (`3`–`5`) before parking dead messages into the DLQ for manual inspection and replay.
+    followup:
+      question: Should a malformed JSON schema error (`422`) retry 3 times or go straight to DLQ?
+      answer: Non-transient bad payloads cannot succeed on retry, so routing unrecoverable schema errors immediately to the DLQ skips wasted retries.
 docs_card:
   title: Transactional Deduplication & Retries
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "INSERT OR IGNORE INTO processed (msg_id) VALUES (?)"
-    params:
-    - name: msg_id
-      meaning: Unique delivery identifier; `rowcount == 0` identifies an already committed duplicate cleanly.
-    gotcha: "Execute inside the same `labdb.transaction()` as the write so failed runs roll back the marker too."
-    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  - signature: "raise HTTPException(503, detail='retry later') vs status='dlq'"
-    params:
-    - name: 503 vs dlq
-      meaning: Return `503` for retries `< MAX_TRIES`, then insert into `dlq` and ack/retire on `>= MAX_TRIES`.
-    gotcha: "Never ack a message before executing work, and never omit DLQ eviction on persistent failures."
-    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
-
+    - signature: INSERT OR IGNORE INTO processed (msg_id) VALUES (?)
+      params:
+        - name: msg_id
+          meaning: The ID of the message. If 0 rows were inserted, it was already handled.
+      gotcha: Do this in the same transaction as the change.
+      url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    - signature: raise HTTPException(503, detail='retry later') vs status='dlq'
+      params:
+        - name: 503 vs dlq
+          meaning: '503 means: please send it again. After the maximum, store it in the DLQ and confirm it.'
+      gotcha: Never confirm a message before the work is saved.
+      url: https://fastapi.tiangolo.com/tutorial/handling-errors/
 resources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  kind: docs
-  level: builder
-  minutes: 8
-- title: 'FastAPI docs, "Handling Errors" (undated page, read 16 Dec 2026)'
-  url: https://fastapi.tiangolo.com/tutorial/handling-errors/
-  kind: docs
-  level: beginner
-  minutes: 5
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    kind: docs
+    level: builder
+    minutes: 8
+  - title: FastAPI docs, "Handling Errors" (undated page, read 16 Dec 2026)
+    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+    kind: docs
+    level: beginner
+    minutes: 5
 deeper:
-  summary: At-most-once vs at-least-once vs exactly-once terminology, and replaying DLQ items.
+  summary: At most once, at least once and exactly once, and how to repeat messages from the DLQ.
   minutes: 2
   text: |-
-    **Replaying a DLQ safely.** Once engineers fix the downstream bug or bad payload shape, replaying items from `dlq` back into the main queue relies on the exact same `msg_id` deduplication table so already-completed siblings never re-run.
+    **Three kinds of delivery.** "At most once" means that a message can get lost, but never arrives twice. "At least once" means that it is never lost, but can arrive twice.
 
-    **Ack vs Nack.** In AMQP/SQS brokers, returning `200` / `"acked"` corresponds to ACK (removing from visible queue), whereas returning `503` NACKs for visibility-timeout redelivery.
+    Nobody can guarantee "exactly once" for the delivery itself. With stored IDs, you get the same effect.
 
+    **Messages from the DLQ.** After you have corrected the mistake, put them back into the normal queue. Because of the stored IDs, nothing is done twice.
 practice:
   signals:
-  - when: 'consumer runs side effect without checking/inserting msg_id in processed'
-    think: duplicate payouts; add transactional msg_id dedupe
-  - when: 'consumer marks message processed in separate autocommit tx before work runs'
-    think: ack-before-effect drops jobs; move inside single tx
-  - when: 'consumer returns 503 forever without moving attempt 3 to dlq'
-    think: poison message loop; park in dlq on tries >= 3
-  patterns: [faults-durable-queues]
-  asked: [lab-dlq-payout-consumer, lab-dlq-pr-webhooks]
+    - when: consumer runs side effect without checking/inserting msg_id in processed
+      think: duplicate payouts; add transactional msg_id dedupe
+    - when: consumer marks message processed in separate autocommit tx before work runs
+      think: ack-before-effect drops jobs; move inside single tx
+    - when: consumer returns 503 forever without moving attempt 3 to dlq
+      think: poison message loop; park in dlq on tries >= 3
+  patterns:
+    - faults-durable-queues
+  asked:
+    - lab-dlq-payout-consumer
+    - lab-dlq-pr-webhooks
   first: lab-dlq-payout-consumer
   labs:
     transfer: lab-dlq-payout-consumer
@@ -254,10 +282,10 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A book club sent meeting reminders through a queue. The broker sometimes delivered a message twice, and one entry with a broken address failed again and again.
+      A book club sends reminders with a queue. Sometimes a message arrives twice. One member has entered a wrong address, and this message always fails.
 
-      The program below consumes the same four messages twice, with 3 tries each: once without a dedupe check and once with it.
-  goal: "Consume four messages, one repeated and one with a bad address, with 3 tries each: first without dedupe, then with it."
+      The program handles the same four messages twice, without and with a check of the ID.
+  goal: Handle four messages, one of them twice and one with a wrong address. Compare the result without and with stored IDs.
   code: |-
     def consume(messages, dedupe, max_attempts):
         queue, deliveries = list(messages), 0
@@ -289,33 +317,37 @@ worked_scenario:
     def main():
         return {"no dedupe": consume(MESSAGES, False, 3),
                 "dedupe": consume(MESSAGES, True, 3)}
-
   walkthrough:
-  - line: 7
-    note: "With dedupe, an id that was handled before is acknowledged and skipped, so the second m-1 sends nothing."
-  - line: 12
-    note: "The send comes before the id is recorded. The lesson's consumer records the id in the same transaction as its write."
-  - line: 16
-    note: "After `max_attempts` failures the message goes to the dead-letter list instead of back into the queue."
-  - line: 19
-    note: "A failed message goes to the back of the queue, as a broker redelivers a message nobody acknowledged."
-  - line: 24
-    note: "m-2 has no address, so it fails on every try. It is a poison message: retries never help."
-  - line: 29
-    note: "Both runs make 6 deliveries: the second m-1 still arrives and m-2 is tried 3 times. Only without dedupe does Ana get two reminders."
+    - line: 7
+      note: This ID was already handled. Confirm it and continue.
+    - line: 12
+      note: First the email and then the ID. In a database, you would save both in one transaction.
+    - line: 16
+      note: After the maximum number of attempts, it goes to the DLQ and not back into the queue.
+    - line: 19
+      note: A failed message goes to the end of the queue and is sent again later.
+    - line: 24
+      note: This address is wrong, so each attempt fails.
+    - line: 29
+      note: Both need 6 deliveries. But without the check, Ana gets two emails.
 practice_scenario:
   domain: parcel locker notifications
   story:
     label: illustrative
-    text: |-
-      Parcel lockers text a pickup code when a parcel arrives. The queue delivers at least once, so a customer must not get the same text twice, and a broken message must not be retried forever.
+    text: A parcel service sends an SMS when a parcel arrives. The queue can deliver a message twice, but the customer should get only one SMS.
   task: |-
-    Write `deliveries(events, max_attempts)`. Each event is `[msg_id, ok]`, one delivery and whether handling it worked. Return `[processed, dead]`, two lists of ids in the order they were added.
+    Write `deliveries(events, max_attempts)`. Each event is `[msg_id, ok]`.
 
-    Skip any event for an id already processed or dead. A message goes to `dead` on its `max_attempts`-th failure.
+    `ok` says if the attempt worked. Return `[processed, dead]`, two lists of IDs.
+
+    - The ID is already in one of the lists: skip the event.
+    - `ok` is `True`: add the ID to `processed`.
+    - `ok` is `False`: count the failure. At the `max_attempts`-th failure, add the ID to `dead`.
   function:
     name: deliveries
-    params: [events, max_attempts]
+    params:
+      - events
+      - max_attempts
   starter: |-
     def deliveries(events, max_attempts):
         processed, dead, fails = [], [], {}
@@ -328,27 +360,77 @@ practice_scenario:
                 dead.append(msg_id)
         return [processed, dead]
   tests:
-  - name: each message is processed once
-    args: [[["p-1", true], ["p-1", true]], 3]
-    expected: [["p-1"], []]
-  - name: a failure then a success
-    args: [[["p-1", false], ["p-1", true]], 3]
-    expected: [["p-1"], []]
-  - name: the third failure goes to dead
-    args: [[["p-2", false], ["p-2", false], ["p-2", false]], 3]
-    expected: [[], ["p-2"]]
-  - name: a poison message doesn't block others
-    args: [[["p-2", false], ["p-3", true], ["p-2", false], ["p-2", false], ["p-4", true]], 3]
-    expected: [["p-3", "p-4"], ["p-2"]]
-  - name: a dead message is not counted again
-    args: [[["p-2", false], ["p-2", false], ["p-2", false]], 2]
-    expected: [[], ["p-2"]]
-  - name: no events
-    args: [[], 3]
-    expected: [[], []]
+    - name: each message is processed once
+      args:
+        - - - p-1
+            - true
+          - - p-1
+            - true
+        - 3
+      expected:
+        - - p-1
+        - []
+    - name: a failure then a success
+      args:
+        - - - p-1
+            - false
+          - - p-1
+            - true
+        - 3
+      expected:
+        - - p-1
+        - []
+    - name: the third failure goes to dead
+      args:
+        - - - p-2
+            - false
+          - - p-2
+            - false
+          - - p-2
+            - false
+        - 3
+      expected:
+        - []
+        - - p-2
+    - name: a poison message doesn't block others
+      args:
+        - - - p-2
+            - false
+          - - p-3
+            - true
+          - - p-2
+            - false
+          - - p-2
+            - false
+          - - p-4
+            - true
+        - 3
+      expected:
+        - - p-3
+          - p-4
+        - - p-2
+    - name: a dead message is not counted again
+      args:
+        - - - p-2
+            - false
+          - - p-2
+            - false
+          - - p-2
+            - false
+        - 2
+      expected:
+        - []
+        - - p-2
+    - name: no events
+      args:
+        - []
+        - 3
+      expected:
+        - []
+        - []
   hints:
-  - "Check both lists before you handle an event, and `continue` if the id is in either."
-  - "Count failures per id in a dict, and compare with `>=` after adding 1."
+    - First check if the ID is in `processed` or `dead`, and use `continue`.
+    - Count the failures of each ID in a dict. First add 1 and then compare with `>=`.
   solution: |-
     def deliveries(events, max_attempts):
         processed, dead, fails = [], [], {}

@@ -1,252 +1,300 @@
 id: backend-m9-transactional-outbox
 track: backend
 module: backend-m9
-title: "Transactional outbox: ending dual writes cleanly"
-summary: "Keep domain writes and an outbox row inside one ACID transaction, relay pending rows only before marking sent, and deduplicate by event ID."
+title: 'Outbox: save the order and the message together'
+summary: An app saves an order and then sends a message about it. Learn why one of the two can get lost, and how a table in the database solves this.
 tier: B
 level: builder
 fast_track: true
 position: 3
 minutes: 8
-prereqs: [backend-m9-retries-dlq-at-least-once, backend-m5-transactions-acid]
-as_of: "2026-12"
+prereqs:
+  - backend-m9-retries-dlq-at-least-once
+  - backend-m5-transactions-acid
+as_of: 2026-12
 sources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-- title: 'SQLAlchemy 2.0 docs, "Defining Constraints and Indexes" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/core/constraints.html
-- title: 'Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases" (Python 3.15.3 documentation, read 17 Dec 2026)'
-  url: https://docs.python.org/3/library/sqlite3.html
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - title: SQLAlchemy 2.0 docs, "Defining Constraints and Indexes" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/core/constraints.html
+  - title: Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases" (Python 3.15.3 documentation, read 17 Dec 2026)
+    url: https://docs.python.org/3/library/sqlite3.html
 lifecycle: transaction
 lifecycle_note: Domain writes and outbox event inserts commit atomically inside one SQL transaction; a relay marks rows sent only after broker publish succeeds.
-
-question: "Your checkout route saves an order in SQL and then tries to publish `order_placed` to Kafka/Redis—when the broker drops, the order exists with no event, or publishing first sends phantom events for rolled-back orders. How do you stop dual-write drift?"
-
+question: Your app saves an order and then tells the email service. If it crashes between the two steps, the order exists, but nobody gets an email. How do you make sure that both happen?
 idea:
   text: |-
-    Writing to two separate storage systems (database + message broker) inside one HTTP handler is a **dual write** (DDIA Ch 12 & Ch 13). Even if `commit()` runs right before `broker.publish()`, a crash or timeout between them leaves data silently out of sync.
+    The database and the broker are two different systems. There is no transaction for both.
 
-    The **transactional outbox** pattern keeps all request writes inside **one single ACID store**: your transaction inserts both the domain record (such as an order or transfer) and an **`outbox` table row** (`status = 'pending'`) atomically.
+    If you save first, the message can get lost. If you send first, there can be a message for an order that was never saved.
 
-    A separate **relay** polls `WHERE status = 'pending'`, publishes to downstream consumers, and updates `status = 'sent'` **strictly after** publish confirms—while downstream consumers deduplicate by `event_id` for at-least-once replays.
+    The solution is a table in your own database, the **outbox**. In one transaction, you save two things:
+
+    - the order
+    - a row in the outbox with the message and the status "pending"
+
+    So either both exist or none.
+
+    A second program, the **relay**, reads the pending rows. It first sends the message and then sets the status to "sent".
+
+    If it crashes between these steps, the message is sent again. So the receiver must recognise the ID, as in the last lesson.
   figure:
     kind: table
-    alt: "Comparison of dual writes vs transactional outbox: publishing before commit leaks phantom events on DB rollback; publishing after commit drops events on crash; transactional outbox inside one SQL tx plus post-publish relay and consumer dedupe prevents both phantom and lost events."
-    caption: "Outbox rows share the database commit boundary so events never drift from state."
+    alt: 'Send first and then save: if saving fails, there is a message without an order. Save first and then send: after a crash, the message is missing. Outbox: if saving fails, there is no message, and after a crash the row stays pending.'
+    caption: With an outbox, the order and the message always match.
     tables:
-    - title: "eliminating dual-write drift"
-      columns: [pattern, if SQL rolls back, if broker fails after commit]
-      highlight: [if broker fails after commit]
-      rows:
-      - cells: ["publish before SQL commit", "phantom event sent for failed tx", "SQL crash loses record"]
-      - cells: ["commit then publish", "no phantom event", "missing event forever (lost write)"]
-      - cells: ["transactional outbox + relay", "rollback erases outbox row too", "stays pending and retries cleanly"]
-
+      - title: Two systems, two steps
+        columns:
+          - order of the steps
+          - saving fails
+          - crash in between
+        highlight:
+          - crash in between
+        rows:
+          - cells:
+              - send, then save
+              - message without an order
+              - message without an order
+          - cells:
+              - save, then send
+              - no message, correct
+              - the message is missing
+          - cells:
+              - save both in the outbox
+              - no message, correct
+              - the row stays pending
 analogy:
   text: |-
-    Think of slipping an invoice carbon copy straight into the office mail **outbox tray** right on your desk inside the same signature motion that closes the ledger book. Even if the courier truck breaks down outside, the carbon copy never leaves the desk until the courier actually signs off (`status = 'sent'`).
+    An employee writes an order into a book. At the same time, they put a letter into the box "outgoing mail" on the desk. Later, somebody takes the letters to the post office.
 
-    If the deal falls through halfway (`rollback`), you rip up both ledger page and carbon copy together before either reaches the courier.
-  breaks: Paper trays require manual checks; SQL transactions guarantee atomic commit/rollback of both business row and `outbox` row even across power loss.
-
+    If the post office is closed, the letter stays in the box and is sent the next day. If the order is cancelled immediately, the employee removes both.
+  breaks: On a desk, somebody can forget the letter. In a database, a transaction saves both rows or none.
 example:
   text: |-
-    In an e-commerce order service, `POST /orders` runs `async with labdb.transaction() as tx:` to deduct inventory (`WHERE stock >= ?`), insert the order, and `INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')`.
+    `POST /orders` does three things in one transaction:
 
-    If stock deduction fails (`409`), the entire block rolls back (`0` outbox rows). Afterward, `/outbox/relay` reads `pending` rows, calls `publish(event_id, payload)` first, and updates `status = 'sent'` only after publishing succeeds.
+    - Reduce the stock, but only if there is enough.
+    - Save the order.
+    - Insert a row with `ev-1` and "pending" into the outbox.
+
+    If the stock is not enough, the answer is 409, and nothing is saved. So there is also no message.
+
+    Later, the relay reads the row, sends `ev-1`, and sets it to "sent". If the broker doesn't answer, the row stays "pending" for the next attempt.
   figure:
     kind: flow
-    alt: "Single SQL transaction writes order and outbox pending row together (rollback discards both). Separate relay publishes event first and marks sent afterward; consumer deduplicates by event_id."
-    caption: "Atomic SQL commit, post-publish relay update, and consumer event_id deduplication."
+    alt: One transaction saves the order and the outbox row. The relay reads pending rows and sends the message first. Then it sets the row to sent. The receiver recognises the ID.
+    caption: First send, and only then set the row to sent.
     motion: dot
     nodes:
-    - {id: tx, label: single SQL tx, sub: "order + outbox row"}
-    - {id: rly, label: relay pending, sub: "publish first!"}
-    - {id: snt, label: mark outbox sent, sub: "only after ack", accent: true}
-    - {id: con, label: consumer dedupes, sub: "UNIQUE event_id"}
+      - id: tx
+        label: One transaction
+        sub: order + outbox
+      - id: rly
+        label: Relay
+        sub: sends first
+      - id: snt
+        label: 'Status: sent'
+        sub: only after that
+        accent: true
+      - id: con
+        label: Receiver
+        sub: checks the ID
     edges:
-    - {from: tx, to: rly, label: committed pending}
-    - {from: rly, to: snt, label: publish ok}
-    - {from: snt, to: con, label: at-least-once}
-
+      - from: tx
+        to: rly
+        label: pending
+      - from: rly
+        to: snt
+        label: it worked
+      - from: snt
+        to: con
 annotated_example:
   title: Atomic order + outbox insert with safe post-publish relay
   domain: e-commerce orders
   lines:
-  - code: "import json"
-  - code: "from fastapi import FastAPI, HTTPException, Query"
-  - code: "import labdb"
-  - code: "app = FastAPI()"
-  - code: "@app.post(\"/orders\", status_code=201)"
-    note: Keeps business row and outbox event in one ACID commit.
-  - code: "async def place_order("
-  - code: "    oid: str, sku: str, qty: int = Query(ge=-2**63, lt=2**63)"
-    note: Bounds the number to SQLite's 64-bit INTEGER, so a 40-digit value answers 422 instead of an overflow 500.
-  - code: "):"
-  - code: "    async with labdb.transaction() as tx:"
-  - code: "        sql_s = \"UPDATE stock SET q=q-? WHERE sku=? AND q>=?\""
-    note: Checks stock >= qty atomically inside the transaction.
-  - code: "        rc = await tx.execute(sql_s, (qty, sku, qty))"
-  - code: "        if rc == 0:"
-    note: 409 rolls back automatically so zero phantom outbox rows appear.
-  - code: "            raise HTTPException(409, detail=\"no stock\")"
-  - code: "        sql_o = \"INSERT INTO orders VALUES (?, ?, ?)\""
-  - code: "        await tx.execute(sql_o, (oid, sku, qty))"
-  - code: "        ev = json.dumps({\"oid\": oid, \"sku\": sku, \"qty\": qty})"
-  - code: "        sql_b = \"INSERT INTO outbox VALUES (?, ?, 'pending')\""
-    note: Inserts pending outbox row inside the exact same transaction.
-  - code: "        await tx.execute(sql_b, (f\"ev-{oid}\", ev))"
-  - code: "    return {\"order_id\": oid}"
-  - code: "@app.post(\"/outbox/relay\")"
-    note: Relay marks rows sent strictly after downstream publish passes.
-  - code: "async def run_relay(fail_broker: bool = False):"
-  - code: "    sql_p = \"SELECT id, event_id FROM outbox WHERE status=?\""
-  - code: "    rows = await labdb.fetchall(sql_p, (\"pending\",))"
-  - code: "    for row_id, eid in rows:"
-  - code: "        if fail_broker:"
-    note: Broker outage leaves row pending for safe retry next run.
-  - code: "            raise HTTPException(502, detail=\"broker down\")"
-  - code: "        sql_h = \"INSERT OR IGNORE INTO handled VALUES (?)\""
-    note: Deduplicate delivery on consumer side using INSERT OR IGNORE.
-  - code: "        await labdb.execute(sql_h, (eid,))"
-  - code: "        sql_u = \"UPDATE outbox SET status='sent' WHERE id=?\""
-    note: Marks row sent strictly after downstream grant succeeds.
-  - code: "        await labdb.execute(sql_u, (row_id,))"
-    note: Updates only the current relayed row id atomically.
-  - code: "    return {\"relayed\": len(rows)}"
-    note: Returns total relayed events processed in this batch.
-
+    - code: import json
+    - code: from fastapi import FastAPI, HTTPException, Query
+    - code: import labdb
+    - code: app = FastAPI()
+    - code: '@app.post("/orders", status_code=201)'
+      note: Saves the order and the message together.
+    - code: async def place_order(
+    - code: '    oid: str, sku: str, qty: int = Query(ge=-2**63, lt=2**63)'
+      note: SQLite can store only numbers up to 64 bits. A larger one gets a 422.
+    - code: '):'
+    - code: '    async with labdb.transaction() as tx:'
+    - code: '        sql_s = "UPDATE stock SET q=q-? WHERE sku=? AND q>=?"'
+      note: Reduces the stock only if there is enough.
+    - code: '        rc = await tx.execute(sql_s, (qty, sku, qty))'
+    - code: '        if rc == 0:'
+      note: 0 rows, so there is not enough. Everything is reverted.
+    - code: '            raise HTTPException(409, detail="no stock")'
+    - code: '        sql_o = "INSERT INTO orders VALUES (?, ?, ?)"'
+    - code: '        await tx.execute(sql_o, (oid, sku, qty))'
+    - code: '        ev = json.dumps({"oid": oid, "sku": sku, "qty": qty})'
+    - code: '        sql_b = "INSERT INTO outbox VALUES (?, ?, ''pending'')"'
+      note: The message is saved in the same transaction.
+    - code: '        await tx.execute(sql_b, (f"ev-{oid}", ev))'
+    - code: '    return {"order_id": oid}'
+    - code: '@app.post("/outbox/relay")'
+      note: This is the relay. It sends the open messages.
+    - code: 'async def run_relay(fail_broker: bool = False):'
+    - code: '    sql_p = "SELECT id, event_id FROM outbox WHERE status=?"'
+    - code: '    rows = await labdb.fetchall(sql_p, ("pending",))'
+    - code: '    for row_id, eid in rows:'
+    - code: '        if fail_broker:'
+      note: The broker doesn't answer. The row stays pending.
+    - code: '            raise HTTPException(502, detail="broker down")'
+    - code: '        sql_h = "INSERT OR IGNORE INTO handled VALUES (?)"'
+      note: The receiver stores the ID, so a second delivery has no effect.
+    - code: '        await labdb.execute(sql_h, (eid,))'
+    - code: '        sql_u = "UPDATE outbox SET status=''sent'' WHERE id=?"'
+      note: Only now, the row is set to sent.
+    - code: '        await labdb.execute(sql_u, (row_id,))'
+      note: Changes only the row of this message.
+    - code: '    return {"relayed": len(rows)}'
+      note: The number of messages that were sent.
 visual:
-  intro: "Outbox and downstream delivery outcomes across failed business check (`409`), transient relay broker outage (`502` then retry), and duplicate consumer delivery."
+  intro: 'Four cases: too little money, a broker that doesn''t answer, a second attempt, and a message that arrives twice.'
   figure:
     kind: table
-    alt: "Four scenarios under transactional outbox: rejected 409 business tx produces 0 outbox rows; relay failure keeps status pending; retry marks sent once broker recovers; duplicate consumer event_id delivers downstream notice once."
-    caption: "No phantom events on rollback, no lost events on broker drop, and single delivery."
+    alt: 'Too little money: no outbox row and no message. Broker doesn''t answer: the row stays pending. Second attempt: the row is set to sent, one message. The message arrives twice: the receiver ignores the second one.'
+    caption: No message is lost, and none has an effect twice.
     tables:
-    - title: "transactional outbox guarantees"
-      columns: [scenario, outbox status, downstream effect]
-      highlight: [outbox status]
-      rows:
-      - cells: ["409 insufficient funds", "(0 rows — rolled back)", "0 phantom events"]
-      - cells: ["relay fails 502 mid-run", "remains pending", "safe to retry next run"]
-      - cells: ["relay succeeds on retry", "transitions pending -> sent", "1 downstream delivery"]
-      - cells: ["consumer re-receives event_id", "already sent", "deduplicated (still 1)"]
+      - title: What happens to the message?
+        columns:
+          - case
+          - row in the outbox
+          - at the receiver
+        highlight:
+          - row in the outbox
+        rows:
+          - cells:
+              - too little money, 409
+              - none
+              - nothing
+          - cells:
+              - the broker doesn't answer
+              - stays pending
+              - nothing yet
+          - cells:
+              - second attempt
+              - pending → sent
+              - 1 message
+          - cells:
+              - it arrives twice
+              - sent
+              - the second one is ignored
   predict:
-  - prompt: "A relay reads `SELECT * FROM outbox WHERE status = 'pending'`, runs `UPDATE outbox SET status = 'sent'` **first**, and then calls `broker.publish(event)` which raises `502 Bad Gateway`. Why is the event permanently lost?"
-    choices:
-    - "Because subsequent relay runs filter `WHERE status = 'pending'` and skip the row already marked `'sent'` even though `publish` failed"
-    - "Because SQLite deletes rows marked `'sent'` after 1 second"
-    - "Because `502` automatically clears `outbox`"
-    answer: 0
-    reveal: "Updating `'sent'` before confirming broker acknowledgment creates an at-most-once drop bug. Always publish first, then update `status = 'sent'`."
-
+    - prompt: A relay reads the pending rows. It first sets a row to "sent" and then calls `broker.publish(event)`. This call fails with a 502. What happens to the message?
+      choices:
+        - It is lost, because the next run reads only rows with `pending`
+        - SQLite deletes the row after 1 second
+        - The 502 empties the outbox
+      answer: 0
+      reveal: The next run reads only pending rows, and this one is already set to "sent". So always send first and then change the status.
 real_life:
   use: |-
-    Never publish to Kafka, RabbitMQ, or Redis Streams inside an API handler alongside SQL writes when consistency matters. Insert domain changes and `outbox` rows together inside **one SQL transaction**, publish out of band via polling relay or Debezium CDC (DDIA Ch 12), and update `'sent'` only after broker ack.
+    Use an outbox if another system must know about every change: an email service, a warehouse, or a search index. If a lost message is no problem, you don't need it.
 
-    Always keep downstream consumers idempotent by deduplicating on `event_id` because relays can crash *after* broker publish yet *before* updating `'sent'`.
+    Some tools read the changes directly from the log of the database, for example Debezium. This is called **change data capture** (CDC). You can use it to read the outbox.
   story:
     label: illustrative
     text: |-
-      In an illustrative retail loyalty rewards outage, checkout inserted `outbox` via autocommit outside the transaction—sending points for rolled-back orders—while the relay marked `'sent'` before calling the rewards broker and the consumer skipped `event_id` deduplication.
+      A shop gave its customers points for each order. The outbox row was saved outside of the transaction, so some customers got points for orders that failed. The relay also set the row to "sent" before it had sent the message, so other points were lost.
 
-      Moving outbox insertion inside `labdb.transaction()`, flipping relay order to publish-then-mark, and deduplicating `event_id` in SQL cured every phantom, lost, and duplicate point grant.
-
-engineer_note: "Commit domain mutation + pending outbox row inside one SQL transaction, let the relay mark 'sent' strictly after publish succeeds, and deduplicate by `event_id` downstream."
-
+      The team put both into one transaction and changed the order of the steps in the relay. The receiver now also checks the ID, so nobody gets points twice.
+engineer_note: Save the change and the outbox row in one transaction. The relay first sends and then sets the row to sent, and the receiver checks the ID.
 checks:
-- prompt: "Why does inserting an `outbox` row inside the exact same `labdb.transaction()` as the business write prevent phantom events?"
-  choices:
-  - "If the business check raises `409` or crashes, transaction rollback erases both the domain write and the `outbox` row together"
-  - "Because `labdb` pauses HTTP responses until Kafka ACKs"
-  - "Because SQLite deletes `outbox` rows automatically on `SELECT`"
-  answer: 0
-  explanation: "Coupling business state and pending event inside one ACID commit guarantees events exist if and only if the business write committed."
-- prompt: "What happens if a relay publishes an event to the broker and then crashes right *before* running `UPDATE outbox SET status = 'sent'`?"
-  choices:
-  - "The next relay run retries and sends the event a second time (`at-least-once`), so the downstream consumer deduplicates cleanly using `event_id`"
-  - "The database permanently loses the event"
-  - "The consumer rejects all future events with `500`"
-  answer: 0
-  explanation: "At-least-once relay retries paired with consumer `event_id` deduplication achieve safe end-to-end delivery without two-phase commit."
-
+  - prompt: Why is the outbox row saved in the same transaction as the order?
+    choices:
+      - Either both are saved or none
+      - The database waits for the answer of the broker
+      - SQLite deletes the row after each `SELECT`
+    answer: 0
+    explanation: If the order fails, the row is reverted too. So there is never a message about an order that doesn't exist.
+  - prompt: The relay sends a message and crashes before it sets the row to "sent". What happens next?
+    choices:
+      - The message is sent again, and the receiver ignores it because of the ID
+      - The message is lost
+      - The receiver answers all later messages with a 500
+    answer: 0
+    explanation: The row is still pending, so the message is sent a second time. This is not a problem if the receiver knows the ID.
 deck:
-- level: core
-  question: What is the transactional outbox pattern and how does it eliminate dual-write bugs?
-  weak: Transactional outbox wraps Kafka and PostgreSQL in a single network socket.
-  s15: "Write the business change and a `pending` outbox event inside **one ACID database transaction**, then let a relay publish pending rows and mark `'sent'` afterward while consumers deduplicate by `event_id`."
-  s45: |-
-    In DDIA Ch 12 & Ch 13, updating a database and publishing to a separate broker cannot be atomic without fragile distributed two-phase commit (2PC). Instead, transactional outbox folds the event into the local database commit: one transaction persists both domain row and outbox event. A background relay reads pending events, delivers them to the broker/consumer, and marks `sent` only upon confirmation. Because a crash between publish and mark-sent replays the event once, consumers store `event_id` cleanly to stay idempotent.
-  followup:
-    question: What replaces polling `SELECT * FROM outbox WHERE status = 'pending'` at very high write rates?
-    answer: Log-based Change Data Capture (CDC, such as Debezium tailing PostgreSQL WAL) streams committed outbox table inserts straight to brokers without polling load.
-- level: why
-  question: Why must the relay update `status = 'sent'` strictly *after* publish returns without error?
-  weak: Updating `'sent'` first keeps the outbox index smaller.
-  s15: "Marking `'sent'` before calling the broker turns any publish timeout or crash into permanent silent event loss; publishing first keeps failed events `'pending'` so retries recover them."
-  s45: |-
-    If a relay marks an outbox row `'sent'` and then encounters a `502` or network drop talking to the broker, future relay sweeps skip that row forever—silently losing downstream notifications, emails, or billing webhooks. Publishing first preserves at-least-once guarantees (`pending` remains until confirmed), shifting duplicate handling cleanly to the consumer's `event_id` unique check.
-  followup:
-    question: Does the relay ever accidentally duplicate a message under publish-then-mark-sent?
-    answer: Yes—if the relay crashes right after publishing and before committing `'sent'`, the next relay run re-publishes it, which is why consumer deduplication on `event_id` is essential!
-- level: tradeoff
-  question: What is the trade-off of transactional outbox + relay vs synchronous two-phase commit (2PC)?
-  weak: 2PC has lower latency and never blocks when brokers fail.
-  s15: "Transactional outbox adds slight async relay lag and requires idempotent consumers, while avoiding cross-system 2PC coordinator locks and stalls whenever a broker is temporarily down."
-  s45: |-
-    Two-phase commit across an OLTP database and a message broker locks database rows while waiting for network votes and stalls completely if a coordinator hangs (DDIA Ch 8). Transactional outbox finishes the user-facing SQL commit cleanly in milliseconds even when the downstream broker is completely down—pending events simply queue safely in the `outbox` table until the relay reconnects.
-  followup:
-    question: How should `outbox` table growth be bounded over months?
-    answer: Delete or archive `'sent'` outbox rows periodically (or write CDC-only outbox events where consumers read WAL without retaining rows long-term).
-
+  - level: core
+    question: What is the transactional outbox pattern and how does it eliminate dual-write bugs?
+    weak: Transactional outbox wraps Kafka and PostgreSQL in a single network socket.
+    s15: Write the business change and a `pending` outbox event inside **one ACID database transaction**, then let a relay publish pending rows and mark `'sent'` afterward while consumers deduplicate by `event_id`.
+    s45: 'In DDIA Ch 12 & Ch 13, updating a database and publishing to a separate broker cannot be atomic without fragile distributed two-phase commit (2PC). Instead, transactional outbox folds the event into the local database commit: one transaction persists both domain row and outbox event. A background relay reads pending events, delivers them to the broker/consumer, and marks `sent` only upon confirmation. Because a crash between publish and mark-sent replays the event once, consumers store `event_id` cleanly to stay idempotent.'
+    followup:
+      question: What replaces polling `SELECT * FROM outbox WHERE status = 'pending'` at very high write rates?
+      answer: Log-based Change Data Capture (CDC, such as Debezium tailing PostgreSQL WAL) streams committed outbox table inserts straight to brokers without polling load.
+  - level: why
+    question: Why must the relay update `status = 'sent'` strictly *after* publish returns without error?
+    weak: Updating `'sent'` first keeps the outbox index smaller.
+    s15: Marking `'sent'` before calling the broker turns any publish timeout or crash into permanent silent event loss; publishing first keeps failed events `'pending'` so retries recover them.
+    s45: If a relay marks an outbox row `'sent'` and then encounters a `502` or network drop talking to the broker, future relay sweeps skip that row forever—silently losing downstream notifications, emails, or billing webhooks. Publishing first preserves at-least-once guarantees (`pending` remains until confirmed), shifting duplicate handling cleanly to the consumer's `event_id` unique check.
+    followup:
+      question: Does the relay ever accidentally duplicate a message under publish-then-mark-sent?
+      answer: Yes—if the relay crashes right after publishing and before committing `'sent'`, the next relay run re-publishes it, which is why consumer deduplication on `event_id` is essential!
+  - level: tradeoff
+    question: What is the trade-off of transactional outbox + relay vs synchronous two-phase commit (2PC)?
+    weak: 2PC has lower latency and never blocks when brokers fail.
+    s15: Transactional outbox adds slight async relay lag and requires idempotent consumers, while avoiding cross-system 2PC coordinator locks and stalls whenever a broker is temporarily down.
+    s45: Two-phase commit across an OLTP database and a message broker locks database rows while waiting for network votes and stalls completely if a coordinator hangs (DDIA Ch 8). Transactional outbox finishes the user-facing SQL commit cleanly in milliseconds even when the downstream broker is completely down—pending events simply queue safely in the `outbox` table until the relay reconnects.
+    followup:
+      question: How should `outbox` table growth be bounded over months?
+      answer: Delete or archive `'sent'` outbox rows periodically (or write CDC-only outbox events where consumers read WAL without retaining rows long-term).
 docs_card:
   title: Transactional Outbox & Deduplication
-  as_of: "2026-12"
+  as_of: 2026-12
   entries:
-  - signature: "async with labdb.transaction() as tx: INSERT domain + INSERT outbox"
-    params:
-    - name: atomic tx
-      meaning: Ensures domain state and pending outbox event commit or roll back together.
-    gotcha: "Never autocommit the outbox insert separately or publish before commit."
-    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  - signature: "INSERT OR IGNORE INTO handled (event_id) VALUES (?)"
-    params:
-    - name: event_id
-      meaning: Unique identifier checked by downstream consumers (`rowcount == 0` = duplicate).
-    gotcha: "Mark outbox `sent` strictly *after* downstream delivery succeeds."
-    url: https://docs.sqlalchemy.org/en/20/core/constraints.html
-
+    - signature: 'async with labdb.transaction() as tx: INSERT domain + INSERT outbox'
+      params:
+        - name: atomic tx
+          meaning: One transaction for the change and the message.
+      gotcha: Never save the message separately, and never send it before the commit.
+      url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    - signature: INSERT OR IGNORE INTO handled (event_id) VALUES (?)
+      params:
+        - name: event_id
+          meaning: The ID of the message. If 0 rows were inserted, the receiver already knows it.
+      gotcha: Set the row to `sent` only after the message was delivered.
+      url: https://docs.sqlalchemy.org/en/20/core/constraints.html
 resources:
-- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
-  kind: docs
-  level: builder
-  minutes: 8
-- title: 'SQLAlchemy 2.0 docs, "Defining Constraints and Indexes" (read 16 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/core/constraints.html
-  kind: docs
-  level: beginner
-  minutes: 5
-
+  - title: SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+    kind: docs
+    level: builder
+    minutes: 8
+  - title: SQLAlchemy 2.0 docs, "Defining Constraints and Indexes" (read 16 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/core/constraints.html
+    kind: docs
+    level: beginner
+    minutes: 5
 deeper:
-  summary: CDC vs outbox polling, relay concurrency (`SKIP LOCKED`), and at-least-once replay.
+  summary: Several relays at once, and when to delete old rows.
   minutes: 2
   text: |-
-    **Concurrent relays (`FOR UPDATE SKIP LOCKED`).** When scaling multiple relay workers in PostgreSQL, selecting `FOR UPDATE SKIP LOCKED LIMIT 50` prevents two relays from processing the exact same pending batch simultaneously.
+    **Several relays.** If two relays read the same rows, each message is sent twice. In PostgreSQL, use `SELECT ...
 
-    **Retention.** Unlike an audit ledger, `outbox` is transient handoff state—delete old `'sent'` rows once propagated.
+    FOR UPDATE SKIP LOCKED LIMIT 50`. Then each relay skips the rows that another one is handling.
 
+    **Delete old rows.** The outbox is only for the transport. Delete rows with the status "sent" after some time, otherwise the table gets very large.
 practice:
   signals:
-  - when: 'handler writes outbox row outside the business labdb.transaction()'
-    think: dual write risk; bundle business row and outbox in one tx
-  - when: 'relay marks outbox status="sent" before broker publish confirms'
-    think: event loss on broker error; mark sent strictly after publish
-  - when: 'downstream event consumer skips INSERT OR IGNORE on event_id'
-    think: relay retry duplicates side effect; deduplicate by event_id
-  patterns: [faults-durable-queues, transactions-isolation-concurrency]
-  asked: [lab-outbox-transfers, lab-outbox-pr-loyalty]
+    - when: handler writes outbox row outside the business labdb.transaction()
+      think: dual write risk; bundle business row and outbox in one tx
+    - when: relay marks outbox status="sent" before broker publish confirms
+      think: event loss on broker error; mark sent strictly after publish
+    - when: downstream event consumer skips INSERT OR IGNORE on event_id
+      think: relay retry duplicates side effect; deduplicate by event_id
+  patterns:
+    - faults-durable-queues
+    - transactions-isolation-concurrency
+  asked:
+    - lab-outbox-transfers
+    - lab-outbox-pr-loyalty
   first: lab-outbox-transfers
   labs:
     transfer: lab-outbox-transfers
@@ -257,10 +305,10 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A community garden let members book plots online. The site saved the booking and then called the notice service, and a crash between the two left bookings nobody was told about.
+      A website for a garden saved a booking and then called another service, which sent an email. After a crash between the two steps, there were bookings that nobody knew about.
 
-      The program below writes each booking and its outbox row in one transaction, then runs a relay that crashes once.
-  goal: "Book two plots, one with no holder, then run the relay once with a crash before marking and once without."
+      The program saves both in one transaction. Then it starts a relay that crashes once.
+  goal: Save two bookings, one without a name. Then start the relay twice, and let it crash the first time.
   code: |-
     import contextlib, sqlite3
     db, broker = sqlite3.connect(":memory:"), []  # broker: sent
@@ -294,33 +342,37 @@ worked_scenario:
         plots = db.execute("SELECT id FROM plots").fetchall()
         return {"plots": plots, "published": broker,
                 "consumer handles": sorted(set(broker))}
-
   walkthrough:
-  - line: 4
-    note: "The outbox table is in the same database as the bookings, so one transaction can write to both."
-  - line: 7
-    note: "A Python `sqlite3` connection used as `with db:` commits both inserts when the block ends, or rolls both back if the block raises."
-  - line: 11
-    note: "Plot 2 has no holder, so `NOT NULL` fails. Its outbox row was inserted first, and the rollback removes it too."
-  - line: 17
-    note: "The relay publishes first and marks the row `sent` only afterwards, so a crash in between leaves it `pending`."
-  - line: 19
-    note: "This relay dies after publishing evt-1. The next run finds it still pending and publishes it again."
-  - line: 31
-    note: "One plot is booked. evt-1 is published twice and evt-2 never; the consumer dedupes by event id and handles evt-1 once."
+    - line: 4
+      note: The outbox is in the same database as the bookings. So one transaction is enough for both.
+    - line: 7
+      note: At the end of the block, both rows are saved. After an error, both are reverted.
+    - line: 11
+      note: Booking 2 has no name, so this fails. The outbox row from before is also reverted.
+    - line: 17
+      note: First send the message. The row is still `pending`.
+    - line: 19
+      note: The relay crashes here. So the next run sends the same message again.
+    - line: 31
+      note: evt-1 was sent twice, but the receiver handles it once. For the failed booking, there is no message.
 practice_scenario:
   domain: library hold notices
   story:
     label: illustrative
-    text: |-
-      A library emails readers when a book they held comes in. Notices go through an outbox, and the relay must never mark a notice sent that the mail broker didn't take.
+    text: A library sends an email when a book is available. The messages are in an outbox. A message must never be set to "sent" if the email service didn't accept it.
   task: |-
-    Write `relay_once(outbox, publishes_ok)`. Each outbox row is `[event_id, status]`, and the function returns `[published, outbox]`.
+    Write `relay_once(outbox, publishes_ok)`. Each row is `[event_id, status]`. `publishes_ok` is the number of messages that the service accepts before it fails.
 
-    Go through the `"pending"` rows in order: publish each, then set it to `"sent"`. Only the first `publishes_ok` publishes work. The broker is down after that, so stop and leave the rest pending.
+    Go through the rows with `"pending"` in order. Send the message, and then set the row to `"sent"`.
+
+    If the service doesn't accept more, stop. The other rows stay `"pending"`.
+
+    Return `[published, outbox]`. `published` is the list of the IDs that were sent.
   function:
     name: relay_once
-    params: [outbox, publishes_ok]
+    params:
+      - outbox
+      - publishes_ok
   starter: |-
     def relay_once(outbox, publishes_ok):
         published = []
@@ -333,27 +385,82 @@ practice_scenario:
             published.append(row[0])
         return [published, outbox]
   tests:
-  - name: all pending rows are sent
-    args: [[["h-1", "pending"], ["h-2", "pending"]], 5]
-    expected: [["h-1", "h-2"], [["h-1", "sent"], ["h-2", "sent"]]]
-  - name: sent rows are skipped
-    args: [[["h-1", "sent"], ["h-2", "pending"]], 5]
-    expected: [["h-2"], [["h-1", "sent"], ["h-2", "sent"]]]
-  - name: a failed publish stays pending
-    args: [[["h-1", "pending"], ["h-2", "pending"]], 1]
-    expected: [["h-1"], [["h-1", "sent"], ["h-2", "pending"]]]
-  - name: the broker is down from the start
-    args: [[["h-1", "pending"]], 0]
-    expected: [[], [["h-1", "pending"]]]
-  - name: rows keep their order
-    args: [[["h-3", "pending"], ["h-1", "sent"], ["h-4", "pending"]], 1]
-    expected: [["h-3"], [["h-3", "sent"], ["h-1", "sent"], ["h-4", "pending"]]]
-  - name: an empty outbox
-    args: [[], 2]
-    expected: [[], []]
+    - name: all pending rows are sent
+      args:
+        - - - h-1
+            - pending
+          - - h-2
+            - pending
+        - 5
+      expected:
+        - - h-1
+          - h-2
+        - - - h-1
+            - sent
+          - - h-2
+            - sent
+    - name: sent rows are skipped
+      args:
+        - - - h-1
+            - sent
+          - - h-2
+            - pending
+        - 5
+      expected:
+        - - h-2
+        - - - h-1
+            - sent
+          - - h-2
+            - sent
+    - name: a failed publish stays pending
+      args:
+        - - - h-1
+            - pending
+          - - h-2
+            - pending
+        - 1
+      expected:
+        - - h-1
+        - - - h-1
+            - sent
+          - - h-2
+            - pending
+    - name: the broker is down from the start
+      args:
+        - - - h-1
+            - pending
+        - 0
+      expected:
+        - []
+        - - - h-1
+            - pending
+    - name: rows keep their order
+      args:
+        - - - h-3
+            - pending
+          - - h-1
+            - sent
+          - - h-4
+            - pending
+        - 1
+      expected:
+        - - h-3
+        - - - h-3
+            - sent
+          - - h-1
+            - sent
+          - - h-4
+            - pending
+    - name: an empty outbox
+      args:
+        - []
+        - 2
+      expected:
+        - []
+        - []
   hints:
-  - "Check whether the broker can take another publish before you change the row."
-  - "Set `row[1] = \"sent\"` only after the id is in `published`."
+    - 'Before each row, check if the service still accepts a message: `len(published) == publishes_ok` means no.'
+    - First add the ID to `published`, and then set `row[1] = "sent"`.
   solution: |-
     def relay_once(outbox, publishes_ok):
         published = []
