@@ -82,7 +82,7 @@ Branch `content/networking-beginner` (folder `.claude/worktrees/networking-begin
 - **Done:** all 45 lessons and 8 module summaries. Average sentence in the main texts: 12.5 words before, 9.7 now. Code, tests, answers, decks, ids and links are unchanged (script compared 46 files).
 - **Tested here:** see the audit, § 5. All 45 lesson pages opened at 375 px with a scratch database: no sideways scroll, no cut-off text.
 - **Not reviewed:** interview decks, cue cards, practice signals, and the line under the track name on the track page.
-- **Next:** merge in this order, only after the owner's yes: PR #139, then `content/backend-beginner`, then this branch. Tracks still to rewrite for the 18+ reader: see the status lines in `docs/work-orders/QUEUE.md`.
+- **Next:** PR #139 is merged into `main` (28 Dec, `52957b6e`). Next, only after the owner's yes: `content/backend-beginner`, then this branch. Both merge without conflicts (checked 28 Dec). Tracks still to rewrite for the 18+ reader: see the status lines in `docs/work-orders/QUEUE.md`.
 - **Study site:** ports 8010 and 5173 have not been running since the reboot on 28 Dec. Nothing was started here.
 
 ### 4.80 Backend lessons and questions for a fresher of 18+ (28 Dec 2026)
@@ -95,7 +95,7 @@ Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, 
 - **Known mistake, not fixed:** the interview card `s15` of `threadpool-limits` still says that `asyncio.to_thread` uses AnyIO's 40 threads. It uses Python's own pool.
 - **App, not fixed:** code notes (`la-note`), the "Which stage" box (`LifecycleStrip.tsx`) and the closed "Go deeper" line show backticks as plain characters. In Backend, the notes have no backticks anymore, but up to 16 questions in the "Which stage" box still do. GenAI (36 notes), DBMS (33) and DSA (3) have the same problem. One fix: use `InlineCodeText` in these three places.
 - **Not reviewed:** interview decks, cue cards, practice signals, question titles, stories, quizzes, twists, drills and the labels of the errors in review labs.
-- **Next:** merge PR #139 first, then this branch, both only after the owner's yes. The owner also asked to go on with the next track in the same way without asking.
+- **Next:** PR #139 is merged (`52957b6e`). Merge this branch only after the owner's yes. The owner also asked to go on with the next track in the same way without asking.
 
 ### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
 
@@ -1566,3 +1566,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · PR #139 opened for the second DSA round and GenAI. Backend track started: module 1 (7 lessons) rewritten for a fresher of 18+, branch `content/backend-beginner`, local only (§4.80).
 - 28 Dec 2026 · Claude · Backend track finished for a fresher of 18+: 54 lessons, 11 module summaries, 88 questions; `docs/backend-lesson-audit.md`; branch `content/backend-beginner` pushed, not merged, not live (§4.80).
 - 28 Dec 2026 · Claude · Networking track finished for a fresher of 18+: 45 lessons, 8 module summaries; `docs/networking-lesson-audit.md`; branch `content/networking-beginner` pushed, not merged, not live (§4.81).
+- 28 Dec 2026 · Claude · PR #139 (second DSA round and GenAI) merged into `main` on the owner's word (`52957b6e`). Nothing new put live (§4.81).
