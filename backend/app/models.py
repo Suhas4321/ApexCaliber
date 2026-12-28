@@ -18,6 +18,8 @@ class LocalAccount(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     username: Mapped[str] = mapped_column(String(32), unique=True)
+    # Google's permanent id for the person. Google sign-in finds an account only by this, never by name or email.
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
