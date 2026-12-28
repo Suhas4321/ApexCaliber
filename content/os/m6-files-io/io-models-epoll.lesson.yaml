@@ -1,146 +1,160 @@
 id: os-m6-io-models-epoll
 track: os
 module: os-m6
-title: 'Blocking vs non-blocking I/O, and epoll'
-summary: How Nginx, Node and Python's asyncio serve 10,000 connections with one thread. The kernel tells the program which sockets are ready, so it never waits on an idle one.
+title: 'epoll: one thread for thousands of connections'
+summary: With epoll, the kernel tells a program which connections have new data. So one thread can serve 10,000 connections and never waits for a quiet one.
 tier: B
 level: builder
 fast_track: true
 position: 4
 minutes: 8
-prereqs: [os-m6-file-descriptors, os-m2-concurrency-vs-parallelism]
+prereqs:
+  - os-m6-file-descriptors
+  - os-m2-concurrency-vs-parallelism
 sources:
-- title: 'Linux man-pages, epoll(7) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man7/epoll.7.html
-- title: 'Linux man-pages, select(2) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/select.2.html
-- title: 'Python docs, selectors (read 18 Dec 2026)'
-  url: https://docs.python.org/3/library/selectors.html
-- title: 'Dan Kegel, "The C10K problem" (read 18 Dec 2026)'
-  url: https://www.kegel.com/c10k.html
-
-question: A chat server has 10,000 users connected, but at any moment only a handful are typing. One thread per connection means 10,000 threads, mostly asleep. Is there a way to serve them all with one thread?
-
+  - title: Linux man-pages, epoll(7) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man7/epoll.7.html
+  - title: Linux man-pages, select(2) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/select.2.html
+  - title: Python docs, selectors (read 18 Dec 2026)
+    url: https://docs.python.org/3/library/selectors.html
+  - title: Dan Kegel, "The C10K problem" (read 18 Dec 2026)
+    url: https://www.kegel.com/c10k.html
+question: A chat server has 10,000 connected users, but only a few of them are typing at the same moment. With one thread per connection, you would need 10,000 threads. Can one thread serve all of them?
 idea:
   text: |-
-    A **blocking** `read` on a socket puts the thread to sleep until data arrives. That's simple, but one thread can then wait on only one connection at a time.
+    - A **blocking** `read` waits until data arrives, and the thread sleeps. So one thread can wait for only one connection.
+    - A **non-blocking** `read` returns immediately and says "no data yet" if there is none. But then the program has to find out which connection has data.
 
-    **Non-blocking** sockets return immediately, with "nothing yet" if no data has arrived. The program then needs a way to ask "which of my sockets have data?" without checking each one in turn.
+    Linux has a system call for this question, and there are two kinds:
 
-    That's **I/O multiplexing**. Old `select` and `poll` hand the kernel the full list on every call. **`epoll`** (Linux) registers each socket once and returns only the ready ones, so the cost grows with activity, not with the number of connections.
+    - **`select` and `poll`:** the program sends the whole list of connections each time, and the kernel checks all of them.
+    - **`epoll`:** the program registers each connection once. After that, the kernel returns only the ones that are ready.
+
+    So with `epoll`, the work depends on the number of active connections and not on the number of all connections.
   figure:
     kind: flow
-    alt: "Thousands of sockets are registered with epoll once. The event loop calls epoll_wait, gets back only the few ready sockets, handles them, and waits again."
-    caption: One thread, many connections. It only touches sockets that are ready.
+    alt: Thousands of sockets are registered with epoll once. The event loop calls epoll_wait, gets back only the few ready sockets, handles them, and waits again.
+    caption: One thread works only on the connections that have data.
     motion: dot
     nodes:
-    - {id: socks, label: "10,000 sockets", sub: registered once}
-    - {id: wait, label: epoll_wait(), accent: true}
-    - {id: ready, label: 3 are ready}
-    - {id: handle, label: Handle those 3}
+      - id: socks
+        label: 10,000 connections
+        sub: registered once
+      - id: wait
+        label: epoll_wait()
+        accent: true
+      - id: ready
+        label: 3 have data
+      - id: handle
+        label: Work on these 3
     edges:
-    - {from: socks, to: wait}
-    - {from: wait, to: ready}
-    - {from: ready, to: handle}
-    - {from: handle, to: wait, label: loop}
-
+      - from: socks
+        to: wait
+      - from: wait
+        to: ready
+      - from: ready
+        to: handle
+      - from: handle
+        to: wait
+        label: again
 analogy:
   text: |-
-    A waiter with 50 tables can walk to each table in turn asking "ready to order?", which is `select`. Or every table gets a buzzer, and the waiter goes only where a buzzer goes off, which is `epoll`.
+    A waiter has 50 tables. With `select`, the waiter walks to every table again and again and asks if somebody wants to order.
 
-    With buzzers, one waiter can cover a huge room, as long as each order is quick to take.
-  breaks: |-
-    A waiter can take an order while another table waits. A single-threaded event loop does one thing at a time, so one slow task, like a heavy calculation, stalls every connection.
-
+    With `epoll`, each table has a button. The waiter goes only to the tables where somebody has pressed it.
+  breaks: Several waiters can work at the same time. One thread does only one thing at a time. If one task takes long, for example a large calculation, all other connections have to wait.
 example:
   text: |-
-    Python's asyncio does this for you. On Linux, `selectors.DefaultSelector` picks `epoll`, and the event loop runs every coroutine that is waiting on a ready socket.
+    asyncio in Python uses `epoll` on Linux. Its **event loop** (a loop that runs all tasks in one thread) works like this:
 
-    When your `async def` endpoint hits `await`, it hands control back to the loop, which serves other connections in the meantime. This is why one blocking call, like `time.sleep(2)` or a synchronous database driver, freezes the whole app (module 7).
+    - A task reaches `await` and has to wait for data. It gives control back to the loop.
+    - The loop asks `epoll` which connections have data.
+    - It continues the tasks that wait for these connections.
 
+    If a task calls `time.sleep(2)`, it doesn't give control back. For 2 seconds, the whole app does nothing else (module 7).
 visual:
-  intro: "Work done per wait call, with 10,000 open connections and 10 ready. Counted from how each call works, not timed."
+  intro: How many connections are checked in one call? There are 10,000 connections, and 10 have data. The numbers are counted and not measured.
   figure:
     kind: bars
-    alt: "select and poll look at all 10,000 connections on every call. epoll returns just the 10 that are ready."
-    caption: select and poll scan the whole list every time; epoll hands back only what's ready.
+    alt: select and poll look at all 10,000 connections on every call. epoll returns just the 10 that are ready.
+    caption: select and poll check the whole list each time. epoll returns only the connections with data.
     unit: plain
     bars:
-    - {label: select / poll, value: 10000}
-    - {label: epoll, value: 10}
+      - label: select / poll
+        value: 10000
+      - label: epoll
+        value: 10
   predict:
-  - prompt: "A Python service serves 5,000 mostly idle WebSocket connections. Option A is a thread per connection; option B is asyncio. Which uses far less memory?"
-    choices:
-    - Same either way
-    - A, because threads are lighter than coroutines
-    - B, because one thread plus 5,000 small coroutines is cheaper than 5,000 thread stacks
-    answer: 2
-    reveal: Every thread needs its own stack and kernel bookkeeping, and the scheduler has to juggle all of them. A coroutine is a small Python object, and the event loop uses epoll to wake only the ones whose sockets are ready.
-
+    - prompt: 'A Python service has 5,000 open connections, and most of them are quiet. A: one thread per connection. B: asyncio. Which one needs far less memory?'
+      choices:
+        - Both need the same
+        - A, because threads are smaller than asyncio tasks
+        - B, because one thread with 5,000 small tasks needs less than 5,000 threads
+      answer: 2
+      reveal: Each thread needs its own stack and a record in the kernel. A task in asyncio is only a small Python object, and one thread runs all of them.
 real_life:
   use: |-
-    Nginx, Redis, Node.js (through libuv), Go's network runtime and Python's asyncio all sit on `epoll` on Linux, or `kqueue` on macOS and BSD. This event-driven design is how they handle tens of thousands of connections on a few threads, the "C10K problem" of the early 2000s. `select` is still around, but it can only watch descriptors numbered below 1,024.
+    Nginx, Redis, Node.js, Go and Python's asyncio use `epoll` on Linux. macOS has a similar tool, `kqueue`. So they can serve tens of thousands of connections with a few threads.
+
+    `select` still exists, but it works only for file descriptors with a number below 1,024.
   story:
     label: illustrative
     text: |-
-      A FastAPI service handled thousands of requests a second until someone added a synchronous HTTP call inside an `async def` endpoint. Under load, every other request waited behind it, and p99 latency jumped from 40 ms to several seconds.
+      A service with FastAPI answered thousands of requests per second. Then somebody added a normal, blocking HTTP call to an `async def` function.
 
-      Switching to an async HTTP client, so the loop was never blocked, brought latency back down.
+      During this call, the one thread waited, and all other requests waited too. The slowest 1 percent of the requests now took several seconds and not 40 ms.
 
-engineer_note: In an event loop, never block. Use async libraries for network and database calls, and move heavy CPU work or blocking calls to a thread or process pool.
-
+      The team used an HTTP client for asyncio, which gives control back while it waits. The service was fast again.
+engineer_note: Never block the event loop. Use asyncio libraries for the network and the database, and run long calculations or blocking calls in other threads or processes.
 checks:
-- prompt: Why does `epoll` scale better than `select` for 10,000 mostly idle connections?
-  choices:
-  - It uses more threads
-  - It returns only the ready sockets instead of scanning the whole list on every call
-  - It makes the network faster
-  answer: 1
-  explanation: More threads is the opposite of the idea; epoll is usually used from one thread. Its advantage is that interest is registered once, and each wait returns just the ready descriptors, so idle connections cost almost nothing per call.
-
+  - prompt: There are 10,000 connections, and most of them are quiet. Why is `epoll` better than `select`?
+    choices:
+      - It uses more threads
+      - It returns only the connections with data and doesn't check the whole list each time
+      - It makes the network faster
+    answer: 1
+    explanation: With `epoll`, each connection is registered only once, and each call returns only the ones with data. `select` checks the whole list at each call.
 deck:
-- level: core
-  question: Blocking, non-blocking and multiplexed I/O. What's the difference?
-  weak: Non-blocking is faster.
-  s15: Blocking I/O sleeps the thread until data is ready. Non-blocking I/O returns immediately if it isn't. Multiplexing, with select, poll or epoll, lets one thread wait on many descriptors and wake only for the ready ones.
-  s45: |-
-    With blocking I/O, each read waits, so serving N clients takes N threads, which is simple but costs memory and context switches at scale. Non-blocking I/O never waits, but polling every socket in a loop wastes CPU. Multiplexing solves that: the program asks the kernel which descriptors are ready. `select` and `poll` take the full list each call, so cost is linear in connections, and `select` is capped at descriptor 1,023. `epoll` keeps the interest list in the kernel and returns only ready descriptors, so the cost tracks activity. Event loops like Nginx, Node and asyncio are built on it.
-  followup:
-    question: What's the catch with a single-threaded event loop?
-    answer: Anything that blocks or uses the CPU for long stalls every connection. You need async libraries throughout, and must offload CPU-heavy or blocking work to threads or processes.
-- level: tradeoff
-  question: Threads per connection or an event loop?
-  weak: Event loops are always better.
-  s15: Threads are simpler to write and use blocking libraries, but cost memory and switches at high connection counts. Event loops scale to many idle connections cheaply but need non-blocking code everywhere.
-  s45: |-
-    A thread or process per connection keeps code straightforward, works with any blocking library and uses multiple cores easily; it's fine for hundreds of concurrent requests. Its cost is a stack per thread and scheduler overhead, which hurts at tens of thousands of mostly idle connections, like WebSockets or long polling. An event loop handles those cheaply on one thread, but every library must be async, a single CPU-heavy task blocks everyone, and you need multiple processes to use all cores. Many servers combine them: a few event-loop workers, one per core, plus a thread pool for blocking work.
-  followup:
-    question: How does Uvicorn use more than one core?
-    answer: It runs several worker processes, each with its own event loop, and the operating system spreads incoming connections across them.
-
+  - level: core
+    question: Blocking, non-blocking and multiplexed I/O. What's the difference?
+    weak: Non-blocking is faster.
+    s15: Blocking I/O sleeps the thread until data is ready. Non-blocking I/O returns immediately if it isn't. Multiplexing, with select, poll or epoll, lets one thread wait on many descriptors and wake only for the ready ones.
+    s45: 'With blocking I/O, each read waits, so serving N clients takes N threads, which is simple but costs memory and context switches at scale. Non-blocking I/O never waits, but polling every socket in a loop wastes CPU. Multiplexing solves that: the program asks the kernel which descriptors are ready. `select` and `poll` take the full list each call, so cost is linear in connections, and `select` is capped at descriptor 1,023. `epoll` keeps the interest list in the kernel and returns only ready descriptors, so the cost tracks activity. Event loops like Nginx, Node and asyncio are built on it.'
+    followup:
+      question: What's the catch with a single-threaded event loop?
+      answer: Anything that blocks or uses the CPU for long stalls every connection. You need async libraries throughout, and must offload CPU-heavy or blocking work to threads or processes.
+  - level: tradeoff
+    question: Threads per connection or an event loop?
+    weak: Event loops are always better.
+    s15: Threads are simpler to write and use blocking libraries, but cost memory and switches at high connection counts. Event loops scale to many idle connections cheaply but need non-blocking code everywhere.
+    s45: 'A thread or process per connection keeps code straightforward, works with any blocking library and uses multiple cores easily; it''s fine for hundreds of concurrent requests. Its cost is a stack per thread and scheduler overhead, which hurts at tens of thousands of mostly idle connections, like WebSockets or long polling. An event loop handles those cheaply on one thread, but every library must be async, a single CPU-heavy task blocks everyone, and you need multiple processes to use all cores. Many servers combine them: a few event-loop workers, one per core, plus a thread pool for blocking work.'
+    followup:
+      question: How does Uvicorn use more than one core?
+      answer: It runs several worker processes, each with its own event loop, and the operating system spreads incoming connections across them.
 resources:
-- title: 'Bit Shift, "Why Epoll Scales While Select Crashes (C10K Linux Kernel Internals)" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=qEwRlsFwkoM
-  kind: video
-  level: builder
-  minutes: 2
-- title: 'Linux man-pages, epoll(7) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man7/epoll.7.html
-  kind: docs
-  level: advanced
-  minutes: 15
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Bit Shift, "Why Epoll Scales While Select Crashes (C10K Linux Kernel Internals)" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=qEwRlsFwkoM
+    kind: video
+    level: builder
+    minutes: 2
+  - title: Linux man-pages, epoll(7) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man7/epoll.7.html
+    kind: docs
+    level: advanced
+    minutes: 15
 format: v3.1
 worked_scenario:
   domain: a chat server
   story:
     label: illustrative
     text: |-
-      This is the lesson's chat server, made small: 10 connections instead of 10,000, and three rounds in which only a few users are typing.
+      The chat server from above with 10 connections. There are three rounds, and in each one only a few users have sent something.
 
-      A select-style loop hands the kernel the whole list each round and checks every socket. An epoll-style loop asks only for the ready ones. The program counts the sockets each one looks at; it is a model, not the system calls.
-  goal: Serve three rounds of a 10-connection chat server with a full scan and with a ready list, and count the checks.
+      The first function checks all connections in each round, like `select`. The second one gets only the ones with data, like `epoll`.
+
+      The program counts the checks. It is a model without the real system calls.
+  goal: Run three rounds of a chat server with 10 connections, once like select and once like epoll. Count the checks.
   code: |-
     def select_round(conns, ready):
         checked, served = 0, []
@@ -167,68 +181,71 @@ worked_scenario:
             served.append(got)
         return [totals, served]
   walkthrough:
-  - line: 4
-    note: The select-style loop pays for every connection, typing or not.
-  - line: 10
-    note: epoll keeps the interest list in the kernel and hands back only the sockets that have data.
-  - line: 23
-    note: Both serve the same users each round. Only the work to find them differs.
-  - line: 24
-    note: 30 checks against 5. With 10,000 idle users the gap is what makes epoll scale.
+    - line: 4
+      note: Like select, this loop checks every connection, even the quiet ones.
+    - line: 10
+      note: With epoll, the kernel already knows the connections and returns only the ones with data.
+    - line: 23
+      note: Both serve the same users in each round. Only the number of checks is different.
+    - line: 24
+      note: 'select: 3 rounds × 10 = 30 checks. epoll: 2 + 1 + 2 = 5 checks.'
 practice_scenario:
   domain: sizing a notification server
   story:
     label: illustrative
     text: |-
-      A notification server keeps many idle connections open. The team estimates how many sockets the server must look at over a few rounds, to compare a select-style loop with epoll.
+      A server for notifications has many quiet connections. The team wants to know how many connections it has to check in some rounds, to compare `select` with `epoll`.
 
-      Their estimate charges epoll the same as select.
+      Their code calculates the same number for both.
   task: |-
-    Write `socket_checks(n_conns, ready_counts, use_epoll)`. `ready_counts[i]` is how many connections have data in round `i`.
+    Write `socket_checks(n_conns, ready_counts, use_epoll)`. `ready_counts[i]` says how many connections have data in round `i`.
 
-    A select-style loop checks all `n_conns` sockets every round. With `use_epoll`, each round costs only the number of ready sockets. Return the total checks over all rounds.
+    - Without `epoll`, all `n_conns` connections are checked in every round.
+    - With `epoll`, only the connections with data are checked.
+
+    Return the number of checks in all rounds together.
   function:
     name: socket_checks
     params:
-    - n_conns
-    - ready_counts
-    - use_epoll
+      - n_conns
+      - ready_counts
+      - use_epoll
   starter: |-
     def socket_checks(n_conns, ready_counts, use_epoll):
         return n_conns * len(ready_counts)
   tests:
-  - name: epoll pays for ready sockets
-    args:
-    - 10000
-    - - 2
-      - 0
-      - 5
-    - true
-    expected: 7
-  - name: select pays for every socket
-    args:
-    - 10000
-    - - 2
-      - 0
-      - 5
-    - false
-    expected: 30000
-  - name: a quiet round costs epoll nothing
-    args:
-    - 50
-    - - 0
-      - 0
-    - true
-    expected: 0
-  - name: no rounds
-    args:
-    - 10
-    - []
-    - false
-    expected: 0
+    - name: epoll pays for ready sockets
+      args:
+        - 10000
+        - - 2
+          - 0
+          - 5
+        - true
+      expected: 7
+    - name: select pays for every socket
+      args:
+        - 10000
+        - - 2
+          - 0
+          - 5
+        - false
+      expected: 30000
+    - name: a quiet round costs epoll nothing
+      args:
+        - 50
+        - - 0
+          - 0
+        - true
+      expected: 0
+    - name: no rounds
+      args:
+        - 10
+        - []
+        - false
+      expected: 0
   hints:
-  - With epoll the kernel returns only the ready sockets.
-  - Add up `ready_counts` for epoll; multiply for select.
+    - With epoll, the kernel returns only the connections with data. So add up `ready_counts`.
+    - Without epoll, multiply the number of connections by the number of rounds, `len(ready_counts)`.
   solution: |-
     def socket_checks(n_conns, ready_counts, use_epoll):
         if use_epoll:

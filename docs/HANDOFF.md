@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.83 Operating Systems lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/os-beginner` (folder `.claude/worktrees/os-beginner`, cut from `content/python-beginner` at `06994ca5`, so it also contains Backend, Networking and Python). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [os-lesson-audit.md](./os-lesson-audit.md).
+
+- **Done:** all 54 lessons, 10 module titles and summaries, and three Python labs of world 28 that the Python round had missed. Code, tests of the questions, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 54 lesson pages and the 3 lab pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions for screen readers. The 11 archived OS questions stay as they are.
+- **Next:** DBMS (75 lessons, 56 visible questions), then System Design (55), Infra (13). Only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner`, `content/python-beginner` and this branch, in this order.
+
 ### 4.82 Python lessons and questions for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/python-beginner` (folder `.claude/worktrees/python-beginner`, cut from `content/networking-beginner` at `e1ac22e4`, so it also contains Backend and Networking). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [python-lesson-audit.md](./python-lesson-audit.md).
@@ -1578,3 +1587,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Networking track finished for a fresher of 18+: 45 lessons, 8 module summaries; `docs/networking-lesson-audit.md`; branch `content/networking-beginner` pushed, not merged, not live (§4.81).
 - 28 Dec 2026 · Claude · PR #139 (second DSA round and GenAI) merged into `main` on the owner's word (`52957b6e`). Nothing new put live (§4.81).
 - 28 Dec 2026 · Claude · Python track finished for a fresher of 18+: 30 lessons, 5 module summaries, 29 questions; `docs/python-lesson-audit.md`; branch `content/python-beginner` pushed, not merged, not live (§4.82). GitHub tests of `content/backend-beginner` passed.
+- 28 Dec 2026 · Claude · Operating Systems track finished for a fresher of 18+: 54 lessons, 10 module summaries, plus 3 Python labs that the Python round had missed; `docs/os-lesson-audit.md`; branch `content/os-beginner` pushed, not merged, not live (§4.83).

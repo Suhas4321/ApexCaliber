@@ -3,6 +3,7 @@
 **What was read:** all 30 lessons in `content/python/` (modules 1 to 5) and all 29 practice questions in the worlds 13 to 16. 28 of these questions are linked to a Python lesson.
 **Reader:** a fresher of at least 18 who knows school maths and normal English, but is new to coding.
 **Status:** all 30 lessons, the 5 module summaries and the 29 questions are rewritten. Branch `content/python-beginner`. Not merged, not live.
+**Correction:** three more visible Python labs (world 28, "Python Concurrency Labs") were missed in this round. They are rewritten on `content/os-beginner`, see [os-lesson-audit.md](./os-lesson-audit.md).
 
 ## 1. The writing standard (owner, 28 Dec 2026)
 

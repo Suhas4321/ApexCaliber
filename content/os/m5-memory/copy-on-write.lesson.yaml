@@ -1,133 +1,148 @@
 id: os-m5-copy-on-write
 track: os
 module: os-m5
-title: 'Copy-on-write: why fork is cheap'
-summary: fork seems to copy a whole process, yet it takes microseconds. Parent and child share every page until one of them writes, and that is also why a Redis snapshot can make memory grow.
+title: 'Copy-on-write: why fork is so fast'
+summary: After fork, parent and child share their memory. A page is copied only when one of them writes to it.
 tier: B
 level: advanced
 position: 5
 minutes: 6
-prereqs: [os-m5-virtual-memory, os-m1-fork-exec-wait]
+prereqs:
+  - os-m5-virtual-memory
+  - os-m1-fork-exec-wait
 sources:
-- title: 'Linux man-pages, fork(2) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man2/fork.2.html
-- title: 'Redis docs, Redis persistence (read 18 Dec 2026)'
-  url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
-
-question: A process using 4 GB calls `fork`. The child is an exact copy, yet `fork` returns almost instantly and memory use barely moves. How can you copy 4 GB that fast?
-
+  - title: Linux man-pages, fork(2) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man2/fork.2.html
+  - title: Redis docs, Redis persistence (read 18 Dec 2026)
+    url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
+question: A process uses 4 GB and calls `fork`. The child is an exact copy, but `fork` returns almost immediately, and the used memory hardly grows. How is this possible?
 idea:
   text: |-
-    You don't copy it. `fork` copies the parent's **page table**, so both processes point at the same physical pages, and marks those pages **read-only**.
+    `fork` doesn't copy the 4 GB. It copies only the **page table** (the list that says where each page is).
 
-    Reading is free and shared. When either process **writes** to a page, the CPU faults, and the kernel copies just that one page, gives the writer its own copy, and lets the write continue.
+    So parent and child use the same pages in memory. The kernel marks these pages as **read-only**.
 
-    That's **copy-on-write** (COW): you pay for copies only of pages that actually change. A child that calls `exec` right away copies almost nothing.
+    - **Reading** is no problem. Both read the same page.
+    - **Writing** causes a page fault. The kernel copies this one page, gives the copy to the process that writes, and the process continues.
+
+    This is **copy-on-write**. Only pages that are changed cost time and memory.
   figure:
     kind: flow
-    alt: "After fork, parent and child share pages marked read-only. When one writes, the page faults, the kernel copies that one page, and the writer gets its own copy."
-    caption: Only written pages are ever copied.
+    alt: After fork, parent and child share pages marked read-only. When one writes, the page faults, the kernel copies that one page, and the writer gets its own copy.
+    caption: Only a page that is changed is copied.
     motion: dot
     nodes:
-    - {id: fork, label: fork(), sub: copy page table}
-    - {id: shared, label: Pages shared, sub: marked read-only}
-    - {id: write, label: Child writes page, accent: true}
-    - {id: copy, label: Copy that page, sub: one page only}
+      - id: fork
+        label: fork()
+        sub: copies the table
+      - id: shared
+        label: Shared pages
+        sub: read-only
+      - id: write
+        label: Child writes
+        sub: to one page
+        accent: true
+      - id: copy
+        label: Copy this page
+        sub: only this one
     edges:
-    - {from: fork, to: shared}
-    - {from: shared, to: write}
-    - {from: write, to: copy, label: fault}
-
+      - from: fork
+        to: shared
+      - from: shared
+        to: write
+      - from: write
+        to: copy
+        label: page fault
 analogy:
   text: |-
-    Two students share one printed set of notes. Neither photocopies anything up front.
+    Two students share one printed book. At first, they don't copy anything.
 
-    When one wants to scribble on a page, they photocopy just that page and write on their copy. Pages nobody marks up stay shared forever.
-  breaks: |-
-    Students decide when to copy. With COW, the hardware catches the first write automatically, so programs don't know it is happening.
-
+    When one of them wants to write a note on a page, this student copies only this page and writes on the copy. All other pages are still shared.
+  breaks: The students decide when to copy. A program doesn't notice anything, because the CPU and the kernel do it automatically at the first write.
 example:
   text: |-
-    Redis saves snapshots by forking. The child writes the data to disk while the parent keeps serving requests, and COW means the child sees a frozen copy of the data at the moment of the fork.
+    The database Redis stores all its data in memory. From time to time, it saves a copy to the disk, a **snapshot**. For this, it calls `fork`:
 
-    If the parent receives few writes during the snapshot, little is copied. If it updates keys all over memory, each touched page is copied, and in the worst case memory approaches double.
+    - The child writes the data to the disk. It sees the data as it was at the moment of the `fork`.
+    - The parent continues to answer requests and to change data.
 
+    If the parent changes 1,000 pages of 4 KB during this time, 1,000 × 4 KB = 4,000 KB, about 4 MB, are copied. If it changes all pages, the memory for the data doubles.
 visual:
-  intro: How much memory does a snapshot cost?
+  intro: How much additional memory does a snapshot of 4 GB need?
   figure:
     kind: bars
-    alt: "Extra memory during a snapshot of a 4 GB dataset: none if no pages are written, 1 GB if a quarter are, 2 GB if half are, 4 GB if all are."
-    caption: "Worked out from the rule, not measured: extra memory is the share of pages written, times 4 GB."
+    alt: 'Extra memory during a snapshot of a 4 GB dataset: none if no pages are written, 1 GB if a quarter are, 2 GB if half are, 4 GB if all are.'
+    caption: 'In GB, calculated and not measured: the part of the pages that is changed × 4 GB.'
     unit: plain
     bars:
-    - {label: No pages written, value: 0}
-    - {label: A quarter written, value: 1}
-    - {label: Half written, value: 2}
-    - {label: All pages written, value: 4}
+      - label: No pages written
+        value: 0
+      - label: A quarter written
+        value: 1
+      - label: Half written
+        value: 2
+      - label: All pages written
+        value: 4
   predict:
-  - prompt: During a snapshot, the parent handles one million writes. Which pattern copies the most memory?
-    choices:
-    - Writes spread across millions of different keys
-    - It's the same either way, since the number of writes is equal
-    - The same 10 hot keys, updated over and over
-    answer: 0
-    reveal: Copying is per page, and only the first write to a page copies it. Ten hot keys live on a handful of pages, so they're copied once. Writes spread across the whole dataset touch most pages, and each touched page is copied.
-
+    - prompt: During a snapshot, the parent writes one million times. In which case is the most memory copied?
+      choices:
+        - The writes go to millions of different keys
+        - It is the same, because the number of writes is the same
+        - The writes go to the same 10 keys again and again
+      answer: 0
+      reveal: A page is copied only at the first write. 10 keys are on a few pages, so only these are copied. With millions of different keys, nearly every page is changed and copied.
 real_life:
   use: |-
-    COW shows up anywhere a process forks to do work in the background: Redis snapshots and log rewrites, PostgreSQL's process-per-connection model, and Python's `multiprocessing` with the fork start method. The Redis docs explain that snapshotting benefits from copy-on-write semantics, so the dataset isn't copied up front.
+    - **Redis** uses it for snapshots, as in the example.
+    - **PostgreSQL** starts a process with `fork` for each connection.
+    - **Python** can start worker processes with `fork` too (module `multiprocessing`).
   story:
     label: illustrative
     text: |-
-      A Redis box with 6 GB of data on an 8 GB machine ran fine for months. Then traffic grew, the snapshot coincided with a write-heavy hour, and copied pages pushed memory over the edge.
+      A server had 8 GB of memory, and Redis used 6 GB of it. This worked for months.
 
-      The OOM killer killed Redis. The fix was more headroom and snapshots at a quieter time.
+      Then there were more users, and during one snapshot the parent changed very many pages. The copies filled the memory, and the kernel ended Redis (you learn about this in the next lesson).
 
-engineer_note: Size machines that fork under load (Redis, some databases) with headroom for copied pages, not just the dataset. Writes during the fork decide the cost.
-
+      The team used a server with more memory and moved the snapshots to a quieter time.
+engineer_note: If a program such as Redis uses `fork` while it works, the server needs more memory than the size of the data. How much more depends on the number of pages that are changed.
 checks:
-- prompt: Right after `fork`, the child only reads data and then exits. How much memory was copied?
-  choices:
-  - All of the parent's memory
-  - Almost none; reads use the shared pages
-  - Exactly half
-  answer: 1
-  explanation: Copying everything is what `fork` appears to do, but COW copies a page only when someone writes to it. A child that only reads shares every page with the parent.
-
+  - prompt: After `fork`, the child only reads data and then ends. How much memory was copied?
+    choices:
+      - The whole memory of the parent
+      - Almost nothing, because both read the same pages
+      - Exactly half
+    answer: 1
+    explanation: For reading, the child uses the same pages as the parent. A page is copied only when somebody writes to it.
 deck:
-- level: core
-  question: What is copy-on-write, and why does fork use it?
-  weak: It copies memory when you write a file.
-  s15: After fork, parent and child share physical pages marked read-only. The first write to a page faults, and the kernel copies only that page. Fork is fast because almost nothing is copied up front.
-  s45: |-
-    A naive fork would copy the parent's entire memory, slow and usually wasted, since the child often calls exec immediately. With copy-on-write, fork duplicates the page table and marks all private pages read-only in both processes. Reads proceed on shared memory. A write triggers a page fault; the kernel allocates a new page, copies the contents, updates the writer's mapping to the copy, and resumes. So memory cost grows only with the number of pages that diverge. The catch is that the cost is deferred, so a write-heavy parent during a long-lived fork, like a Redis snapshot, can see memory grow a lot.
-  followup:
-    question: Why is fork slower for a process with a huge heap even with COW?
-    answer: The page table itself must be copied, and for a process with many gigabytes mapped that's a lot of entries. Redis's docs note fork can pause it for milliseconds or more with big datasets.
-
+  - level: core
+    question: What is copy-on-write, and why does fork use it?
+    weak: It copies memory when you write a file.
+    s15: After fork, parent and child share physical pages marked read-only. The first write to a page faults, and the kernel copies only that page. Fork is fast because almost nothing is copied up front.
+    s45: A naive fork would copy the parent's entire memory, slow and usually wasted, since the child often calls exec immediately. With copy-on-write, fork duplicates the page table and marks all private pages read-only in both processes. Reads proceed on shared memory. A write triggers a page fault; the kernel allocates a new page, copies the contents, updates the writer's mapping to the copy, and resumes. So memory cost grows only with the number of pages that diverge. The catch is that the cost is deferred, so a write-heavy parent during a long-lived fork, like a Redis snapshot, can see memory grow a lot.
+    followup:
+      question: Why is fork slower for a process with a huge heap even with COW?
+      answer: The page table itself must be copied, and for a process with many gigabytes mapped that's a lot of entries. Redis's docs note fork can pause it for milliseconds or more with big datasets.
 resources:
-- title: 'Core Dumped, "The Weird Way Linux Creates Processes" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=SwIPOf2YAgI
-  kind: video
-  level: builder
-  minutes: 18
-- title: 'Redis docs, Redis persistence (read 18 Dec 2026)'
-  url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
-  kind: docs
-  level: advanced
-  minutes: 15
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Core Dumped, "The Weird Way Linux Creates Processes" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=SwIPOf2YAgI
+    kind: video
+    level: builder
+    minutes: 18
+  - title: Redis docs, Redis persistence (read 18 Dec 2026)
+    url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
+    kind: docs
+    level: advanced
+    minutes: 15
 format: v3.1
 worked_scenario:
   domain: a Redis snapshot
   story:
     label: illustrative
     text: |-
-      This is the lesson's Redis snapshot, made small: 6 pages of data. The child made by fork writes the snapshot while the parent keeps taking writes.
+      The snapshot from above with 6 pages of data. After `fork`, the child saves the data while the parent changes some pages.
 
-      The program counts the physical pages in use. First the parent writes 2 pages (one of them twice), then it writes all 6, as in the write-heavy hour. It is a model of copy-on-write; a `*` marks a page the parent changed.
-  goal: Fork a process, write some pages, count the copies, and check the child still sees the old data.
+      First the parent writes to 2 pages (to one of them twice), and then to all 6. The program counts the pages in memory. A `*` marks a page that the parent has changed.
+  goal: Run fork, write to some pages, count the copies, and check that the child still sees the old data.
   code: |-
     def fork(parent):
         return {"table": dict(parent["table"])}   # share every page
@@ -151,71 +166,71 @@ worked_scenario:
     def main():
         return [snapshot([0, 1, 1]), snapshot([0, 1, 2, 3, 4, 5])]
   walkthrough:
-  - line: 2
-    note: fork copies only the page table. Both processes point at the same 6 pages.
-  - line: 7
-    note: The first write to a shared page copies just that page, and the writer gets the copy.
-  - line: 9
-    note: A second write to the same page finds it private already, so nothing more is copied.
-  - line: 21
-    note: '2 pages written: 8 pages in use. All 6 written: 12, double. The child sees the old data both times.'
+    - line: 2
+      note: fork copies only the page table. Both processes use the same 6 pages.
+    - line: 7
+      note: The first write to a shared page copies this page. The writing process gets the copy.
+    - line: 9
+      note: At the second write, the page already belongs only to the parent. So nothing is copied.
+    - line: 21
+      note: '2 pages changed: 6 + 2 = 8 pages in memory. All 6 changed: 6 + 6 = 12. The child sees the old data both times.'
 practice_scenario:
   domain: a pre-fork web server
   story:
     label: illustrative
     text: |-
-      A web server loads its app, then forks worker processes that share the loaded pages. The team wants to know how many physical pages are in use after the workers write to some of them.
+      A web server loads its code and then starts worker processes with `fork`. At first, they share all pages. The team wants to know how many pages are in memory after the workers have written to some of them.
 
-      Their estimate adds a page for every write, even when a worker writes the same page again.
+      Their code counts one more page for each write, even if a worker writes to the same page again.
   task: |-
-    Write `pages_in_use(shared, writes)`. `shared` is the number of pages shared after the forks. `writes` lists `[worker, page]` writes in order.
+    Write `pages_in_use(shared, writes)`. `shared` is the number of shared pages after `fork`. `writes` is a list of pairs `[worker, page]`.
 
-    The first write by a worker to a page copies it (one more page in use); later writes by the same worker to that page copy nothing. Return the number of pages in use.
+    When a worker writes to a page for the first time, this page is copied for this worker (one more page in memory). When the same worker writes to it again, nothing is copied. Return the number of pages in memory.
   function:
     name: pages_in_use
     params:
-    - shared
-    - writes
+      - shared
+      - writes
   starter: |-
     def pages_in_use(shared, writes):
         return shared + len(writes)
   tests:
-  - name: a repeat write copies nothing
-    args:
-    - 10
-    - - - w1
-        - 1
-      - - w1
-        - 1
-      - - w2
-        - 1
-    expected: 12
-  - name: only reads
-    args:
-    - 5
-    - []
-    expected: 5
-  - name: different pages
-    args:
-    - 8
-    - - - w1
-        - 0
-      - - w1
-        - 3
-    expected: 10
-  - name: each worker gets its own copy
-    args:
-    - 4
-    - - - w1
-        - 2
-      - - w2
-        - 2
-      - - w3
-        - 2
-    expected: 7
+    - name: a repeat write copies nothing
+      args:
+        - 10
+        - - - w1
+            - 1
+          - - w1
+            - 1
+          - - w2
+            - 1
+      expected: 12
+    - name: only reads
+      args:
+        - 5
+        - []
+      expected: 5
+    - name: different pages
+      args:
+        - 8
+        - - - w1
+            - 0
+          - - w1
+            - 3
+      expected: 10
+    - name: each worker gets its own copy
+      args:
+        - 4
+        - - - w1
+            - 2
+          - - w2
+            - 2
+          - - w3
+            - 2
+      expected: 7
   hints:
-  - Only the first write by a worker to a page makes a copy.
-  - Keep a set of `(worker, page)` pairs already copied.
+    - Only the first write of a worker to a page makes a copy. Another worker gets its own copy.
+    - Add each pair `(worker, page)` to a set, because a set stores each value only once. Then add its size to `shared`.
   solution: |-
     def pages_in_use(shared, writes):
         copied = set()

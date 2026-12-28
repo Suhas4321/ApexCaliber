@@ -4,44 +4,44 @@ citadel_id: python_data
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: '"Why does running 8 Python threads on an 8-core CPU to compute
-    prime numbers run SLOWER than a single thread?" In CPython, memory management
-    relies on reference counting (`Py_INCREF` and `Py_DECREF`). To prevent multi-threaded
-    race conditions on reference counts, CPython wraps the bytecode interpreter in
-    a mutual exclusion lock: the Global Interpreter Lock (GIL). Only one OS thread
-    can execute Python bytecode at any moment. Adding threads to a CPU-bound task
-    introduces lock contention and context-switch thrashing without unlocking additional
-    CPU cores.'
-  brute_force: Spawning `threading.Thread` or `concurrent.futures.ThreadPoolExecutor`
-    for CPU-heavy tasks like image processing, cryptography, or parsing giant XML
-    trees.
+  problem_it_solves: |-
+    Eight threads calculate prime numbers on a computer with 8 cores, and it isn't faster than with one thread. Often it is even slower.
+
+    The reason is the **GIL** (Global Interpreter Lock), a lock in the usual Python. A thread needs it to run Python code, so only one thread at a time can calculate. The other threads wait, and switching between them costs extra time.
+  brute_force: "Use threads for everything, also for long calculations such as changing images or reading very large XML files. Because of the GIL, these calculations run one after another."
   brute_force_complexity: O(N) operations, but restricted to 1 CPU core and throttled
     by GIL contention.
-  key_insight: When a thread performs I/O (waiting for network packets, database reads,
-    or C extensions like NumPy/Pandas), it voluntarily releases the GIL, allowing
-    other threads to run. For CPU-bound tasks, bypass the GIL by using `multiprocessing`
-    or `ProcessPoolExecutor`, which spawns separate OS processes, each with its own
-    independent Python interpreter and GIL executing across distinct physical CPU
-    cores.
+  key_insight: |-
+    Ask what the task is doing most of the time:
+
+    - **It waits** for the network, a database or a disk (**I/O-bound**). A waiting thread gives the GIL back, so others can run. `asyncio` or threads are fine.
+    - **It calculates** in Python code (**CPU-bound**). Use several processes. Each process has its own Python and its own GIL, so they can use several cores at the same time.
   real_world: Drizz multi-process XML pruning across 4 cores, FitLabs image preprocessing,
     and FastAPI async I/O gateways.
 statement:
-  clean: "Implement an OS execution advisor to analyze python gil contention:\n`classify_concurrency_workload(workload_type:\
-    \ str, worker_count: int) -> dict`.\n\nGiven:\n- `workload_type`: either `\"cpu_bound\"\
-    ` (e.g. image processing, XML DOM pruning) or `\"io_bound\"` (e.g. LLM API calls,\
-    \ database queries).\n- `worker_count`: the number of concurrent tasks to execute.\n\
-    \nRules:\n1. If `workload_type == \"cpu_bound\"`:\n   - `gil_contention`: `True`\
-    \ (threads will fight for the single interpreter lock).\n   - `recommended_runtime`:\
-    \ `\"multiprocessing\"` (spawn separate processes to utilize multiple cores).\n\
-    \   - `core_utilization`: `worker_count` (each process executes on an isolated\
-    \ core).\n   - `summary`: `\"CPU-bound Python loops hold the GIL, serializing\
-    \ threads on 1 core. Use multiprocessing.\"`\n2. If `workload_type == \"io_bound\"\
-    `:\n   - `gil_contention`: `False` (I/O operations release the GIL during socket\
-    \ waits).\n   - `recommended_runtime`: `\"asyncio\"` (efficient event loop cooperative\
-    \ multitasking).\n   - `core_utilization`: 1 (thousands of concurrent sockets\
-    \ handled on 1 thread).\n   - `summary`: `\"I/O bound tasks release the GIL during\
-    \ network/disk wait. Use asyncio.\"`\n3. If `workload_type` is unrecognized, return\
-    \ `{\"error\": f\"Unknown workload: {workload_type}\"}`.\n"
+  clean: |
+    This exercise is about python gil contention: several threads want the GIL (the lock that lets only one thread run Python code), and they have to wait for each other. Write `classify_concurrency_workload(workload_type, worker_count)`. It says which way of running the tasks fits.
+
+    - `workload_type` is `"cpu_bound"` (the tasks calculate) or `"io_bound"` (the tasks wait, for example for a database).
+    - `worker_count` is the number of tasks that should run at the same time.
+
+    Return a dictionary with four values.
+
+    For `"cpu_bound"`:
+
+    - `gil_contention`: `True`, because threads would wait for the GIL.
+    - `recommended_runtime`: `"multiprocessing"`.
+    - `core_utilization`: `worker_count`, because each process can use its own core.
+    - `summary`: `"CPU-bound Python loops hold the GIL, serializing threads on 1 core. Use multiprocessing."`
+
+    For `"io_bound"`:
+
+    - `gil_contention`: `False`, because a waiting task doesn't need the GIL.
+    - `recommended_runtime`: `"asyncio"`.
+    - `core_utilization`: `1`, because one thread can take care of all waiting tasks.
+    - `summary`: `"I/O bound tasks release the GIL during network/disk wait. Use asyncio."`
+
+    For any other text, return `{"error": f"Unknown workload: {workload_type}"}`.
   oa_story: "**Drizz Mobile Evaluation \u2014 4-Core Worker Scaling**\n\nWhen testing\
     \ 100 mobile UI paths, our pipeline performs two tasks: fetching remote device\
     \ screenshots over HTTP (I/O-bound)\nand parsing OCR XML trees with bounding-box\
@@ -58,15 +58,15 @@ statement:
     output: '{''gil_contention'': True, ''recommended_runtime'': ''multiprocessing'',
       ''core_utilization'': 4, ''summary'': ''CPU-bound Python loops hold the GIL,
       serializing threads on 1 core. Use multiprocessing.''}'
-    explanation: CPU-bound tasks require multiprocessing to escape the GIL.
+    explanation: "The tasks calculate, so threads would wait for the GIL. With 4 processes, they can use 4 cores."
   - input: workload_type = 'io_bound', worker_count = 100
     output: '{''gil_contention'': False, ''recommended_runtime'': ''asyncio'', ''core_utilization'':
       1, ''summary'': ''I/O bound tasks release the GIL during network/disk wait.
       Use asyncio.''}'
-    explanation: IO-bound tasks release the GIL during I/O waits, making asyncio ideal.
+    explanation: "The tasks mostly wait. One thread with asyncio can take care of all 100, so it uses 1 core."
   constraints:
-  - worker_count >= 1
-  - workload_type is a string
+  - "worker_count >= 1"
+  - "workload_type is a string"
 constraint_quiz:
   prompt: Why does CPython require the Global Interpreter Lock (GIL)?
   options:
@@ -203,11 +203,9 @@ drills:
     \ -> int:\n        return workers if runtime == \"multiprocessing\" else 1\n"
   hint: Return workers if runtime == 'multiprocessing' else 1.
 hints:
-- Check `if workload_type == 'cpu_bound':`.
-- 'For CPU tasks: `gil_contention: True, recommended_runtime: ''multiprocessing'',
-  core_utilization: worker_count`.'
-- 'For I/O tasks: `gil_contention: False, recommended_runtime: ''asyncio'', core_utilization:
-  1`.'
+  - "There are three cases: `\"cpu_bound\"`, `\"io_bound\"` and everything else. Use `if`, `elif` and `else`."
+  - "For `\"cpu_bound\"`, `core_utilization` is `worker_count`. For `\"io_bound\"`, it is always 1."
+  - "Copy the two `summary` texts exactly, also the point at the end. The tests compare every character."
 solution:
   code: "class Solution:\n    def classify_concurrency_workload(self, workload_type:\
     \ str, worker_count: int) -> dict:\n        if workload_type == \"cpu_bound\"\
@@ -221,22 +219,13 @@ solution:
     : \"I/O bound tasks release the GIL during network/disk wait. Use asyncio.\",\n\
     \            }\n        else:\n            return {\"error\": f\"Unknown workload:\
     \ {workload_type}\"}\n"
-  explanation: 'In CPython, the Global Interpreter Lock prevents multiple threads
-    from executing Python bytecode in parallel.
+  explanation: |
+    The code only has to choose between three cases. The reasons are important:
 
-    For CPU-bound tasks, threads serialize on a single core; spawning processes via
-    `multiprocessing` bypasses
+    - **CPU-bound:** four threads with 1 second of calculation each need about 4 seconds, because only one of them runs Python code at a time. Four processes on four cores need about 1 second, plus the time to start them.
+    - **I/O-bound:** 100 requests that wait 1 second each need about 1 second with asyncio, because they all wait at the same time.
 
-    the GIL to achieve true multi-core speedups.
-
-
-    For I/O-bound tasks, threads and async tasks release the GIL while waiting on
-    network sockets,
-
-    making single-threaded `asyncio` extremely fast and capable of managing 10,000+
-    connections with low memory overhead.
-
-    '
+    In a real program, `worker_count` can be larger than the number of cores. Then the processes have to share the cores. This exercise doesn't check that.
   time: O(1) decision classification
   space: O(1) dictionary response
 pitch_script: '**(Clarify)** "We need to categorize workloads as CPU-bound or I/O-bound,

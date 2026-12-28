@@ -1,142 +1,169 @@
 id: os-m8-permissions
 track: os
 module: os-m8
-title: 'Permissions: rwx, owners, and why not chmod 777'
-summary: Every file says who may read, write or run it. Read `-rw-r-----` at a glance, fix "Permission denied" properly, and keep secrets readable only by your app.
+title: 'Permissions: who may read, write or run a file'
+summary: Each file says who may read, change or run it. Learn to read `-rw-r-----`, to solve "Permission denied", and why `chmod 777` is dangerous.
 tier: B
 level: beginner
 position: 2
 minutes: 7
-prereqs: [os-m8-filesystem-hierarchy]
+prereqs:
+  - os-m8-filesystem-hierarchy
 sources:
-- title: 'Linux man-pages, chmod(1) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man1/chmod.1.html
-- title: 'Linux man-pages, path_resolution(7) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man7/path_resolution.7.html
-
-question: You deploy your app, start it, and it dies with "PermissionError, permission denied, '/srv/api/.env'". The file is right there. Why can't your own app read it?
-
+  - title: Linux man-pages, chmod(1) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man1/chmod.1.html
+  - title: Linux man-pages, path_resolution(7) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man7/path_resolution.7.html
+question: You start your app on the server, and it stops with "Permission denied" for the file `/srv/api/.env`. The file is there. Why can't your own app read it?
 idea:
   text: |-
-    Every file has an **owner** (a user) and a **group**, and three sets of permissions: for the owner, for the group, and for **others** (everyone else).
+    Each file has an **owner** (a user) and a **group** (several users). There are three sets of permissions: for the owner, for the group, and for all **others**.
 
-    Each set is three bits: **r** (read), **w** (write) and **x** (execute, or for a folder, enter it). `ls -l` shows them as `rwxr-x---`: owner can do everything, group can read and enter, others nothing.
+    Each set has three permissions:
 
-    The kernel checks the set that matches the process's user. Your app runs as some user; if that user isn't the owner and isn't in the group, it gets the "others" bits.
+    - **r** (read): read the file
+    - **w** (write): change the file
+    - **x** (execute): run the file, or enter a folder
+
+    `ls -l` shows them in a row, for example `rwxr-x---`: the owner has `rwx`, the group has `r-x`, and others have nothing.
+
+    Every process runs as a user. The kernel uses **only one** set, and it checks in this order:
+
+    - The user is the owner: the first set is used.
+    - The user is in the group: the second set is used.
+    - If both are wrong, the third set is used.
   figure:
     kind: flow
-    alt: "A process opens a file. The kernel checks: is the process's user the owner? If so, owner bits apply. Else, is it in the file's group? Then group bits. Else, others bits."
-    caption: The first match decides; the kernel doesn't add them up.
+    alt: 'A process opens a file. The kernel checks: is the process''s user the owner? If so, owner bits apply. Else, is it in the file''s group? Then group bits. Else, others bits.'
+    caption: The first set that fits is used. The sets are not added together.
     nodes:
-    - {id: open, label: Process opens file}
-    - {id: owner, label: "Owner?", sub: use owner bits}
-    - {id: group, label: "In group?", sub: use group bits}
-    - {id: other, label: Otherwise, sub: use others bits, accent: true}
+      - id: open
+        label: Process opens file
+      - id: owner
+        label: Is it the owner?
+        sub: use the first set
+      - id: group
+        label: In the group?
+        sub: use the second set
+      - id: other
+        label: All others
+        sub: use the third set
+        accent: true
     edges:
-    - {from: open, to: owner}
-    - {from: owner, to: group, label: "no"}
-    - {from: group, to: other, label: "no"}
-
+      - from: open
+        to: owner
+      - from: owner
+        to: group
+        label: 'no'
+      - from: group
+        to: other
+        label: 'no'
 analogy:
   text: |-
-    A house with three kinds of keys: one for the owner, one for family, and a visitor key. Each key says which rooms it opens and whether you may change anything.
+    A house has three kinds of keys: one for the owner, one for the family and one for visitors. Each key opens different rooms.
 
-    Your app is a visitor unless you gave it the owner's or the family's key.
-  breaks: |-
-    A house owner can always get in. On Linux, the `root` user bypasses most permission checks entirely, which is exactly why services shouldn't run as root.
-
+    Your app is like a visitor if it isn't the owner and doesn't belong to the family.
+  breaks: The key of the owner also has limits here, because the owner can have fewer rights than others. Only the user `root` (the administrator) is above nearly all of these rules, so a service should not run as `root`.
 example:
   text: |-
-    Permissions are often written as numbers: r = 4, w = 2, x = 1, added per set. So `755` is rwx for the owner and r-x for group and others, typical for programs and folders.
+    You can write the permissions as numbers: r = 4, w = 2, x = 1. Add them for each set:
 
-    `644` (rw-r--r--) suits normal files. `600` (rw-------) suits secrets like `.env` files and SSH keys; SSH refuses a private key that others can read.
+    - **755:** owner 4 + 2 + 1 = 7 (`rwx`), group and others 4 + 1 = 5 (`r-x`). This is usual for programs and folders.
+    - **644:** owner 4 + 2 = 6 (`rw-`), group and others 4 (`r--`). This is usual for normal files.
+    - **600:** only the owner can read and write. Use it for secret files, such as `.env` or SSH keys (files for signing in to a server).
   figure:
     kind: command
-    alt: "ls -l shows .env owned by root with mode rw------- and main.py owned by app."
+    alt: ls -l shows .env owned by root with mode rw------- and main.py owned by app.
     cmd: ls -l /srv/api
     output: |-
       -rw------- 1 root root   212 Dec  9 10:02 .env
       -rw-r--r-- 1 app  app   4810 Dec  9 10:02 main.py
       drwxr-xr-x 2 app  app   4096 Dec  9 10:02 static
-    look: "`.env` belongs to root with mode 600, so the `app` user gets no access at all. Someone ran the deploy with `sudo`."
-
+    look: The file `.env` belongs to `root` and has the permissions 600, so the user `app` can't read it. Somebody installed the app with `sudo` (as `root`).
 visual:
-  intro: The right fix vs the tempting one.
+  intro: The right solution and the wrong one
   figure:
     kind: flow
-    alt: "Permission denied. The tempting fix, chmod 777, lets every user read and change the file. The right fix is to give the file to the app's user with chown, keep mode 600, and run the app as that user."
-    caption: Fix the owner, not the mode.
+    alt: Permission denied. The tempting fix, chmod 777, lets every user read and change the file. The right fix is to give the file to the app's user with chown, keep mode 600, and run the app as that user.
+    caption: Change the owner and not the permissions.
     nodes:
-    - {id: err, label: Permission denied}
-    - {id: bad, label: chmod 777, sub: anyone can edit}
-    - {id: good, label: chown app:app, sub: keep mode 600, accent: true}
+      - id: err
+        label: Permission denied
+      - id: bad
+        label: chmod 777
+        sub: all can change it
+      - id: good
+        label: chown app:app
+        sub: 600 stays
+        accent: true
     edges:
-    - {from: err, to: bad, label: tempting}
-    - {from: err, to: good, label: right}
+      - from: err
+        to: bad
+        label: wrong
+      - from: err
+        to: good
+        label: right
   predict:
-  - prompt: "A file has mode `640`, owner `app`, group `deploy`. What can a user in the `deploy` group do?"
-    choices:
-    - Read only
-    - Nothing
-    - Read and write
-    answer: 0
-    reveal: "640 splits as 6 (owner: rw), 4 (group: r) and 0 (others: nothing). So group members can read it but not change it, and everyone else is locked out."
-
+    - prompt: A file has the permissions `640`, the owner `app` and the group `deploy`. What can a user in the group `deploy` do?
+      choices:
+        - Only read it
+        - Nothing
+        - Read and write it
+      answer: 0
+      reveal: The second number is for the group, and 4 means read. 6 is for the owner (read and write), and 0 is for all others (nothing).
 real_life:
   use: |-
-    "Permission denied" on deploy is nearly always ownership: files created by `sudo` belong to root, and the app runs as an unprivileged user. The fix is `chown`, plus running services as their own user, not root. `chmod 777` makes the error vanish but lets any process on the box, including a compromised one, rewrite your code or read your secrets.
+    "Permission denied" after installing an app usually means that the file has the wrong owner. Files that you create with `sudo` belong to `root`, but the app runs as another user.
+
+    - **Right:** change the owner with `chown`, and run each service as its own user.
+    - **Wrong:** `chmod 777`. The error disappears, but now every user and every program on the server can change your code and read your passwords.
   story:
     label: illustrative
     text: |-
-      A developer hit "permission denied" on an uploads folder and ran `chmod -R 777` on the whole app directory to move on. Months later, a vulnerable image library let an attacker write a file there, and the web server happily served it.
+      A developer got "Permission denied" for a folder with uploads and ran `chmod -R 777` for the whole app. Months later, an attacker used a bug in a library to write a file into the app, and the web server ran it.
 
-      The fix was to give only the uploads folder to the app user, make the code read-only to it, and never use 777 again.
-
-engineer_note: Run each service as its own non-root user, owning only what it must write. Secrets get mode 600 and the service's user as owner.
-
+      The team then gave the app only the folder for uploads. It can read its own code, but it can't change it.
+engineer_note: Run each service as its own user and not as `root`, and give it only the files that it must change. For secret files, use 600 with this user as the owner.
 checks:
-- prompt: Your app runs as user `app` and can't read `/srv/api/.env`, which is owned by `root` with mode 600. What's the right fix?
-  choices:
-  - Run the app as root
-  - "`chmod 777 /srv/api/.env`"
-  - "`chown app:app /srv/api/.env` and keep mode 600"
-  answer: 2
-  explanation: "777 works but exposes the secret to every user and process, and running as root removes all protection. Making `app` the owner keeps the file private to exactly the process that needs it."
-
+  - prompt: Your app runs as the user `app`. It can't read `/srv/api/.env`, because the file belongs to `root` and has the permissions 600. What is the right solution?
+    choices:
+      - Run the app as root
+      - '`chmod 777 /srv/api/.env`'
+      - '`chown app:app /srv/api/.env`, and the permissions stay 600'
+    answer: 2
+    explanation: Make `app` the owner. Then only the app (and `root`) can read the file. With 777, everybody could read the secrets, and an app that runs as `root` is a danger for the whole server.
 deck:
-- level: core
-  question: How do Linux file permissions work?
-  weak: chmod 777 gives permission.
-  s15: Each file has an owner, a group and rwx bits for owner, group and others. The kernel applies the first set that matches the process's user. Numeric modes add r=4, w=2, x=1, so 755 or 644.
-  s45: |-
-    Every file has an owning user and group, and three permission triplets. When a process accesses a file, the kernel checks: if its user owns the file, the owner bits apply; else if it's in the file's group, the group bits; else the others bits. On directories, r lists names, w creates or deletes entries, and x allows entering and reaching files inside. `chmod` changes bits, `chown` changes owners. Root bypasses most checks, so services should run as dedicated users with minimal ownership, and secrets should be 600, owned by the service user.
-  followup:
-    question: Why is `chmod 777` dangerous?
-    answer: It lets every user and process read, modify and execute the file. A bug or compromise in any service on the box can then change your code or read your secrets. The real fix is usually the owner.
-
+  - level: core
+    question: How do Linux file permissions work?
+    weak: chmod 777 gives permission.
+    s15: Each file has an owner, a group and rwx bits for owner, group and others. The kernel applies the first set that matches the process's user. Numeric modes add r=4, w=2, x=1, so 755 or 644.
+    s45: 'Every file has an owning user and group, and three permission triplets. When a process accesses a file, the kernel checks: if its user owns the file, the owner bits apply; else if it''s in the file''s group, the group bits; else the others bits. On directories, r lists names, w creates or deletes entries, and x allows entering and reaching files inside. `chmod` changes bits, `chown` changes owners. Root bypasses most checks, so services should run as dedicated users with minimal ownership, and secrets should be 600, owned by the service user.'
+    followup:
+      question: Why is `chmod 777` dangerous?
+      answer: It lets every user and process read, modify and execute the file. A bug or compromise in any service on the box can then change your code or read your secrets. The real fix is usually the owner.
 resources:
-- title: 'Travis Media, "Linux File Permissions in 5 Minutes | MUST Know!" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=LnKoncbQBsM
-  kind: video
-  level: beginner
-  minutes: 7
-- title: 'Linux man-pages, chmod(1) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man1/chmod.1.html
-  kind: docs
-  level: beginner
-  minutes: 10
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Travis Media, "Linux File Permissions in 5 Minutes | MUST Know!" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=LnKoncbQBsM
+    kind: video
+    level: beginner
+    minutes: 7
+  - title: Linux man-pages, chmod(1) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man1/chmod.1.html
+    kind: docs
+    level: beginner
+    minutes: 10
 format: v3.1
 worked_scenario:
   domain: an app that cannot read .env
   story:
     label: illustrative
     text: |-
-      This is the lesson's deploy error. The app runs as user `api`, but `.env` belongs to `deploy:deploy` with mode 600. The program follows the kernel's rule: pick the one set that matches (owner, group or other), then check its bit.
+      The error from above. The app runs as the user `api`.
 
-      It tries four files. The broken one, a fixed one (group `api`, mode 640), a 777 folder, and one whose owner has fewer rights than others.
-  goal: Check read and write access the way the kernel does, for four files and users.
+      The file `.env` belongs to the user `deploy` and has the permissions 600. The program uses the rule of the kernel: choose one set, then check the permission.
+
+      It checks four files: the one with the error, a corrected one (group `api`, 640), a folder with 777, and a file whose owner has fewer rights than others.
+  goal: Check for four files if a user may read or write them, with the same rule as the kernel.
   code: |-
     BIT = {"r": 4, "w": 2, "x": 1}
 
@@ -160,32 +187,32 @@ worked_scenario:
                 allowed(wide, "www-data", ["www-data"], "w"),
                 allowed(odd, "asha", ["dev"], "r")]
   walkthrough:
-  - line: 5
-    note: Only one set applies. If you own the file, only the owner bits count.
-  - line: 9
-    note: 'Each set is three bits of the mode: r = 4, w = 2, x = 1.'
-  - line: 17
-    note: 'api is neither owner nor in group deploy, and others have no bits in 600: denied.'
-  - line: 20
-    note: 777 lets anyone write, including the web server user. That is the danger.
-  - line: 21
-    note: Owner asha has no bits in 077, so she is denied, even though everyone else may read.
+    - line: 5
+      note: Only one set is used. For the owner of a file, only the first set counts.
+    - line: 9
+      note: 'The three permissions of a set are one number: r = 4, w = 2, x = 1.'
+    - line: 17
+      note: api is not the owner and not in the group deploy. With 600, all others have no rights, so it is not allowed.
+    - line: 20
+      note: With 777, everybody can write, also the user of the web server. This is the danger.
+    - line: 21
+      note: asha is the owner, and 077 gives the owner nothing. So she can't read the file, although all others can.
 practice_scenario:
   domain: reading ls -l
   story:
     label: illustrative
     text: |-
-      A deploy script logs file modes as numbers like `640`, and the team wants them shown the way `ls -l` shows them, like `rw-r-----`.
+      A script writes the permissions of files as numbers, such as `640`. The team wants to show them in the same way as `ls -l`, so `rw-r-----`.
 
-      Their converter tests the bits in the wrong order, so `4` comes out as execute instead of read.
+      Their code checks the numbers in the wrong order. So 4 becomes `x` and not `r`.
   task: |-
-    Write `mode_text(mode)`. `mode` is a string of three octal digits: owner, group, other.
+    Write `mode_text(mode)`. `mode` is a text with three digits, for the owner, the group and the others.
 
-    Each digit becomes three places. Write `r` for 4, `w` for 2 and `x` for 1, and `-` where a bit is missing. Return the nine characters.
+    Each digit becomes three characters: `r` if it contains 4, `w` if it contains 2, and `x` if it contains 1. If a permission is missing, write `-`. Return the text with nine characters.
   function:
     name: mode_text
     params:
-    - mode
+      - mode
   starter: |-
     def mode_text(mode):
         out = ""
@@ -196,29 +223,29 @@ practice_scenario:
             out += "x" if d & 4 else "-"
         return out
   tests:
-  - name: a program
-    args:
-    - '755'
-    expected: rwxr-xr-x
-  - name: a normal file
-    args:
-    - '640'
-    expected: rw-r-----
-  - name: a secret
-    args:
-    - '600'
-    expected: rw-------
-  - name: everyone everything
-    args:
-    - '777'
-    expected: rwxrwxrwx
-  - name: nothing
-    args:
-    - '000'
-    expected: '---------'
+    - name: a program
+      args:
+        - '755'
+      expected: rwxr-xr-x
+    - name: a normal file
+      args:
+        - '640'
+      expected: rw-r-----
+    - name: a secret
+      args:
+        - '600'
+      expected: rw-------
+    - name: everyone everything
+      args:
+        - '777'
+      expected: rwxrwxrwx
+    - name: nothing
+      args:
+        - '000'
+      expected: '---------'
   hints:
-  - r is 4, w is 2, x is 1.
-  - Check 4 for the first letter of each set.
+    - r is 4, w is 2 and x is 1. Check them in this order.
+    - '`d & 4` checks if the 4 is contained in the digit `d`. For 6 = 4 + 2, `6 & 4` is 4 (so yes), and `6 & 1` is 0 (so no).'
   solution: |-
     def mode_text(mode):
         out = ""

@@ -1,134 +1,149 @@
 id: os-m2-context-switch
 track: os
 module: os-m2
-title: 'Context switch: what it costs to change tasks'
-summary: To run a different thread, the kernel saves one thread's place and loads another's. Each switch is small, but thousands per second, plus cold caches, add up.
+title: 'Context switch: why too many threads make a server slow'
+summary: The kernel stops one thread and continues another. One switch takes microseconds, but very many of them use a visible part of the CPU time.
 tier: B
 level: builder
 position: 3
 minutes: 6
-prereqs: [os-m2-concurrency-vs-parallelism, os-m1-process-states]
+prereqs:
+  - os-m2-concurrency-vs-parallelism
+  - os-m1-process-states
 sources:
-- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 6 (Limited Direct Execution) (read 18 Dec 2026)'
-  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: 'Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=1HHeyUVz43k
-
-question: A team raised their server's thread pool from 50 to 2,000 threads, hoping for more speed. It got slower. How can more workers mean less work done?
-
+  - title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 6 (Limited Direct Execution) (read 18 Dec 2026)'
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  - title: Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=1HHeyUVz43k
+question: A team increased the number of threads of its server from 50 to 2,000 and hoped for more speed. The server became slower. Why?
 idea:
   text: |-
-    A **context switch** is the kernel stopping one thread and starting another on the same core. It saves the current thread's **registers** (including where it was in the code) and loads the next thread's.
+    A **context switch** means that the kernel stops one thread and continues another one on the same core:
 
-    Switching between two processes also changes the memory map, so the CPU's address cache (the **TLB**, module 5) must be refilled. The new thread also finds the CPU caches full of someone else's data.
+    - It **saves** the registers of the first thread. One of them contains the position in the code.
+    - It **loads** the registers of the second thread, which then continues where it had stopped.
 
-    The save-and-load part is quick, on the order of microseconds. The hidden cost is the cold caches afterwards.
+    This takes only a few microseconds (millionths of a second). Another cost comes afterwards: the **CPU cache** (very fast memory in the CPU) still contains the data of the old thread. So the new thread is slow at first, until its own data is in the cache.
   figure:
     kind: flow
-    alt: "Thread A is running. A timer interrupt fires, the kernel saves A's registers, loads B's registers, and thread B runs."
-    caption: Save one, load the other. The CPU caches stay cold for a while after.
+    alt: Thread A is running. A timer interrupt fires, the kernel saves A's registers, loads B's registers, and thread B runs.
+    caption: Save the values of thread A, load the values of thread B. Then B needs time to fill the cache.
     motion: dot
     nodes:
-    - {id: a, label: Thread A runs}
-    - {id: irq, label: Timer fires}
-    - {id: save, label: Save A's registers}
-    - {id: load, label: Load B's registers, accent: true}
-    - {id: b, label: Thread B runs, sub: caches cold}
+      - id: a
+        label: Thread A runs
+      - id: irq
+        label: Its time is over
+      - id: save
+        label: Save registers
+        sub: of thread A
+      - id: load
+        label: Load registers
+        sub: of thread B
+        accent: true
+      - id: b
+        label: Thread B runs
+        sub: cache has old data
     edges:
-    - {from: a, to: irq}
-    - {from: irq, to: save}
-    - {from: save, to: load}
-    - {from: load, to: b}
-
+      - from: a
+        to: irq
+      - from: irq
+        to: save
+      - from: save
+        to: load
+      - from: load
+        to: b
 analogy:
   text: |-
-    A chef working on a curry is told to switch to a cake. They note the curry's step on a card (save), clear the counter and fetch the cake's card and ingredients (load).
+    A cook is making a curry and must change to a cake. They write down the current step of the curry, clear the table and get everything for the cake.
 
-    The note-taking takes seconds. The real loss is that the counter is now laid out for the wrong dish, and it takes a while to get back into flow.
-  breaks: |-
-    A chef chooses when to switch. A thread usually doesn't: the kernel switches it when its time slice ends or when it blocks on I/O.
-
+    Writing the note is quick. Preparing the table again takes longer.
+  breaks: A cook can decide when to change. A thread usually can't. The kernel stops it when its time is over, or when it has to wait for something.
 example:
   text: |-
-    Say a switch plus the cache warm-up costs about 5 µs. With 50 busy threads and 10 ms time slices on one core, that's about 100 switches a second: 0.5 ms of overhead, nothing.
+    Assume that one switch costs 5 microseconds (µs), with the time to fill the cache. A thread may run for 10 ms before the kernel switches.
 
-    With 2,000 threads fighting over 8 cores, plus locks that force extra switches, you can reach hundreds of thousands of switches a second. Now a real share of every second goes to switching instead of working.
-
+    - **Few switches:** one core has 1,000 ms / 10 ms = 100 switches per second. 100 × 5 µs = 500 µs, so only 0.05 percent of the second is lost.
+    - **Many switches:** 2,000 threads wait for the same lock (only one thread may have it). Each one wakes up 25 times per second, finds the lock taken and sleeps again. This is 2,000 × 25 × 2 = 100,000 switches per second. 100,000 × 5 µs = 0.5 seconds of CPU time, in every second.
 visual:
-  intro: When does the kernel switch?
+  intro: The kernel switches in these three situations.
   figure:
     kind: flow
-    alt: "Three triggers lead to a context switch: the time slice ends, the thread blocks on I/O or a lock, or a higher-priority thread wakes up."
-    caption: Blocking is the most common trigger in servers.
+    alt: 'Three triggers lead to a context switch: the time slice ends, the thread blocks on I/O or a lock, or a higher-priority thread wakes up.'
+    caption: On servers, waiting for data or for a lock is the most common reason.
     motion: draw
     nodes:
-    - {id: slice, label: Time slice ends}
-    - {id: block, label: Blocks on I/O, sub: or a lock}
-    - {id: wake, label: Urgent task wakes}
-    - {id: sw, label: Context switch, accent: true}
+      - id: slice
+        label: Its time is over
+      - id: block
+        label: It has to wait
+        sub: for data or a lock
+      - id: wake
+        label: Another is urgent
+      - id: sw
+        label: Context switch
+        accent: true
     edges:
-    - {from: slice, to: sw}
-    - {from: block, to: sw}
-    - {from: wake, to: sw}
+      - from: slice
+        to: sw
+      - from: block
+        to: sw
+      - from: wake
+        to: sw
   predict:
-  - prompt: Which switch is usually cheaper, between two threads of the same process or between two different processes?
-    choices:
-    - Two different processes
-    - Two threads of the same process
-    - They cost exactly the same
-    answer: 1
-    reveal: Threads of one process share a memory map, so the kernel doesn't need to switch page tables, and much of the TLB and caches stay useful. Switching processes changes the address space too.
-
+    - prompt: 'Which switch is usually cheaper: between two threads of the same process, or between two processes?'
+      choices:
+        - Two different processes
+        - Two threads of the same process
+        - They cost exactly the same
+      answer: 1
+      reveal: Threads of one process use the same memory, so a part of the data in the cache is still useful. Between two processes, the kernel also has to switch to the other memory.
 real_life:
   use: |-
-    `vmstat 1` shows context switches per second in the `cs` column, and `pidstat -w` shows them per process. A sudden jump often means lock contention or far too many threads.
+    - `vmstat 1` shows the number of context switches per second in the column `cs`.
+    - `pidstat -w` shows them for each process.
+
+    If the number suddenly rises, there are often too many threads, or many threads wait for the same lock.
   story:
     label: illustrative
     text: |-
-      A Java service's latency doubled after someone raised the thread pool to 2,000 "to handle more load". `vmstat` showed context switches up tenfold and CPU busy, but little real work done.
+      A team increased the thread pool (a fixed group of threads that share the work) of a Java server to 2,000. After that, each answer took twice as long. `vmstat` showed ten times as many context switches.
 
-      Most threads were waking up, finding a shared lock taken, and sleeping again. A pool of 64 threads gave higher throughput and steadier latency.
-
-engineer_note: More threads than cores helps only while they're waiting on I/O. Past that, extra threads add switching and lock fights, so size pools from measurements, not hope.
-
+      Most threads woke up, found a lock taken and slept again. With 64 threads, the server answered more requests per second.
+engineer_note: More threads than cores help only while the threads are waiting for something. Measure with different numbers of threads and choose the best one.
 checks:
-- prompt: What does the kernel save during a context switch?
-  choices:
-  - The thread's whole heap
-  - Nothing; it restarts the thread
-  - The thread's registers and program counter
-  answer: 2
-  explanation: Saving the heap sounds thorough, but the heap stays where it is in memory; copying it would be enormous. Only the CPU state is saved, meaning the registers, including the program counter that marks where the thread stopped.
-
+  - prompt: What does the kernel save in a context switch?
+    choices:
+      - The whole heap of the thread
+      - Nothing, the thread starts again from the beginning
+      - The registers of the thread, with its position in the code
+    answer: 2
+    explanation: The kernel saves the registers, and one of them, the **program counter**, contains the position in the code. The heap stays where it is in memory.
 deck:
-- level: core
-  question: What is a context switch, and why is it expensive?
-  weak: It's when the computer changes programs and it's slow.
-  s15: The kernel saves the running thread's CPU state and loads another's. The direct cost is small, but it also disturbs caches and, between processes, the TLB, so work afterwards runs slower.
-  s45: |-
-    A context switch happens when the kernel takes a thread off a core, because its time slice ended, it blocked on I/O or a lock, or a more urgent thread woke, and runs another. It saves registers and the program counter, and loads the next thread's. Between processes it also switches the address space, which invalidates TLB entries unless the CPU tags them. The direct cost is microseconds; the indirect cost is cold CPU caches and TLB misses. A few hundred switches a second are harmless; hundreds of thousands, from oversized thread pools or lock contention, waste a large share of CPU time. `vmstat` shows the rate.
-  followup:
-    question: How would you reduce context switching in a server?
-    answer: Size thread pools near the core count for CPU work, use async I/O instead of a thread per connection, reduce lock contention, and pin hot threads to cores if needed. Measure with `vmstat` or `pidstat -w` before and after.
-
+  - level: core
+    question: What is a context switch, and why is it expensive?
+    weak: It's when the computer changes programs and it's slow.
+    s15: The kernel saves the running thread's CPU state and loads another's. The direct cost is small, but it also disturbs caches and, between processes, the TLB, so work afterwards runs slower.
+    s45: A context switch happens when the kernel takes a thread off a core, because its time slice ended, it blocked on I/O or a lock, or a more urgent thread woke, and runs another. It saves registers and the program counter, and loads the next thread's. Between processes it also switches the address space, which invalidates TLB entries unless the CPU tags them. The direct cost is microseconds; the indirect cost is cold CPU caches and TLB misses. A few hundred switches a second are harmless; hundreds of thousands, from oversized thread pools or lock contention, waste a large share of CPU time. `vmstat` shows the rate.
+    followup:
+      question: How would you reduce context switching in a server?
+      answer: Size thread pools near the core count for CPU work, use async I/O instead of a thread per connection, reduce lock contention, and pin hot threads to cores if needed. Measure with `vmstat` or `pidstat -w` before and after.
 resources:
-- title: 'Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=1HHeyUVz43k
-  kind: video
-  level: builder
-  minutes: 14
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=1HHeyUVz43k
+    kind: video
+    level: builder
+    minutes: 14
 format: v3.1
 worked_scenario:
   domain: an oversized thread pool
   story:
     label: illustrative
     text: |-
-      This is the lesson's thread pool story, made small. A switch plus the cache warm-up costs about 5 µs (the lesson's figure). Each core also switches when a 10 ms slice ends.
+      The calculation from above as a program. One switch costs 5 µs, and each core also switches every 10 ms.
 
-      Every thread wakes 25 times a second to find a shared lock taken, and goes back to sleep: two switches each time. The wake rate is made up. The program compares 50 threads on 1 core, 2,000 on 8, and 64 on 8.
-  goal: Count context switches per second for three pool sizes and the share of CPU they cost.
+      In two of the three cases, each thread wakes up 25 times per second, finds a lock taken and sleeps again. These are two switches each time. The number 25 is invented.
+  goal: Calculate the context switches per second for three numbers of threads, and the part of the CPU time that they need.
   code: |-
     SWITCH_US = 5     # save, load and cache warm-up
     SLICE_MS = 10
@@ -151,85 +166,85 @@ worked_scenario:
             out[name] = [per_s, cost_percent(per_s, cores)]
         return out
   walkthrough:
-  - line: 5
-    note: Slices alone cause 100 switches a second per core. That is cheap.
-  - line: 6
-    note: Lock contention adds two switches per wake-up, for every thread. This grows with the pool.
-  - line: 10
-    note: Each switch costs about 5 µs, mostly in cold caches afterwards.
-  - line: 19
-    note: 2,000 threads spend 6.3% of 8 cores just switching; 64 threads spend 0.25%.
+    - line: 5
+      note: 1000 // 10 = 100 switches per second and core, because the time of a thread is over.
+    - line: 6
+      note: Waking up and sleeping again are two switches. This number grows with the number of threads.
+    - line: 10
+      note: Number of switches × 5 µs gives the lost time in microseconds.
+    - line: 19
+      note: '2,000 threads: 100,800 switches cost 6.3 percent of 8 cores. 64 threads: 4,000 switches cost only 0.25 percent.'
 practice_scenario:
   domain: reading a CPU timeline
   story:
     label: illustrative
     text: |-
-      A profiler records which thread ran on one core in each millisecond. The team wants the number of context switches and their cost.
+      A tool writes down which thread was running on one core in each millisecond. The team wants to know the number of context switches and their cost.
 
-      Their script counts the different threads instead, so two threads taking turns many times look like a single switch.
+      Their code counts the different threads. So two threads that take turns many times look like one switch.
   task: |-
-    Write `switch_cost(timeline, cost_us)`. `timeline` lists which thread ran on the core in each millisecond, in order. A context switch happens each time the thread changes from one millisecond to the next.
+    Write `switch_cost(timeline, cost_us)`. `timeline` contains the name of the running thread for each millisecond, in order. There is a context switch each time the name is different from the one before.
 
     Return `[switches, switches * cost_us]`.
   function:
     name: switch_cost
     params:
-    - timeline
-    - cost_us
+      - timeline
+      - cost_us
   starter: |-
     def switch_cost(timeline, cost_us):
         switches = max(len(set(timeline)) - 1, 0)
         return [switches, switches * cost_us]
   tests:
-  - name: two threads taking turns
-    args:
-    - - A
-      - B
-      - A
-      - B
-    - 5
-    expected:
-    - 3
-    - 15
-  - name: long runs, one change
-    args:
-    - - A
-      - A
-      - A
-      - B
-      - B
-    - 5
-    expected:
-    - 1
-    - 5
-  - name: back to the first thread
-    args:
-    - - A
-      - A
-      - B
-      - A
-    - 4
-    expected:
-    - 2
-    - 8
-  - name: one thread only
-    args:
-    - - A
-      - A
-    - 5
-    expected:
-    - 0
-    - 0
-  - name: an empty timeline
-    args:
-    - []
-    - 5
-    expected:
-    - 0
-    - 0
+    - name: two threads taking turns
+      args:
+        - - A
+          - B
+          - A
+          - B
+        - 5
+      expected:
+        - 3
+        - 15
+    - name: long runs, one change
+      args:
+        - - A
+          - A
+          - A
+          - B
+          - B
+        - 5
+      expected:
+        - 1
+        - 5
+    - name: back to the first thread
+      args:
+        - - A
+          - A
+          - B
+          - A
+        - 4
+      expected:
+        - 2
+        - 8
+    - name: one thread only
+      args:
+        - - A
+          - A
+        - 5
+      expected:
+        - 0
+        - 0
+    - name: an empty timeline
+      args:
+        - []
+        - 5
+      expected:
+        - 0
+        - 0
   hints:
-  - Compare each millisecond with the one before it.
-  - A thread that comes back later causes another switch, even though it ran before.
+    - Compare each entry with the entry before it.
+    - '`zip(timeline, timeline[1:])` gives you pairs of neighbours. Add 1 if the two names are different.'
   solution: |-
     def switch_cost(timeline, cost_us):
         switches = 0

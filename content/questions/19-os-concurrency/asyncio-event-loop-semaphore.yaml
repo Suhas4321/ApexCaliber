@@ -5,43 +5,39 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "What happens when you launch 1,000 asynchronous API requests simultaneously with asyncio.gather()?"
-    Dispatching 1,000 requests at once creates 1,000 open sockets, triggering `ConnectionResetError`,
-    exhausting operating system file descriptors, and triggering HTTP 429 rate limits from downstream providers.
-    An `asyncio.Semaphore(K)` bounds concurrency to exactly K active tasks at any moment.
-  brute_force: >-
-    Executing tasks sequentially in a loop with `for task in tasks: await task()`.
-    While safe, this completely abandons concurrency, turning a 2-second batch into a 5-minute crawl.
+  problem_it_solves: |-
+    A program starts 1,000 requests at the same moment with `asyncio.gather()`. This opens 1,000 network connections. The program can run out of file descriptors (numbers for open files and connections), and the other server may answer with 429, "too many requests".
+
+    An `asyncio.Semaphore(K)` allows only K tasks to work at the same time. All others wait.
+  brute_force: "Run the tasks one after another with `await` in a loop. This is safe, but slow. If 100 tasks wait 1 second each, you need 100 seconds."
   brute_force_complexity: O(N * T) serialized wall-clock time.
-  key_insight: >-
-    An `asyncio.Semaphore(K)` maintains an internal counter. When a coroutine executes `async with sem:`,
-    the counter decrements. If the counter reaches zero, subsequent tasks yield execution to the Event Loop
-    and wait in a FIFO queue until an active task exits the context manager and releases a permit.
-    This achieves optimal concurrency without overwhelming downstream services.
+  key_insight: |-
+    A **semaphore** (a counter of free places) starts with `K`. `async with sem:` takes one place, so the counter goes down by 1. If the counter is 0, the task waits until another one leaves the block and gives its place back.
+
+    Example with K = 3 and 10 tasks: tasks 1, 2 and 3 start, and the counter is 0. Task 4 waits. When task 1 is finished, task 4 starts.
   real_world: >-
     Suhas's Drizz testing pipeline (throttling 100 mobile UI journeys to 25x concurrency), web scrapers, and LLM batch evaluation.
 
 statement:
   clean: |
-    Implement an asynchronous concurrency throttle using asyncio semaphore throttling:
-    `async def simulate_async_throttle(task_count: int, max_concurrency: int) -> dict`.
-    
-    You need to dispatch `task_count` concurrent async jobs while bounding the number of active jobs to `max_concurrency`:
-    1. Initialize an `asyncio.Semaphore(max_concurrency)`.
-    2. Track:
-       - `active_workers`: integer counter of tasks currently inside the critical section.
-       - `max_observed`: the maximum value of `active_workers` observed during the entire execution.
-    3. Define an async worker function:
-       - Enters the semaphore: `async with sem:`.
-       - Increments `active_workers += 1`.
-       - Updates `max_observed = max(max_observed, active_workers)`.
-       - Yields execution cooperatively: `await asyncio.sleep(0.001)`.
-       - Decrements `active_workers -= 1`.
-    4. Run all `task_count` workers concurrently using `await asyncio.gather(...)`.
-    5. Return a dictionary containing:
-       - `tasks_completed`: total number of completed tasks.
-       - `max_concurrent_observed`: peak simultaneous workers observed (must be `<= max_concurrency`).
+    Use asyncio semaphore throttling, which means: limit how many async tasks work at the same time. Write `async def simulate_async_throttle(task_count, max_concurrency)`. It starts `task_count` tasks, but at most `max_concurrency` of them may work at the same moment.
+
+    You need two counters:
+
+    - `active_workers`: how many tasks are working now.
+    - `max_observed`: the largest value that `active_workers` has had.
+
+    Each task does the following:
+
+    - It enters the semaphore with `async with sem:`.
+    - It adds 1 to `active_workers` and updates `max_observed`.
+    - It waits with `await asyncio.sleep(0.001)`. This stands for the real work, for example a request.
+    - It subtracts 1 from `active_workers`.
+
+    Start all tasks together with `await asyncio.gather(...)`. Then return a dictionary with two values:
+
+    - `tasks_completed`: the number of finished tasks.
+    - `max_concurrent_observed`: the value of `max_observed`.
   oa_story: |
     **Drizz Mobile Evaluation — 25x Concurrency Throttling**
     
@@ -53,13 +49,13 @@ statement:
   examples:
     - input: "task_count = 10, max_concurrency = 3"
       output: "{'tasks_completed': 10, 'max_concurrent_observed': 3}"
-      explanation: "All 10 tasks execute, but at no point do more than 3 tasks run concurrently."
+      explanation: "Three tasks start, and seven wait. Each time a task finishes, the next one starts. All 10 are finished in the end, but never more than 3 work at the same time."
     - input: "task_count = 2, max_concurrency = 5"
       output: "{'tasks_completed': 2, 'max_concurrent_observed': 2}"
-      explanation: "Total tasks (2) is less than semaphore limit (5), peak concurrency is 2."
+      explanation: "There are only 2 tasks, and 5 are allowed. So both work at the same time, and the largest value is 2."
   constraints:
-    - "task_count >= 0"
-    - "max_concurrency >= 1"
+  - "task_count >= 0 (with 0 tasks, both results are 0)"
+  - "max_concurrency >= 1"
 
 constraint_quiz:
   prompt: >-
@@ -189,9 +185,9 @@ drills:
     hint: "Return min(observed, limit)."
 
 hints:
-  - "If `task_count == 0`, return `{'tasks_completed': 0, 'max_concurrent_observed': 0}`."
-  - "Instantiate `sem = asyncio.Semaphore(max_concurrency)`."
-  - "Define `async def worker()` with `async with sem:`, update active workers, await `asyncio.sleep(0.001)`, and run all via `await asyncio.gather(...)`."
+  - "If `task_count` is 0, return 0 for both values. If not, create one semaphore for all tasks: `sem = asyncio.Semaphore(max_concurrency)`."
+  - "Write an inner function `async def worker():`. It changes variables of the outer function, so it needs `nonlocal active_workers, max_observed`."
+  - "In `async with sem:`, add 1 to `active_workers`, update `max_observed` with `max()`, wait with `await asyncio.sleep(0.001)`, and subtract 1. Then run `await asyncio.gather(*[worker() for _ in range(task_count)])`."
 
 solution:
   code: |
@@ -226,12 +222,13 @@ solution:
                 "max_concurrent_observed": max_observed,
             }
   explanation: |
-    `asyncio.Semaphore(max_concurrency)` controls permit distribution on the single-threaded Event Loop.
-    When `active_workers` reaches `max_concurrency`, the next coroutine to call `async with sem:` yields control
-    and is placed on the waiting queue.
-    
-    As running workers complete their sleep and exit the context block, permits are returned and waiting
-    coroutines resume, guaranteeing that peak simultaneous execution never exceeds `max_concurrency`.
+    All tasks run in one thread. `asyncio.gather` starts them, and the semaphore decides which ones may work.
+
+    With 10 tasks and `max_concurrency` = 3, the first three take the three places. `active_workers` becomes 1, 2, 3, so `max_observed` is 3. Task 4 has to wait at `async with sem:`.
+
+    When a task leaves the block, it gives its place back, and a waiting task continues. So `active_workers` is never larger than 3.
+
+    You don't need a lock for the two counters. asyncio changes to another task only at an `await`, and there is no `await` between reading and writing a counter.
   time: O(N * T / K) wall-clock time where N is tasks, T is sleep duration, and K is concurrency
   space: O(N) for coroutine objects
 
