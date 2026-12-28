@@ -17,6 +17,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 **28 Dec 2026:** Operating Systems for a fresher of 18+: **done** (Claude, `content/os-beginner`): 54 lessons, 10 module summaries, 3 Python labs. Pushed, not merged, not live. Audit: [os-lesson-audit.md](../os-lesson-audit.md) (HANDOFF § 4.83).
 **28 Dec 2026:** DBMS for a fresher of 18+: **done** (Claude, `content/dbms-beginner`): 75 lessons, 13 module summaries, 56 questions. Pushed, not merged, not live. Audit: [dbms-lesson-audit.md](../dbms-lesson-audit.md) (HANDOFF § 4.84).
 **28 Dec 2026:** System Design for a fresher of 18+: **done** (Claude, `content/sysdesign-beginner`): 55 lessons, 8 module summaries, the drawing question. Pushed, not merged, not live. Audit: [sysdesign-lesson-audit.md](../sysdesign-lesson-audit.md) (HANDOFF § 4.85).
+**28 Dec 2026:** Infra for a fresher of 18+: **done** (Claude, `content/infra-beginner`): 13 lessons, 1 module summary. The last track. Pushed, not merged, not live. Audit: [infra-lesson-audit.md](../infra-lesson-audit.md) (HANDOFF § 4.86).
 
 **How status is kept:** every step gets one line here the same day: *implemented (who, commit)* → *reviewed (verdict)* → *merged (commit)* → *owner signed off*. A new agent should never have to guess.
 

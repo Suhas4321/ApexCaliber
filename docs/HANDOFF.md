@@ -75,6 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.86 Infra lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/infra-beginner` (folder `.claude/worktrees/infra-beginner`, cut from `content/sysdesign-beginner` at `cab1d917`, so it contains **all** rewritten tracks since PR #139). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [infra-lesson-audit.md](./infra-lesson-audit.md).
+
+- **Done:** all 13 lessons and the summary of module 4. This was the last track: every track has now had its round. Code, tests of the tasks, terminal output, answers, ids and links are unchanged (script compared all files). The track has no practice questions.
+- **Tested here:** see the audit, § 5. All 13 lesson pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions, the texts inside the two simulators.
+- **Small problem found, not fixed:** `tests/test_stats.py:62` saves `drills_passed=["drill_1"]`, but the app expects numbers. If `test_problem_lessons.py` runs after it, one test fails. GitHub runs them in the other order.
+- **Open in all tracks:** titles, stories, "real world" texts, quizzes, twists, drills and interview scripts of the questions, and the interview cards (Step 9) of the lessons, still use the old wording. The owner was asked on 28 Dec 2026 if they should be rewritten too.
+- **Next:** waits for the owner's yes: merge the seven branches (this one contains the other six) into `main`, then put them live.
+
 ### 4.85 System Design lessons for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/sysdesign-beginner` (folder `.claude/worktrees/sysdesign-beginner`, cut from `content/dbms-beginner` at `2e48b6a2`, so it also contains Backend, Networking, Python, Operating Systems and DBMS). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [sysdesign-lesson-audit.md](./sysdesign-lesson-audit.md).
@@ -1608,3 +1619,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Operating Systems track finished for a fresher of 18+: 54 lessons, 10 module summaries, plus 3 Python labs that the Python round had missed; `docs/os-lesson-audit.md`; branch `content/os-beginner` pushed, not merged, not live (§4.83).
 - 28 Dec 2026 · Claude · DBMS track finished for a fresher of 18+: 75 lessons, 13 module summaries, 56 questions; `docs/dbms-lesson-audit.md`; branch `content/dbms-beginner` pushed, not merged, not live (§4.84). GitHub tests of the Python and Operating Systems branches passed.
 - 28 Dec 2026 · Claude · System Design track finished for a fresher of 18+: 55 lessons, 8 module summaries, the drawing question; `docs/sysdesign-lesson-audit.md`; branch `content/sysdesign-beginner` pushed, not merged, not live (§4.85). GitHub tests of the DBMS branch passed.
+- 28 Dec 2026 · Claude · Infra track finished for a fresher of 18+: 13 lessons, 1 module summary; `docs/infra-lesson-audit.md`; branch `content/infra-beginner` pushed, not merged, not live (§4.86). System Design branch pushed (`cab1d917`), its GitHub tests passed. All tracks are now reworded.
