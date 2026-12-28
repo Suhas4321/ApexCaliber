@@ -1,166 +1,196 @@
 id: net-m2-timeouts
 track: networking
 module: net-m2
-title: 'Timeouts, retries and backoff: fail fast without flattening your backend'
-summary: Why missing timeouts hang an entire service, how connect timeout differs from read timeout, why retries need exponential backoff with jitter, and why only idempotent requests may retry.
+title: 'Timeouts and retries: don''t wait forever, and don''t pay twice'
+summary: If another service doesn't answer, your own app can stop too. Learn how long to wait, when you may try again, and why a random waiting time helps.
 tier: B
 level: builder
 fast_track: true
 position: 7
 minutes: 7
-prereqs: [net-m2-tcp-lifecycle]
+prereqs:
+  - net-m2-tcp-lifecycle
 sources:
-- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)'
-  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
-
-question: A downstream recommendation API stops answering packets silently. Suddenly your *entire* checkout service — even routes that never touch recommendations — grinds to a halt and returns 502 errors. How did one slow dependency freeze everything?
-
+  - title: AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)
+    url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+question: A service that shows product tips doesn't answer anymore. Suddenly, your whole shop stops, also the pages that don't need these tips. How can one service block everything?
 idea:
   text: |-
-    Without a **timeout**, your worker hangs forever on a stuck socket. Threads stall, connection pools fill up, and errors cascade backward to every caller.
+    Your app has only a limited number of workers and connections. If each one waits for an answer that never comes, none is left for other users. A **timeout** (a maximum waiting time) prevents this.
 
-    Always set **two separate timeouts**. Use a short **connect timeout** (`1–2 s`) for the TCP `SYN-ACK` handshake, and a **read timeout** for reply bytes. Unreachable hosts fail fast on connect; slow queries hit read timeout.
+    Set two of them:
 
-    On transient failures, wait longer each try (**exponential backoff**: `100 ms -> 200 ms -> 400 ms`) plus random **jitter**. Jitter prevents clients from hammering recovering servers together. Above all, **retry only idempotent requests** (`GET` or calls with an idempotency key) so retries never double-charge users.
+    - **Connect timeout:** how long you wait for the connection. 1 to 2 seconds are enough.
+    - **Read timeout:** how long you wait for the answer. This can take longer, for example 5 seconds.
+
+    After an error, you can try again. This is called a **retry**, and it has three rules:
+
+    - Wait longer after each attempt: 100 ms, 200 ms, 400 ms. This is called **exponential backoff**.
+    - Use a random part of this time, so that not all clients come back at the same moment. This is called **jitter**.
+    - Repeat only requests that are **idempotent** (doing it twice has the same result as doing it once).
   figure:
     kind: flow
-    alt: "Outbound call sets Connect timeout first, then Read timeout; on failure, idempotent calls retry using exponential backoff plus random jitter while non-idempotent writes fail safely."
-    caption: Separate connect and read timeouts, plus jittered retries strictly on idempotent requests.
+    alt: Outbound call sets Connect timeout first, then Read timeout; on failure, idempotent calls retry using exponential backoff plus random jitter while non-idempotent writes fail safely.
+    caption: 'First two timeouts, and then the question: may this request be repeated?'
     nodes:
-    - {id: conn, label: Connect timeout, sub: "fast fail (1-2s)"}
-    - {id: read, label: Read timeout, sub: "wait for body"}
-    - {id: chk, label: "Idempotent?", sub: "GET or key only", accent: true}
-    - {id: retry, label: Backoff + jitter, sub: "spreads retry wave", accent: true}
-    - {id: fail, label: Stop / report, sub: "never double-charge"}
+      - id: conn
+        label: Connect timeout
+        sub: 1 to 2 seconds
+      - id: read
+        label: Read timeout
+        sub: wait for the answer
+      - id: chk
+        label: Idempotent?
+        sub: safe to repeat?
+        accent: true
+      - id: retry
+        label: Wait and repeat
+        sub: with random time
+        accent: true
+      - id: fail
+        label: Stop
+        sub: report the error
     edges:
-    - {from: conn, to: read, label: connected}
-    - {from: read, to: chk, label: timeout / 503}
-    - {from: chk, to: retry, label: safe}
-    - {from: chk, to: fail, label: unsafe POST}
-
+      - from: conn
+        to: read
+        label: connected
+      - from: read
+        to: chk
+        label: error
+      - from: chk
+        to: retry
+        label: 'yes'
+      - from: chk
+        to: fail
+        label: 'no'
 analogy:
   text: |-
-    Calling a busy mechanic works the same way. Let the phone ring 4 times before hanging up (**connect timeout**). Once they pick up, wait up to 10 seconds for them to read your bill (**read timeout**).
+    You call a workshop. If nobody answers after four rings, you hang up (connect timeout). If somebody answers but searches for your bill for ten minutes, you hang up too (read timeout).
 
-    If nobody picks up, don't redial every `100 ms`. Wait longer each try plus random seconds (**backoff with jitter**). That stops everyone calling after lunch from hitting the line at the exact same second.
-  breaks: |-
-    If you already paid on a prior call and aren't sure the mechanic heard you, ringing again to "pay again" charges you twice — which is why retries are strictly for idempotent actions.
-
+    Then you don't call again every second. You wait longer each time, and not until exactly 2 p.m., because then everybody calls.
+  breaks: Asking for your bill twice doesn't matter. Paying twice does. So you may repeat only what does no harm the second time.
 example:
   text: |-
-    In `httpx`, configure: `httpx.Timeout(connect=1.0, read=5.0, write=5.0, pool=2.0)`.
+    In Python, you can set all times: `httpx.Timeout(connect=1.0, read=5.0, write=5.0, pool=2.0)`.
 
-    - If a host drops `SYN` packets silently (`blackhole IP`), `connect=1.0` fails cleanly in **1 second** instead of hanging for Linux's multi-minute `SYN` retry default.
-    - If `GET /inventory` returns `503`, a **full jitter** retry picks a random wait in `[0, min(cap, base * 2^attempt)]`. A plain `POST /charge` without an idempotency key stops immediately without retrying.
-
+    - The other computer is switched off: after 1 second, you get an error. Without this setting, Linux tries for more than two minutes.
+    - `GET /inventory` answers with 503 (not available at the moment): wait a random time and repeat it. Reading twice changes nothing.
+    - `POST /charge` takes money, and no answer arrives: don't repeat it. Maybe the money was already taken.
 visual:
-  intro: Trace how a silent packet drop hits connect timeout versus how an overloaded backend triggers read timeout and jittered retry decisions.
+  intro: 'Two different problems: the computer can''t be reached, or it is connected but too slow.'
   figure:
     kind: flow
-    alt: "Failure flow: silent SYN drop trips Connect timeout in 1s; connected overload trips Read timeout in 5s; full-jitter exponential backoff spreads retries without thundering herd."
-    caption: Connect timeout catches unreachable hosts fast; backoff + jitter stops retry storms.
+    alt: 'Failure flow: silent SYN drop trips Connect timeout in 1s; connected overload trips Read timeout in 5s; full-jitter exponential backoff spreads retries without thundering herd.'
+    caption: The connect timeout helps in the first case, and the read timeout in the second one.
     nodes:
-    - {id: syn, label: "SYN dropped", sub: "host unreachable"}
-    - {id: cto, label: "Connect fail (1s)", sub: "pool stays free", accent: true}
-    - {id: stall, label: "App stalls", sub: "connected, slow DB"}
-    - {id: rto, label: "Read fail (5s)", sub: "frees worker slot"}
-    - {id: jit, label: "Jittered retry", sub: "random spread", accent: true}
+      - id: syn
+        label: No connection
+        sub: computer is off
+      - id: cto
+        label: Stop after 1 s
+        sub: connect timeout
+        accent: true
+      - id: stall
+        label: Slow service
+        sub: connected but slow
+      - id: rto
+        label: Stop after 5 s
+        sub: read timeout
+      - id: jit
+        label: Try again
+        sub: after a random time
+        accent: true
     edges:
-    - {from: syn, to: cto}
-    - {from: stall, to: rto}
-    - {from: rto, to: jit, label: idempotent only}
+      - from: syn
+        to: cto
+      - from: stall
+        to: rto
+      - from: rto
+        to: jit
+        label: only if safe
   predict:
-  - prompt: An outage wipes out a downstream service for 10 seconds. Ten thousand clients catch the error and retry with fixed exponential backoff (`1 s -> 2 s -> 4 s`), **without random jitter**. What happens at `t = 1 s`, `t = 3 s` and `t = 7 s`?
-    choices:
-    - All 10,000 clients wake up at the exact same instant and hammer the recovering service in synchronized waves ("thundering herd")
-    - Exponential backoff disables TCP completely
-    - Retries spread out smoothly across all 10 seconds
-    answer: 0
-    reveal: Without randomness (**jitter**), clients that failed together wait identical intervals (`1 s`, `2 s`, `4 s`) and fire synchronized 10,000-request spikes that knock the recovering service straight back down!
-
+    - prompt: A service stops for 10 seconds. 10,000 clients get an error at the same moment. All of them wait exactly 1 second, then 2, then 4. There is no random part. What happens?
+      choices:
+        - All 10,000 clients come back at the same moment
+        - The connections are closed forever
+        - The requests are spread evenly over the 10 seconds
+      answer: 0
+      reveal: All clients wait for exactly the same time. So 10,000 requests arrive at the same moment, again and again. This can stop the service once more. With a random time, they arrive one after the other.
 real_life:
   use: |-
-    Old clients like Python's `requests` default to no timeout if you omit `timeout=`. Pass explicit `connect` and `read` timeouts on every outbound call. Add full jitter to retries and enforce **retry budgets** (`<= 2–3`) so stacked services never multiply load (`3 × 3 × 3 = 27x`).
+    The Python library `requests` has no timeout if you don't set one. So always set it yourself.
+
+    Limit the retries too. If three services call each other and each one tries 3 times, one request becomes 3 × 3 × 3 = 27 requests.
   story:
     label: illustrative
     text: |-
-      A payment wrapper retried every failed `httpx` read timeout 3 times immediately on `POST /payments` while a downstream gateway slowed from `100 ms` to `6 seconds`. Users hit refresh, and three retries per request tripled load on the struggling gateway — while some retried requests actually succeeded *twice*, charging customers twice!
+      A payment service became slow and needed 6 seconds and not 0.1 seconds. An app stopped waiting and repeated each payment up to 3 times immediately. So the slow service got even more requests, and some customers paid twice.
 
-      Shortening `connect` to `1 s`, capping retries with jitter strictly to requests carrying client-generated `Idempotency-Key` headers, and adding a retry budget rescued the gateway and ended duplicate charges.
-
-engineer_note: Always separate **connect** and **read** timeouts, pair exponential backoff with random **jitter** so retries don't synchronize, and **never retry non-idempotent writes** without an idempotency key.
-
+      The team changed three things: a short connect timeout, a random waiting time, and an `Idempotency-Key` (a unique number for each payment). With this key, the service recognizes a repeated payment.
+engineer_note: Always set a connect timeout and a read timeout. Never repeat a request that changes something, unless it has an `Idempotency-Key`.
 checks:
-- prompt: Why do production HTTP clients configure a **connect timeout** (`e.g., 1s`) separately from a **read timeout** (`e.g., 10s`)?
-  choices:
-  - Read timeouts only apply to HTTP headers and skip JSON bodies
-  - Connect timeouts only apply to UDP connections
-  - A TCP handshake finishes in ~1 RTT (~10–150 ms), so a multi-second connect hang proves the endpoint is unreachable (`dead host`), whereas valid slow queries can legitimately take seconds to compute
-  answer: 2
-  explanation: Connecting takes a single round trip — waiting 10 seconds just for `SYN-ACK` wastes worker slots on dead hosts. Once connected, slow report or LLM endpoints may need a longer read timeout.
-- prompt: Your backend calls `POST /debit-wallet` (with no idempotency key) and receives a **read timeout** after `5` seconds. Should your client automatically retry?
-  choices:
-  - Yes — a read timeout proves the downstream server crashed before executing anything
-  - No — the downstream server may have already executed the debit while its `200 OK` reply got delayed or dropped; retrying can double-charge
-  - Yes — if you add exponential backoff with jitter
-  answer: 1
-  explanation: Even with jitter, a read timeout cannot distinguish "server never ran my request" from "server ran my request and lost the reply"! Only **idempotent** operations (or calls backed by an `Idempotency-Key`) are safe to retry.
-
+  - prompt: Why does a client have a short connect timeout, for example 1 second, but a longer read timeout, for example 10 seconds?
+    choices:
+      - Because the read timeout is only for headers
+      - Because the connect timeout is only for UDP
+      - Because connecting is always fast, but an answer may need some time
+    answer: 2
+    explanation: Opening a connection needs only one RTT, so at most some hundred milliseconds. If it takes longer, the computer can't be reached. But a correct answer can take some seconds, because the service calculates something.
+  - prompt: Your server sends `POST /debit-wallet` without a key. After 5 seconds, the read timeout ends the waiting. Should it try again?
+    choices:
+      - Yes, because the timeout proves that nothing happened
+      - No, because the money may already have been taken
+      - Yes, if it waits a random time first
+    answer: 1
+    explanation: You don't know if the money was already taken. Maybe only the answer got lost. A second attempt could take the money twice. A random waiting time doesn't change this.
 deck:
-- level: core
-  question: Explain connect timeout, read timeout, exponential backoff with jitter, and idempotency for retries.
-  weak: Set one 60-second timeout and retry everything 3 times.
-  s15: Connect timeout caps TCP handshake wait (fail fast on dead hosts); read timeout caps waiting for response bytes. Retries wait exponentially longer plus random **jitter** to prevent synchronized waves, and apply **only to idempotent** requests.
-  s45: |-
-    Unbounded sockets freeze worker pools whenever a downstream dependency stalls. Set a tight **connect timeout** (`~1–2 s`) to detect unreachable IPs immediately and a separate **read timeout** tailored to endpoint latency. If you retry transient drops (`503`, connect failures), grow delays exponentially (`100 ms, 200 ms, 400 ms...`) and randomize each sleep with **jitter** so clients don't synchronize spikes — and strictly restrict retries to **idempotent** requests (such as `GET` or `Idempotency-Key` writes) so you never duplicate side effects.
-  followup:
-    question: What happens when every layer in a 4-hop microservice call chain retries 3 times on timeouts?
-    answer: Retry amplification! `3 × 3 × 3 × 3 = 81` downstream requests for one user click, which turns a minor slowdown into total system overload. Retry at one layer (often the outer caller) or cap with a retry budget.
-- level: why
-  question: Why does exponential backoff *without jitter* still crash recovering servers?
-  weak: Exponential numbers grow too slowly for modern CPUs.
-  s15: Without randomness, thousands of clients disconnected by the same outage calculate the exact same `1 s`, `2 s`, `4 s` delays and strike the server together in synchronized waves ("thundering herd").
-  s45: |-
-    Suppose 5,000 workers fail at `t = 0.0 s` during a brief blip. Pure deterministic backoff (`1 s -> 2 s -> 4 s`) acts like a starter pistol: all 5,000 callers pause 1 second and hammer the recovering service at `t = 1.0 s`, overloading it again. Adding **full jitter** (`random(0, min(cap, base * 2^attempt))`) spreads retries uniformly across time so load ramps smoothly.
-  followup:
-    question: When is **failing fast** better than retrying at all?
-    answer: When the downstream service is already overloaded (`retry storms` burn CPU) or when an outer caller has an imminent overall request deadline (`timeout budget` nearly spent).
-- level: tradeoff
-  question: What is the danger of setting timeouts *too short* vs leaving them *too long*?
-  weak: Shorter timeouts are always better because requests finish faster.
-  s15: Too-short timeouts cancel slow valid queries mid-flight (turning 1 slow call into wasted work plus duplicate retries!), while missing or huge timeouts fill worker pools and cascade freezes upstream.
-  s45: |-
-    If an endpoint's normal p99 execution is `800 ms` and your read timeout is `500 ms`, you drop healthy work right before completion — forcing the DB to keep grinding wasted queries while callers retry again! Conversely, default infinite timeouts (or 5-minute waits) pin threads, sockets and pools across an entire service whenever one dependency hangs. Tune timeouts slightly above realistic p99 + handshakes, and enforce an end-to-end deadline across hops.
-  followup:
-    question: Notice a subtle HTTP timeout pitfall in Python `requests` or Node — what does a single `timeout=5` often measure vs total request time?
-    answer: A `read=5` timeout is usually **per socket read operation** (resetting every time a chunk arrives!), NOT total request duration — an attacker dribbling 1 byte every 4 seconds stays under `read=5` forever unless you enforce an overall deadline!
-
+  - level: core
+    question: Explain connect timeout, read timeout, exponential backoff with jitter, and idempotency for retries.
+    weak: Set one 60-second timeout and retry everything 3 times.
+    s15: Connect timeout caps TCP handshake wait (fail fast on dead hosts); read timeout caps waiting for response bytes. Retries wait exponentially longer plus random **jitter** to prevent synchronized waves, and apply **only to idempotent** requests.
+    s45: Unbounded sockets freeze worker pools whenever a downstream dependency stalls. Set a tight **connect timeout** (`~1–2 s`) to detect unreachable IPs immediately and a separate **read timeout** tailored to endpoint latency. If you retry transient drops (`503`, connect failures), grow delays exponentially (`100 ms, 200 ms, 400 ms...`) and randomize each sleep with **jitter** so clients don't synchronize spikes — and strictly restrict retries to **idempotent** requests (such as `GET` or `Idempotency-Key` writes) so you never duplicate side effects.
+    followup:
+      question: What happens when every layer in a 4-hop microservice call chain retries 3 times on timeouts?
+      answer: Retry amplification! `3 × 3 × 3 × 3 = 81` downstream requests for one user click, which turns a minor slowdown into total system overload. Retry at one layer (often the outer caller) or cap with a retry budget.
+  - level: why
+    question: Why does exponential backoff *without jitter* still crash recovering servers?
+    weak: Exponential numbers grow too slowly for modern CPUs.
+    s15: Without randomness, thousands of clients disconnected by the same outage calculate the exact same `1 s`, `2 s`, `4 s` delays and strike the server together in synchronized waves ("thundering herd").
+    s45: 'Suppose 5,000 workers fail at `t = 0.0 s` during a brief blip. Pure deterministic backoff (`1 s -> 2 s -> 4 s`) acts like a starter pistol: all 5,000 callers pause 1 second and hammer the recovering service at `t = 1.0 s`, overloading it again. Adding **full jitter** (`random(0, min(cap, base * 2^attempt))`) spreads retries uniformly across time so load ramps smoothly.'
+    followup:
+      question: When is **failing fast** better than retrying at all?
+      answer: When the downstream service is already overloaded (`retry storms` burn CPU) or when an outer caller has an imminent overall request deadline (`timeout budget` nearly spent).
+  - level: tradeoff
+    question: What is the danger of setting timeouts *too short* vs leaving them *too long*?
+    weak: Shorter timeouts are always better because requests finish faster.
+    s15: Too-short timeouts cancel slow valid queries mid-flight (turning 1 slow call into wasted work plus duplicate retries!), while missing or huge timeouts fill worker pools and cascade freezes upstream.
+    s45: If an endpoint's normal p99 execution is `800 ms` and your read timeout is `500 ms`, you drop healthy work right before completion — forcing the DB to keep grinding wasted queries while callers retry again! Conversely, default infinite timeouts (or 5-minute waits) pin threads, sockets and pools across an entire service whenever one dependency hangs. Tune timeouts slightly above realistic p99 + handshakes, and enforce an end-to-end deadline across hops.
+    followup:
+      question: Notice a subtle HTTP timeout pitfall in Python `requests` or Node — what does a single `timeout=5` often measure vs total request time?
+      answer: A `read=5` timeout is usually **per socket read operation** (resetting every time a chunk arrives!), NOT total request duration — an attacker dribbling 1 byte every 4 seconds stays under `read=5` forever unless you enforce an overall deadline!
 resources:
-- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)'
-  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
-  kind: article
-  level: builder
-  minutes: 25
-
+  - title: AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)
+    url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+    kind: article
+    level: builder
+    minutes: 25
 deeper:
-  summary: Comparing full jitter, equal jitter and retry budgets in practice.
+  summary: Two kinds of random waiting times, and how an app stops calling a broken service.
   minutes: 2
   text: |-
-    AWS Builders' Library compares three backoff patterns: no jitter (synchronized spikes), **equal jitter** (`half fixed + half random`, guaranteeing minimum delay while spreading spikes), and **full jitter** (`random` from `0` up to the exponential cap, cutting total retry contention dramatically).
+    There are several kinds of jitter. With **full jitter**, you wait a random time between 0 and the maximum. With **equal jitter**, you always wait half of the time, and only the other half is random.
 
-    Pair jittered retries with a **circuit breaker** or retry budget (`e.g., max 10% extra retry load`): when downstream error rates exceed threshold, stop calling an overloaded dependency briefly instead of wasting queues.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    A **circuit breaker** goes one step further. If a service fails very often, your app stops calling it for a short time and answers immediately with an error. So the service gets time to recover.
 format: v3.1
 worked_scenario:
   domain: a payment wrapper that charged twice
   story:
     label: illustrative
     text: |-
-      This is the lesson's payment story. The program applies the safe rules: retry only failures that may pass on a second try, and a `POST` only with an `Idempotency-Key`.
+      This is the story with the payments. The program decides which failed requests may be repeated: only errors that can disappear by themselves, and a `POST` only with an `Idempotency-Key`.
 
-      Waits use full jitter: a random share of `min(cap, base × 2^attempt)`. The random numbers are fixed here so the run is the same each time.
-  goal: Decide which failed requests may be retried, and compute full-jitter waits for each attempt.
+      Then it calculates the waiting times with full jitter. The random numbers are fixed here, so that the result is always the same.
+  goal: Decide which requests may be repeated, and calculate the waiting times.
   code: |-
     RETRYABLE = ["timeout", 502, 503, 504]
     SAFE = ["GET", "PUT", "DELETE"]         # idempotent methods
@@ -187,63 +217,63 @@ worked_scenario:
                  for a, r in enumerate(rands)]
         return {"retry?": rules, "ceilings": caps, "waits": waits}
   walkthrough:
-  - line: 7
-    note: A POST that timed out may already have charged the card. Without a key, never retry it.
-  - line: 10
-    note: 'The ceiling doubles each attempt, up to the cap: 100, 200, 400, 800, 1,600, 2,000.'
-  - line: 13
-    note: Full jitter waits a random share of the ceiling, so clients do not retry in step.
-  - line: 24
-    note: Retry the GET 503 and the keyed POST; never the bare POST or the 404.
+    - line: 7
+      note: A POST may already have taken the money. Without a key, it is never repeated.
+    - line: 10
+      note: 'The maximum doubles with each attempt, up to the limit: 100, 200, 400, 800, 1,600, 2,000 ms.'
+    - line: 13
+      note: The random number r is between 0 and 1. So the client waits a random part of the maximum.
+    - line: 24
+      note: Repeat the GET with 503 and the POST with a key. Don't repeat the POST without a key and the 404.
 practice_scenario:
   domain: a retry budget
   story:
     label: illustrative
     text: |-
-      Retries add load exactly when a service is struggling. A retry budget caps them: retries may be at most a fixed share of normal requests in the same window.
+      If a service has a problem, retries make it worse. So you limit them, for example to 10% of the normal requests. This is called a **retry budget**.
 
-      The team's client retries every failure, however many there are.
+      The team's program repeats every failed request, no matter how many there are.
   task: |-
-    Write `allowed_retries(requests, failures, budget_pct)`. In one window there were `requests` first tries, and `failures` of them failed.
+    Write `allowed_retries(requests, failures, budget_pct)`. `requests` is the number of normal requests, and `failures` is how many of them failed.
 
-    Return how many failures may be retried: at most `budget_pct` percent of `requests`, rounded down, and never more than `failures`.
+    Return how many may be repeated: at most `budget_pct` percent of `requests`, rounded down, and never more than `failures`.
   function:
     name: allowed_retries
     params:
-    - requests
-    - failures
-    - budget_pct
+      - requests
+      - failures
+      - budget_pct
   starter: |-
     def allowed_retries(requests, failures, budget_pct):
         return failures
   tests:
-  - name: an outage
-    args:
-    - 1000
-    - 600
-    - 10
-    expected: 100
-  - name: a few failures
-    args:
-    - 1000
-    - 30
-    - 10
-    expected: 30
-  - name: rounding down
-    args:
-    - 95
-    - 50
-    - 10
-    expected: 9
-  - name: a quiet window
-    args:
-    - 0
-    - 0
-    - 10
-    expected: 0
+    - name: an outage
+      args:
+        - 1000
+        - 600
+        - 10
+      expected: 100
+    - name: a few failures
+      args:
+        - 1000
+        - 30
+        - 10
+      expected: 30
+    - name: rounding down
+      args:
+        - 95
+        - 50
+        - 10
+      expected: 9
+    - name: a quiet window
+      args:
+        - 0
+        - 0
+        - 10
+      expected: 0
   hints:
-  - The budget is `requests * budget_pct // 100`.
-  - Return the smaller of the budget and the failures.
+    - The limit is `requests * budget_pct // 100`.
+    - Return the smaller one of the limit and the failed requests.
   solution: |-
     def allowed_retries(requests, failures, budget_pct):
         budget = requests * budget_pct // 100
