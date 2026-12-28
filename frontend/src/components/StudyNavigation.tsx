@@ -79,6 +79,12 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
   const openGuide = useGrimoire()
   const { pathname, track: activeTrack, worldId } = useActive()
   const owner = usePrivateAccess()
+  // From the phone drawer: let it close and hand focus back first, or it takes focus out of the open sheet.
+  const openSheet = () => {
+    if (!onNavigate) return openGuide(worldId)
+    onNavigate()
+    window.setTimeout(() => openGuide(worldId), 50)
+  }
   // Which track's dropdown is open: follows the page you are on until you open or close one yourself.
   const [picked, setPicked] = useState<{ on: string | null; open: string | null } | null>(null)
   const openTrack = picked && picked.on === activeTrack ? picked.open : activeTrack
@@ -162,7 +168,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           {item(<Database size={18} />, 'Data Systems', '/data-systems', { current: pathname === '/data-systems' })}
           {item(<ScanSearch size={18} />, 'Pattern finder', '/finder', { current: pathname === '/finder' })}
           <RailTip rail={rail} label="Cheat sheets">
-            <button type="button" onClick={() => { onNavigate?.(); openGuide(worldId) }} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
+            <button type="button" onClick={openSheet} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
               {icon(<BookOpen size={18} />)}{label('Cheat sheets')}
             </button>
           </RailTip>
