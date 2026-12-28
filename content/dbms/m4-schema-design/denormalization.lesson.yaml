@@ -1,199 +1,217 @@
 id: dbms-m4-denormalization
 track: dbms
 module: dbms-m4
-title: "Denormalisation: breaking the rules on purpose"
-summary: Denormalisation keeps a copy of a fact, such as a stored counter, so one read gets everything. Reads get cheaper, but every write must keep the copy fresh, or it goes stale.
+title: 'Denormalization: store a copy on purpose'
+summary: Sometimes you store a value a second time, so that reading is faster. In return, you must update the copy with every change.
 tier: B
 level: builder
 position: 3
 minutes: 7
-prereqs: [dbms-m4-normal-forms]
+prereqs:
+  - dbms-m4-normal-forms
 sources:
-- title: 'PostgreSQL docs, "Materialized Views" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
-- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/ddl-constraints.html
-- title: 'Wikipedia, "Denormalization" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Denormalization
-- title: 'Wikipedia, "Data orientation" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Data_orientation
-- title: 'PostgreSQL docs, "Transactions" (tutorial) (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/tutorial-transactions.html
-
-question: "A news feed shows each post with its author's name and its comment count. Building one page joins three tables. When is it right to store a copy of those facts on the post, and what must you promise to do?"
-
+  - title: PostgreSQL docs, "Materialized Views" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+  - title: PostgreSQL docs, "Constraints" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  - title: Wikipedia, "Denormalization" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Denormalization
+  - title: Wikipedia, "Data orientation" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Data_orientation
+  - title: PostgreSQL docs, "Transactions" (tutorial) (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/tutorial-transactions.html
+question: A page shows posts, each with the name of the author and the number of comments. For this, the database must read three tables. When may you store the number of comments directly with the post, and what do you have to do then?
 idea:
   text: |-
-    **Denormalisation** means storing a fact in more than one place on purpose. A common case is a **cached counter**, such as `posts.comment_count`, which saves counting the comments on every read.
+    **Denormalization** means that you store the same information in more than one place **on purpose**. A typical example is a counter such as `posts.comment_count`. The page can read the number directly and doesn't have to count the comments.
 
-    The price is that you now keep the copy correct. Every insert or delete of a comment must also update the counter, in the same transaction. If any code path forgets, the number goes stale.
+    But now you have a copy, and you must keep it correct. Each time a comment is added or deleted, you must also change the counter. Do both in the same **transaction**: a group of changes that succeed together or fail together.
 
-    Use it for a specific slow read that you have measured. Do not use it as a starting design.
+    If one place in your code forgets the counter, the number is wrong. So use this only if you have measured that a query is too slow.
   figure:
     kind: schema
-    alt: "Before: users, posts and comments in three tables. After: a single posts table that also stores author_name and comment_count, so the feed reads one table."
-    caption: "The after design reads one table. The price is that author_name and comment_count are copies."
+    alt: 'Before: users, posts and comments in three tables. After: a single posts table that also stores author_name and comment_count, so the feed reads one table.'
+    caption: With the copies, one table is enough for the page. The author's name and the number of comments are now stored twice.
     tables:
-    - name: users
-      columns:
-      - {name: id, type: integer, key: PK}
-      - {name: name, type: text}
-    - name: posts
-      columns:
-      - {name: id, type: integer, key: PK}
-      - {name: user_id, type: integer, key: FK, ref: users.id}
-      - {name: title, type: text}
-    - name: comments
-      columns:
-      - {name: id, type: integer, key: PK}
-      - {name: post_id, type: integer, key: FK, ref: posts.id}
-      - {name: body, type: text}
+      - name: users
+        columns:
+          - name: id
+            type: integer
+            key: PK
+          - name: name
+            type: text
+      - name: posts
+        columns:
+          - name: id
+            type: integer
+            key: PK
+          - name: user_id
+            type: integer
+            key: FK
+            ref: users.id
+          - name: title
+            type: text
+      - name: comments
+        columns:
+          - name: id
+            type: integer
+            key: PK
+          - name: post_id
+            type: integer
+            key: FK
+            ref: posts.id
+          - name: body
+            type: text
     after:
-    - name: posts
-      columns:
-      - {name: id, type: integer, key: PK}
-      - {name: title, type: text}
-      - {name: author_name, type: text}
-      - {name: comment_count, type: integer}
-
+      - name: posts
+        columns:
+          - name: id
+            type: integer
+            key: PK
+          - name: title
+            type: text
+          - name: author_name
+            type: text
+          - name: comment_count
+            type: integer
 analogy:
   text: |-
-    A desk photocopy of a library record is quick to read. You do not walk to the shelf.
+    You make a copy of a page from a book and keep it on your desk. Now you don't have to walk to the shelf.
 
-    But if the original is corrected, your photocopy is wrong until someone replaces it.
-  breaks: A photocopy goes stale by itself over time. A database copy goes stale only when a write forgets to update it, so the fix is in your code.
-
+    But if the book is corrected, your copy is still old, until you make a new one.
+  breaks: Nobody tells you when the book changes. In your own app, you know about every change, because your code makes it. So your code can update the copy at the same time.
 example:
   text: |-
-    A post has two comments, and `comment_count` is set to 2. One comment is deleted by code that forgets to update the counter.
+    A post has two comments, and `comment_count` is 2. Now some code deletes one comment but forgets the counter.
 
-    The page still shows 2, but counting the real rows gives 1. The copy and the truth have drifted apart.
+    - The counter still says 2.
+    - `COUNT(*)` counts the real comments: 2 - 1 = 1.
+
+    The page shows a wrong number, and there is no error message.
   figure:
     kind: table
-    alt: "A post whose stored comment_count is 2 while counting the comments table gives 1, after a delete that forgot to update the counter."
-    caption: "Run in SQLite on 11 Dec 2026. The stored copy no longer matches the real rows."
+    alt: A post whose stored comment_count is 2 while counting the comments table gives 1, after a delete that forgot to update the counter.
+    caption: The copy says 2, but there is only one comment.
     tables:
-    - title: "post 1 after a forgotten update"
-      columns: [source, comment count]
-      highlight: [comment count]
-      rows:
-      - cells: ["posts.comment_count (copy)", "2"]
-        state: removed
-        note: stale
-      - cells: ["COUNT(*) from comments", "1"]
-
+      - title: post 1 after a forgotten update
+        columns:
+          - source
+          - comment count
+        highlight:
+          - comment count
+        rows:
+          - cells:
+              - posts.comment_count (copy)
+              - '2'
+            state: removed
+            note: stale
+          - cells:
+              - COUNT(*) from comments
+              - '1'
 visual:
-  intro: The gain is fewer tables to read for one page of the feed.
+  intro: How many tables must the database read for one post on the page?
   figure:
     kind: bars
     unit: plain
-    caption: "Tables read to build one feed row, counted from the two designs above."
-    alt: "Bar chart: the normalised design reads 3 tables per feed row and the denormalised design reads 1."
+    caption: Without copies, there are 3 tables. With copies, 1 table is enough.
+    alt: 'Bar chart: the normalised design reads 3 tables per feed row and the denormalised design reads 1.'
     bars:
-    - label: normalised
-      value: 3
-    - label: denormalised
-      value: 1
+      - label: without copies
+        value: 3
+      - label: with copies
+        value: 1
   predict:
-  - prompt: "`posts.comment_count` is 2. A comment is deleted by code that forgets to update the counter. What does the page show?"
-    choices:
-    - "1"
-    - "2"
-    - "0"
-    answer: 1
-    reveal: "The page reads the stored copy, which was never changed, so it still shows 2. The real count is 1."
-  - prompt: "A report reads 3 columns from 100 million rows to build charts. Which storage layout suits it better?"
-    choices:
-    - "A row store"
-    - "A column store"
-    - "Neither"
-    answer: 1
-    reveal: "A column store keeps each column together, so a query can read only the columns it needs. A row store keeps whole rows together, which suits many small reads and writes of single rows."
-
+    - prompt: '`posts.comment_count` is 2. Some code deletes a comment and forgets the counter. What does the page show?'
+      choices:
+        - '1'
+        - '2'
+        - '0'
+      answer: 1
+      reveal: The page reads the stored number, and nobody has changed it. So it shows 2, although there is only 1 comment.
+    - prompt: A report needs 3 columns from 100 million rows. A row store keeps all values of a row together, and a column store keeps all values of a column together. Which one fits better?
+      choices:
+        - A row store
+        - A column store
+        - Neither
+      answer: 1
+      reveal: A column store can read only the 3 columns that it needs. A row store must read the other columns too. It fits better if you often read or change single rows.
 real_life:
   use: |-
-    Use **a cached counter or copied field** for one hot read that you have measured. Update it in the same transaction as the change it summarises. You can also rebuild it with a periodic job as a safety net.
+    Use a counter or a copied value only for a query that is used often and that you have **measured** as slow.
 
-    For heavy reports, a **read model** is a separate table or database built for reading, such as an analytics copy.
+    - Change the copy in the same transaction as the original.
+    - Compare the copy with the real number regularly, for example every night.
+
+    For large reports, some teams use a separate copy of the data that is made only for reading. This is called a **read model**.
   story:
     label: illustrative
     text: |-
-      A forum showed comment counts by counting rows on every page view. It was slow on busy threads.
+      A forum counted all comments every time somebody opened the page. For posts with many comments, this was slow.
 
-      The team added a counter column and updated it in the same transaction as each comment, then compared it to real counts every night.
-
-engineer_note: Say "I normalise first and denormalise one measured slow read, and I keep the copy correct by updating it in the same transaction."
-
-# VERIFY: row stores keep whole rows together (suit OLTP); column stores keep each column together (suit analytics reads of few columns); Wikipedia, Data_orientation (row formats for OLTP, column formats for OLAP)
+      The team added a counter and changed it in the same transaction as each comment. Every night, a program compares the counter with the real number.
+engineer_note: Normalize first. Store a copy only for a query that you have measured as slow, and change the copy in the same transaction as the original.
 checks:
-- prompt: "A new app has 50 users. A teammate wants to start with copied counters everywhere, for speed. What is the best advice?"
-  choices:
-  - "Start normalised, then add a copy for a specific slow read after measuring"
-  - "Copy everything, because joins are always slow"
-  - "Never copy anything, under any load"
-  answer: 0
-  explanation: Joins feel slow, so copying everywhere is tempting. At small sizes they are fast, and every copy is a place to go stale. Add a copy only for a read you have measured.
-- prompt: "You keep `comment_count` on the post. How do you keep it correct?"
-  choices:
-  - "Update it in the same transaction as each comment insert or delete"
-  - "Update it when a user next opens the page"
-  - "Trust that no code path ever forgets"
-  answer: 0
-  explanation: Updating it later or hoping is tempting because it is simpler. But a missed path leaves the number wrong. The same transaction makes the counter and the rows change together.
-
+  - prompt: A new app has 50 users. A colleague wants to add counters and copies everywhere, so that it is fast. What do you recommend?
+    choices:
+      - Start without copies, and add one only for a query that you have measured as slow
+      - Copy everything, because joins are always slow
+      - Never store a copy, even if a query is slow
+    answer: 0
+    explanation: With 50 users, joins are fast enough. Every copy is one more thing that can become wrong. Add one only if you have measured that a query is slow.
+  - prompt: You store `comment_count` with each post. How do you keep it correct?
+    choices:
+      - Change it in the same transaction in which a comment is added or deleted
+      - Change it when a user opens the page the next time
+      - Trust that nobody ever forgets it
+    answer: 0
+    explanation: In one transaction, the comment and the counter are changed together, or neither of them. If you do it later, the number is wrong until then, and maybe forever.
 deck:
-- level: core
-  question: What is denormalisation and what does it cost?
-  weak: Making the database faster.
-  s15: "Storing a copy of a fact to make one read cheaper. It costs you the job of keeping the copy in sync on every write, and stale copies are the risk."
-  s45: |-
-    Denormalisation keeps a fact in more than one place, such as a stored comment count or an author name copied onto a post. Reads get cheaper because they touch fewer tables. Writes get harder, because every change must update the copy, ideally in the same transaction. A missed update leaves stale data. Do it for a measured slow read, not as a starting design.
-  followup:
-    question: How can you check a stored counter is still right?
-    answer: Compare it with a real count in a periodic job and fix any difference. Some teams also rebuild it from the rows on a schedule.
-- level: tradeoff
-  question: What is the difference between OLTP and OLAP, and row and column stores?
-  weak: One is for big data.
-  s15: "OLTP is many small reads and writes of single rows, and suits a row store. OLAP is large scans of a few columns for reports, and suits a column store."
-  s45: |-
-    OLTP means online transaction processing, such as orders and sign-ups. It handles many small operations on single rows, and a row store keeps each row together to serve them. OLAP means online analytical processing, such as dashboards that scan millions of rows for a few columns. A column store keeps each column together so a scan reads only what it needs. Many teams keep a normalised OLTP database and copy data to an analytics store.
-  followup:
-    question: Where does a materialized view fit?
-    answer: It is a stored copy of a query's result, refreshed on demand. It is a controlled form of denormalisation for reads that can tolerate slightly old data.
-
+  - level: core
+    question: What is denormalisation and what does it cost?
+    weak: Making the database faster.
+    s15: Storing a copy of a fact to make one read cheaper. It costs you the job of keeping the copy in sync on every write, and stale copies are the risk.
+    s45: Denormalisation keeps a fact in more than one place, such as a stored comment count or an author name copied onto a post. Reads get cheaper because they touch fewer tables. Writes get harder, because every change must update the copy, ideally in the same transaction. A missed update leaves stale data. Do it for a measured slow read, not as a starting design.
+    followup:
+      question: How can you check a stored counter is still right?
+      answer: Compare it with a real count in a periodic job and fix any difference. Some teams also rebuild it from the rows on a schedule.
+  - level: tradeoff
+    question: What is the difference between OLTP and OLAP, and row and column stores?
+    weak: One is for big data.
+    s15: OLTP is many small reads and writes of single rows, and suits a row store. OLAP is large scans of a few columns for reports, and suits a column store.
+    s45: OLTP means online transaction processing, such as orders and sign-ups. It handles many small operations on single rows, and a row store keeps each row together to serve them. OLAP means online analytical processing, such as dashboards that scan millions of rows for a few columns. A column store keeps each column together so a scan reads only what it needs. Many teams keep a normalised OLTP database and copy data to an analytics store.
+    followup:
+      question: Where does a materialized view fit?
+      answer: It is a stored copy of a query's result, refreshed on demand. It is a controlled form of denormalisation for reads that can tolerate slightly old data.
 resources:
-- title: 'PostgreSQL docs, "Materialized Views" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
-  kind: docs
-  level: builder
-  minutes: 8
-- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/ddl-constraints.html
-  kind: docs
-  level: beginner
-  minutes: 15
-
+  - title: PostgreSQL docs, "Materialized Views" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+    kind: docs
+    level: builder
+    minutes: 8
+  - title: PostgreSQL docs, "Constraints" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/ddl-constraints.html
+    kind: docs
+    level: beginner
+    minutes: 15
 deeper:
-  summary: The biggest denormalisation of all, a precomputed home timeline.
+  summary: How social networks store a finished list of posts for each user.
   minutes: 2
   text: |-
-    A social app can copy each new post's id into the stored timeline of every follower. Opening the feed then reads one list, with no joins. This is called **fan-out on write**.
+    In a social network, each new post can be written into a stored list for every follower. When a user opens the app, it reads only this one list and needs no join. This is called **fan-out on write**.
 
-    The price is the same as for a counter, only larger. One post from an account with millions of followers means millions of writes. Real systems pull those few big accounts at read time instead.
+    The disadvantage is the same as for a counter, only much larger. If an account has millions of followers, one post means millions of writes. For these few accounts, the posts are added only when a user reads the list.
 
-    System Design problem 11, News Feed, works through this design.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    You will design such a system in System Design problem 11, News Feed.
 format: v3.1
 worked_scenario:
   domain: news feed
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. Each post stores a copy of its comment count, so the feed doesn't count comments on every read.
+      The example from above: each post has a counter for its comments.
 
-      The program adds two comments and keeps the copy in step, then a careless delete forgets it.
-  goal: "See a cached counter drift when one code path forgets it, and stay right when every write updates it."
+      The program adds two comments and changes the counter each time. Then it deletes a comment and forgets the counter.
+  goal: See how a counter stays correct if every change updates it, and how it becomes wrong if one place forgets it.
   code: |-
     import sqlite3
 
@@ -223,31 +241,32 @@ worked_scenario:
         after = counts(db)
         return [before, after]
   walkthrough:
-  - line: 3
-    note: "`counts` reads the stored copy and counts the real rows, so the two can be compared."
-  - line: 11
-    note: "The comment and the counter change in one transaction: both happen or neither does."
-  - line: 24
-    note: "After two comments added this way, the copy and the count agree: 2 and 2."
-  - line: 25
-    note: "This delete forgets the counter. Nothing fails."
-  - line: 26
-    note: "The page would still show 2, but only 1 comment exists. The copy has drifted from the truth."
+    - line: 3
+      note: This function reads the stored counter and also counts the real comments, so that we can compare them.
+    - line: 11
+      note: 'The comment and the counter are changed in one transaction: both or neither.'
+    - line: 24
+      note: After two comments, both numbers are 2.
+    - line: 25
+      note: This code deletes a comment but forgets the counter. There is no error.
+    - line: 26
+      note: The counter still says 2, but there is only 1 comment.
 practice_scenario:
   domain: video likes
   story:
     label: illustrative
     text: |-
-      A video site stores each like as a row and also keeps `like_count` on the video, so the page loads fast.
+      A video page stores each like as a row. It also stores the number of likes with the video as `like_count`, so that the page is fast.
 
-      After people unlike videos, the shown count is too high.
+      If people take their like back, the number on the page is too high.
   task: |-
-    Fix `apply(events)`. Each event is `["like", user]` or `["unlike", user]` for video 1, in order. Each user likes the video at most once, and an unlike always follows that user's like.
+    Correct `apply(events)`. Each event is `["like", user]` or `["unlike", user]` for video 1, in the correct order. A user can like the video only once at a time, and an `unlike` always comes after a `like` of the same user.
 
-    Keep the like rows and `like_count` in step, changing both in one transaction. Return `[like_count, rows]`, where `rows` is the number of like rows.
+    Change the rows in `likes` and the number in `like_count` together in one transaction. Return `[like_count, rows]`, where `rows` is the number of rows in `likes`.
   function:
     name: apply
-    params: [events]
+    params:
+      - events
   starter: |-
     import sqlite3
 
@@ -270,21 +289,46 @@ practice_scenario:
         rows = db.execute("SELECT COUNT(*) FROM likes")
         return [copy.fetchone()[0], rows.fetchone()[0]]
   tests:
-  - name: "likes only"
-    args: [[["like", "ana"], ["like", "raj"]]]
-    expected: [2, 2]
-  - name: "an unlike lowers the count"
-    args: [[["like", "ana"], ["unlike", "ana"]]]
-    expected: [0, 0]
-  - name: "mixed events stay in step"
-    args: [[["like", "ana"], ["like", "raj"], ["unlike", "ana"], ["like", "mo"]]]
-    expected: [2, 2]
-  - name: "no events"
-    args: [[]]
-    expected: [0, 0]
+    - name: likes only
+      args:
+        - - - like
+            - ana
+          - - like
+            - raj
+      expected:
+        - 2
+        - 2
+    - name: an unlike lowers the count
+      args:
+        - - - like
+            - ana
+          - - unlike
+            - ana
+      expected:
+        - 0
+        - 0
+    - name: mixed events stay in step
+      args:
+        - - - like
+            - ana
+          - - like
+            - raj
+          - - unlike
+            - ana
+          - - like
+            - mo
+      expected:
+        - 2
+        - 2
+    - name: no events
+      args:
+        - []
+      expected:
+        - 0
+        - 0
   hints:
-  - "Every write to `likes` must also change `like_count`, and the unlike branch doesn't."
-  - "Work out `step` as 1 or -1 and run one `UPDATE` after either branch, inside the same `with db:`."
+    - Every change in `likes` must also change `like_count`. For `unlike`, the code doesn't do this yet.
+    - 'Calculate `step`: 1 for a like and -1 for an unlike. Then run one `UPDATE` with it inside the same `with db:`.'
   solution: |-
     import sqlite3
 

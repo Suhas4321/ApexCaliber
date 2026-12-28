@@ -4,33 +4,39 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Measure how many committed transactions are lost when an async follower lags during failover, and enforce
-    monotonic epoch fencing so a recovered old leader cannot commit stale writes after promotion.
-  brute_force: >-
-    Returning 0 lost commits whenever failover finishes, or accepting post-failover writes regardless of epoch token.
+  problem_it_solves: |-
+    The main server (**primary**) of a database fails, and a copy (**replica**) takes over. Two problems can happen:
+
+    - The copy was a little behind. Then the last saved changes are lost.
+    - The old primary comes back and still wants to write.
+  brute_force: "Assume that nothing is lost during the change, and accept every write after it. Then nobody notices the missing changes, and the old primary can overwrite new data."
   brute_force_complexity: "O(1) bug: under-reports data loss and admits split-brain writes from stale leaders."
-  key_insight: >-
-    Any committed entry in `leader_log` with `lsn > promoted_applied_lsn` was absent on the standby and is lost,
-    and any post-failover write with `fence_token < current_epoch` must be rejected by storage.
+  key_insight: |-
+    - Every change has a position in the log, the **LSN**. If the new primary has received everything up to position 102, all changes with a higher position are lost.
+    - Every primary gets a number, the **epoch**, which increases with each change of the primary. A write with a smaller number comes from an old primary and is refused. This is called **fencing**.
   real_world: >-
     Failover audit checks, DR RPO loss accounting, and storage fencing layers in replicated clusters.
 statement:
   clean: |
-    Implement a failover reconciliation evaluator:
-    `reconcile_failover(leader_log: list[dict], promoted_applied_lsn: int, current_epoch: int, post_failover_writes: list[dict]) -> dict`.
+    A primary has failed, and a replica is the new primary. Find out which changes were lost and which new writes are allowed. Write `reconcile_failover(leader_log, promoted_applied_lsn, current_epoch, post_failover_writes)`.
 
-    Inputs:
-    - `leader_log`: ordered list of confirmed commits on the failed async primary (`{"lsn": int, "tx_id": str}`)
-    - `promoted_applied_lsn`: highest WAL LSN already replayed by the promoted standby before promotion
-    - `current_epoch`: positive integer epoch of leadership assigned to the newly promoted primary
-    - `post_failover_writes`: candidate writes arriving after promotion (`{"tx_id": str, "fence_token": int}`)
+    - `leader_log`: the saved changes of the old primary, such as `{"lsn": 101, "tx_id": "t1"}`. `lsn` is the position in the log.
+    - `promoted_applied_lsn`: the last position that the new primary has received.
+    - `current_epoch`: the number of the new primary.
+    - `post_failover_writes`: writes after the change, such as `{"tx_id": "t5", "fence_token": 1}`. `fence_token` is the number of the primary that sends the write.
 
-    Compute and return a dictionary with:
-    - `"lost_commit_count"`: integer count of entries in `leader_log` missing on the promoted standby
-    - `"lost_tx_ids"`: ordered list of `"tx_id"` values for those missing entries
-    - `"accepted_tx_ids"`: ordered list of `"tx_id"` values from `post_failover_writes` valid under `current_epoch`
-    - `"rejected_stale_count"`: integer count of `post_failover_writes` refused due to an outdated token
+    The rules:
+
+    - A change is lost if its `lsn` is larger than `promoted_applied_lsn`.
+    - A write is accepted if its `fence_token` is at least `current_epoch`. If it is smaller, the write is refused.
+
+    Return a dictionary with:
+
+    - `lost_commit_count` and `lost_tx_ids`: the number and the ids of the lost changes.
+    - `accepted_tx_ids`: the ids of the accepted writes.
+    - `rejected_stale_count`: the number of refused writes.
+
+    Keep the original order in both lists.
   oa_story: |
     Illustrative post-incident review: an async standby promoted after a primary stall lost recent unshipped commits,
     while the revived old primary tried replaying queued requests with its old leadership epoch.
@@ -40,11 +46,11 @@ statement:
   examples:
     - input: 'leader_log=[{"lsn": 101, "tx_id": "t1"}, {"lsn": 102, "tx_id": "t2"}, {"lsn": 103, "tx_id": "t3"}, {"lsn": 104, "tx_id": "t4"}], promoted_applied_lsn=102, current_epoch=2, post_failover_writes=[{"tx_id": "t5", "fence_token": 1}, {"tx_id": "t6", "fence_token": 2}]'
       output: '{"lost_commit_count": 2, "lost_tx_ids": ["t3", "t4"], "accepted_tx_ids": ["t6"], "rejected_stale_count": 1}'
-      explanation: LSNs 103 and 104 exceeded 102 and were lost; token 1 is stale under epoch 2 while token 2 succeeds.
+      explanation: "The new primary has received everything up to 102. So 103 (t3) and 104 (t4) are lost. t5 has the old number 1 and is refused, and t6 has the current number 2 and is accepted."
   constraints:
-    - "An entry at lsn == promoted_applied_lsn is already safely replicated and NOT lost"
-    - "A post-failover write is valid only when fence_token >= current_epoch"
-    - "Preserve original order in lost_tx_ids and accepted_tx_ids"
+  - "A change with lsn == promoted_applied_lsn has arrived and isn't lost"
+  - "A write is accepted if fence_token >= current_epoch"
+  - "Keep the original order in lost_tx_ids and accepted_tx_ids"
 constraint_quiz:
   prompt: Why is an entry with `lsn == promoted_applied_lsn` NOT counted as lost on promotion?
   options:
@@ -81,9 +87,9 @@ starter_code: |
           #       post_failover_writes against current_epoch to block stale leaders.
           pass
 hints:
-  - "Compare each leader commit's LSN against the promoted standby's applied offset, and check each incoming write's token against the active epoch."
-  - "Commits strictly ahead of the standby position did not arrive before failover, and writes carrying tokens strictly smaller than the current leadership epoch are stale."
-  - "Compute `lost = [e['tx_id'] for e in leader_log if e['lsn'] > promoted_applied_lsn]` and split `post_failover_writes` into `fence_token >= current_epoch` (accepted) vs `< current_epoch` (rejected)."
+  - "There are two separate questions: which changes haven't arrived, and which writes come from an old primary?"
+  - "Compare the `lsn` of each change with `promoted_applied_lsn`, and the `fence_token` of each write with `current_epoch`. Check the case in which both are equal."
+  - "`lost = [e[\"tx_id\"] for e in leader_log if e[\"lsn\"] > promoted_applied_lsn]`, and in the same way the accepted writes with `>= current_epoch`. The number of refused writes is the number of all writes minus the accepted ones."
 solution:
   code: |
     class Solution:
@@ -103,9 +109,18 @@ solution:
                 "accepted_tx_ids": accepted,
                 "rejected_stale_count": rejected,
             }
-  explanation: >-
-    Commits with `lsn > promoted_applied_lsn` never reached the async standby and are lost on failover,
-    while fencing rejects any incoming write carrying `fence_token < current_epoch`.
+  explanation: |
+    In the example, the new primary has the positions up to 102:
+
+    - 101 and 102 have arrived.
+    - 103 and 104 are larger than 102, so t3 and t4 are lost.
+
+    The current number is 2:
+
+    - t5 has 1, which is smaller, so it is refused.
+    - t6 has 2, so it is accepted.
+
+    With synchronous replication, the primary waits for the replica before it reports success. Then no confirmed change is lost, but each write takes longer.
   time: O(L + W)
   space: O(L + W)
 pitch_script: >-

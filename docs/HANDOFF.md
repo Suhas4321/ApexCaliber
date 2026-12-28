@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.84 DBMS lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/dbms-beginner` (folder `.claude/worktrees/dbms-beginner`, cut from `content/os-beginner` at `634e22bf`, so it also contains Backend, Networking, Python and Operating Systems). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [dbms-lesson-audit.md](./dbms-lesson-audit.md).
+
+- **Done:** all 75 lessons, 13 module summaries and all 56 visible questions. Code, tests of the questions, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 75 lesson pages and 56 question pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions; titles, stories, quizzes and drills of the questions.
+- **Next:** System Design (55 lessons), then Infra (13). Only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner`, `content/python-beginner`, `content/os-beginner` and this branch, in this order.
+
 ### 4.83 Operating Systems lessons for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/os-beginner` (folder `.claude/worktrees/os-beginner`, cut from `content/python-beginner` at `06994ca5`, so it also contains Backend, Networking and Python). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [os-lesson-audit.md](./os-lesson-audit.md).
@@ -1588,3 +1597,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · PR #139 (second DSA round and GenAI) merged into `main` on the owner's word (`52957b6e`). Nothing new put live (§4.81).
 - 28 Dec 2026 · Claude · Python track finished for a fresher of 18+: 30 lessons, 5 module summaries, 29 questions; `docs/python-lesson-audit.md`; branch `content/python-beginner` pushed, not merged, not live (§4.82). GitHub tests of `content/backend-beginner` passed.
 - 28 Dec 2026 · Claude · Operating Systems track finished for a fresher of 18+: 54 lessons, 10 module summaries, plus 3 Python labs that the Python round had missed; `docs/os-lesson-audit.md`; branch `content/os-beginner` pushed, not merged, not live (§4.83).
+- 28 Dec 2026 · Claude · DBMS track finished for a fresher of 18+: 75 lessons, 13 module summaries, 56 questions; `docs/dbms-lesson-audit.md`; branch `content/dbms-beginner` pushed, not merged, not live (§4.84). GitHub tests of the Python and Operating Systems branches passed.

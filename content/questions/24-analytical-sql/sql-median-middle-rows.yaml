@@ -23,25 +23,35 @@ hidden_seeds:
     (21, 'Ferry', 1), (22, 'Ferry', 2), (23, 'Ferry', 2), (24, 'Ferry', 100),
     (25, 'Pier', 15), (26, 'Pier', 16);
 concept:
-  problem_it_solves: You need the median of a value per group on an engine with no median function, and
-    the answer must be right for groups with an odd count, an even count and missing values.
-  brute_force: Take the one row in the middle position, `(count + 1) / 2`. That is right for an odd count,
-    but for an even count the median is the average of two middle rows, so the answer is too low.
+  problem_it_solves: |-
+    The **median** is the value in the middle of a sorted list. One very large value hardly changes it, but it changes the average a lot.
+
+    SQLite has no function for the median, so you must calculate it yourself. It must also be correct for an even number of values.
+  brute_force: "Take the value at the position (number + 1) / 2. With 5 values, this is position 3, which is correct. With 4 values, there are two in the middle, and you would take only one of them."
   brute_force_complexity: O(N log N) for the sort, but every even-sized group gets the lower middle value.
-  key_insight: Number the non-`NULL` values in order and count them. The middle rows are positions `(cnt
-    + 1) / 2` and `(cnt + 2) / 2` with integer division. For an odd count both are the same row; for an
-    even count they are the two middle rows. `AVG` of them is the median either way.
+  key_insight: |-
+    Number the sorted values and take these two positions, without the part after the decimal point:
+
+    - (number + 1) / 2
+    - (number + 2) / 2
+
+    With 5 values: 6 / 2 = 3 and 7 / 2 = 3. It is the same position. With 4 values: 5 / 2 = 2 and 6 / 2 = 3. These are the two in the middle. The average of the found values is the median in both cases.
   real_world: Typical delivery time, typical response time and typical house price are reported as
     medians because one very slow or very large case pulls the average far away.
 statement:
   clean: |
-    `deliveries(id, zone, minutes)` lists the deliveries of a courier and how long each one took. `minutes` is `NULL` when the courier forgot to scan the parcel; leave those out.
+    The table `deliveries(id, zone, minutes)` contains how long each delivery took. `minutes` is `NULL` if the time wasn't recorded. Leave these rows out.
 
-    For every zone with at least one timed delivery, return the median of `minutes`, rounded to one decimal place. The median is the middle value after sorting; with an even number of values it is the average of the two middle values. A zone with no timed delivery does not appear.
+    Calculate the median of `minutes` for each zone, rounded to one decimal place. Sort the values first:
 
-    SQLite has no median function, so use the middle-rows method: number the values in order, count them, and average the middle one or two.
+    - **Odd number of values:** the median is the one in the middle.
+    - **Even number of values:** the median is the average of the two in the middle.
 
-    Return the columns `zone` and `median_minutes`, ordered by `zone`.
+    A zone without a recorded time isn't in the result.
+
+    SQLite has no function for this. So use the middle-rows method: number the sorted values, count them, and calculate the average of the one or two values in the middle.
+
+    Return the columns `zone` and `median_minutes`, sorted by `zone`.
   oa_story: |
     **Corner Courier: "usually there in" times**
 
@@ -55,10 +65,10 @@ statement:
   examples:
   - input: 'minutes: 25, 28, 30, 30, 90'
     output: '30.0'
-    explanation: Five values; the third is the middle.
+    explanation: "There are five values, so the third one is in the middle: 30."
   - input: 'minutes: 18, 22, 35, 41, NULL'
     output: '28.5'
-    explanation: The NULL is left out. Four values remain; the middle two are 22 and 35.
+    explanation: "NULL is left out, so there are four values. The two in the middle are 22 and 35: (22 + 35) / 2 = 28.5."
   constraints:
   - deliveries holds between 0 and 10^5 rows
   - minutes may be NULL
@@ -219,10 +229,9 @@ drills:
   hint: There are 12 timed deliveries, so the middle positions are 6 and 7. The average of all 12 is about
     32.8 because of the 90-minute outlier.
 hints:
-- The median depends on whether the count is odd or even. Can one formula cover both?
-- Number the timed values per zone with `ROW_NUMBER()`, and count them with `COUNT(*) OVER (PARTITION
-  BY zone)`.
-- Keep `rn IN ((cnt + 1) / 2, (cnt + 2) / 2)` and take `AVG(minutes)` per zone.
+  - "With an odd number of values, there is one in the middle. With an even number, there are two. Can you find both cases with the same formula?"
+  - "For each zone, you need the position of each value with `ROW_NUMBER()` and the number of values with `COUNT(*) OVER (PARTITION BY zone)`."
+  - "Keep the rows with `rn IN ((cnt + 1) / 2, (cnt + 2) / 2)` and calculate `AVG(minutes)` for each zone."
 solution:
   code: |
     SELECT zone, ROUND(AVG(minutes), 1) AS median_minutes
@@ -237,11 +246,13 @@ solution:
     GROUP BY zone
     ORDER BY zone;
   explanation: |
-    The inner query drops unscanned parcels, then numbers each zone's times in order and counts them. With integer division, `(cnt + 1) / 2` and `(cnt + 2) / 2` are the same position for an odd count and the two middle positions for an even count, so `AVG` of the kept rows is the median in both cases. Equal times, such as Hillside's two 30s, do not matter, because any order of equal values puts the same value in the middle.
+    The subquery leaves out missing times. Then it calculates two values for each row: its position `rn` in the sorted list and the number of values `cnt` in the zone.
 
-    Keeping only `rn = (cnt + 1) / 2` gives 22 for Harbour and 20 for Station, the lower middle value, instead of 28.5 and 30.
+    For whole numbers, SQLite leaves out the part after the decimal point. So with 4 values, 5 / 2 = 2 and 6 / 2 = 3. For Harbour, positions 2 and 3 contain 22 and 35, so the median is 28.5.
 
-    PostgreSQL has a built-in for this, shown here as text and not run (there is no PostgreSQL in this runner): `SELECT zone, percentile_cont(0.5) WITHIN GROUP (ORDER BY minutes) FROM deliveries WHERE minutes IS NOT NULL GROUP BY zone ORDER BY zone;`. It skips `NULL` values by itself, but without the `WHERE` it would still return Airport, with a `NULL` median, because a group whose values are all `NULL` gives `NULL`. It returns `double precision`, not rounded. The middle-rows query above runs on both engines.
+    If you took only the first position, the result for Harbour would be 22, which is too low.
+
+    PostgreSQL has a function for this: `percentile_cont(0.5) WITHIN GROUP (ORDER BY minutes)`. The query from this task works there too.
   time: O(N log N) to sort each zone's times
   space: O(N) for the numbered rows
 pitch_script: |

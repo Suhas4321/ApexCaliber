@@ -1,180 +1,199 @@
 id: dbms-m6-n-plus-one
 track: dbms
 module: dbms-m6
-title: "The N+1 query problem"
-summary: N+1 means one query to load a list, then one more query per item to load its details. It looks fine in tests and crawls in production. The fix is one query with a join, or one query with IN.
+title: 'The N+1 problem: too many small queries'
+summary: A program loads a list with one query and then runs one more query for each entry. With 500 entries, these are 501 queries. A join does it with one.
 tier: B
 level: builder
 fast_track: true
 position: 3
 minutes: 7
-prereqs: [dbms-m6-explain]
-see_also: [backend-m5-n-plus-one]
-as_of: "2026-12"
+prereqs:
+  - dbms-m6-explain
+see_also:
+  - backend-m5-n-plus-one
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/using-explain.html
-- title: 'PostgreSQL docs, "Table Expressions" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-table-expressions.html
-- title: 'Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases" (Python 3.15.3 documentation, read 17 Dec 2026)'
-  url: https://docs.python.org/3/library/sqlite3.html
-- title: 'SQLite docs, "Many Small Queries Are Efficient In SQLite" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/np1queryprob.html
-- title: 'SQLAlchemy 2.0 docs, "Relationship Loading Techniques" (read 17 Dec 2026)'
-  url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
-
-question: "A page lists authors with their books. It is instant with 10 authors, but takes seconds with 500, and every logged query looks fast. What is going wrong?"
-
+  - title: PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/using-explain.html
+  - title: PostgreSQL docs, "Table Expressions" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-table-expressions.html
+  - title: Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases" (Python 3.15.3 documentation, read 17 Dec 2026)
+    url: https://docs.python.org/3/library/sqlite3.html
+  - title: SQLite docs, "Many Small Queries Are Efficient In SQLite" (read 17 Dec 2026)
+    url: https://www.sqlite.org/np1queryprob.html
+  - title: SQLAlchemy 2.0 docs, "Relationship Loading Techniques" (read 17 Dec 2026)
+    url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
+question: A page shows authors with their books. With 10 authors it is fast, but with 500 it takes several seconds, although every single query in the log is fast. What is wrong?
 idea:
   text: |-
-    The **N+1 problem** is one query to fetch a list, then **one more query for each row** in that list. For N authors that is N+1 queries.
+    The **N+1 problem** means: one query loads a list, and then the program runs **one more query for each entry**. For N authors, there are N + 1 queries.
 
-    Each query is quick, but each also pays a **round trip**: the trip from your app to the database and back. A few hundred small trips add up to a slow page.
+    Each query is fast. But each one also needs a **round trip**: the way from your app to the database and back. With hundreds of queries, all these times add up.
 
-    The fix is to ask for everything at once. Use a `JOIN`, or one query with `WHERE author_id IN (...)`, and group the rows in code.
+    The solution is to load everything at once:
+
+    - with a `JOIN`, or
+    - with one more query for all entries together: `WHERE author_id IN (...)`.
   figure:
     kind: flow
-    alt: "N+1: the app asks for authors, then asks for each author's books one at a time, ending in many round trips. The fix is one joined query."
-    caption: "Illustrative: 1 list query plus one query per author."
+    alt: 'N+1: the app asks for authors, then asks for each author''s books one at a time, ending in many round trips. The fix is one joined query.'
+    caption: One query for the list, and one for each author.
     motion: dot
     nodes:
-    - {id: app, label: App, sub: needs all books}
-    - {id: q1, label: Query 1, sub: list authors}
-    - {id: q2, label: Query 2, sub: books of author 1}
-    - {id: q3, label: Query 3, sub: books of author 2}
-    - {id: qn, label: Query N+1, sub: books of author N, accent: true}
+      - id: app
+        label: App
+        sub: needs all books
+      - id: q1
+        label: Query 1
+        sub: list authors
+      - id: q2
+        label: Query 2
+        sub: books of author 1
+      - id: q3
+        label: Query 3
+        sub: books of author 2
+      - id: qn
+        label: Query N+1
+        sub: books of author N
+        accent: true
     edges:
-    - {from: app, to: q1}
-    - {from: q1, to: q2}
-    - {from: q2, to: q3}
-    - {from: q3, to: qn, label: and so on}
-
+      - from: app
+        to: q1
+      - from: q1
+        to: q2
+      - from: q2
+        to: q3
+      - from: q3
+        to: qn
+        label: and so on
 analogy:
   text: |-
-    You need ten books from the library. You walk there, borrow one, walk home, then repeat for the next nine.
+    You need ten books from the library. You walk there, get one book, walk home, and then go back for the next one.
 
-    The books are not heavy. The walking is the cost. One trip with a list gets all ten.
-  breaks: Real round trips are measured in milliseconds, not walks. The cost only becomes visible when you multiply it by hundreds of rows.
-
+    The books aren't heavy, but you walk ten times. With a list, you need only one trip.
+  breaks: A walk takes minutes, but a round trip to the database often takes less than a millisecond or a few of them. So you notice it only if there are hundreds.
 example:
   text: |-
-    This ran in SQLite with 10 authors and 50 books. The loop version sent 11 queries, one for the list and one per author.
+    There are 10 authors with 50 books.
 
-    A join and an `IN` query each returned the data in 1 query. SQLite sits inside your process, so the saving is small there. With a network between app and database, each query costs a full round trip.
+    - **With a loop:** 1 query for the authors + 10 queries for their books = 11 queries.
+    - **With a join:** 1 query.
+
+    With 500 authors, the loop needs 1 + 500 = 501 queries. The join still needs 1.
   figure:
     kind: table
-    alt: "Queries sent to load 10 authors with their 50 books: loop version 11, join version 1, IN version 1."
-    caption: "Counted in a SQLite script on 11 Dec 2026."
+    alt: 'Queries sent to load 10 authors with their 50 books: loop version 11, join version 1, IN version 1.'
+    caption: The number of queries for 10 authors.
     tables:
-    - title: "queries sent"
-      columns: [approach, queries]
-      highlight: [queries]
-      rows:
-      - cells: ["loop per author (N+1)", "11"]
-      - cells: ["one JOIN", "1"]
-      - cells: ["one IN list", "1"]
-
+      - title: number of queries
+        columns:
+          - way
+          - queries
+        highlight:
+          - queries
+        rows:
+          - cells:
+              - a loop over the authors (N+1)
+              - '11'
+          - cells:
+              - one JOIN
+              - '1'
+          - cells:
+              - one query with IN
+              - '1'
 visual:
-  intro: The bars count queries sent for N authors. It is exact counting, and each query also costs a network round trip.
+  intro: How many queries does the page need for 10 and for 500 authors?
   figure:
     kind: bars
     unit: plain
-    caption: "Queries sent to load N authors with their books."
-    alt: "Bar chart: for 10 authors the loop sends 11 queries and the join sends 1. For 500 authors the loop sends 501 and the join sends 1."
+    caption: The number of queries with a loop and with a join.
+    alt: 'Bar chart: for 10 authors the loop sends 11 queries and the join sends 1. For 500 authors the loop sends 501 and the join sends 1.'
     bars:
-    - label: loop, 10
-      value: 11
-    - label: join, 10
-      value: 1
-    - label: loop, 500
-      value: 501
-    - label: join, 500
-      value: 1
+      - label: loop, 10 authors
+        value: 11
+      - label: JOIN, 10 authors
+        value: 1
+      - label: loop, 500 authors
+        value: 501
+      - label: JOIN, 500 authors
+        value: 1
   predict:
-  - prompt: "A page lists 200 orders and then loads each order's customer in a loop. How many queries does it send?"
-    choices:
-    - "201"
-    - "2"
-    - "200"
-    answer: 0
-    reveal: "One query for the 200 orders plus one per order is 1 + 200 = 201. A join on the customer table would need only 1."
-  - prompt: "Each query takes 2 ms on the database but the network round trip adds 1 ms. For 501 queries, what is the lower bound on the wait?"
-    choices:
-    - "About 1.5 seconds"
-    - "About 2 ms"
-    - "Zero, the queries are cached"
-    answer: 0
-    reveal: "501 queries times 3 ms is about 1.5 seconds. One joined query would take a few milliseconds in total, so the saving comes from sending fewer queries."
-
+    - prompt: A page shows 200 orders and loads the customer of each order in a loop. How many queries are these?
+      choices:
+        - '201'
+        - '2'
+        - '200'
+      answer: 0
+      reveal: 'One query for the list and one for each order: 1 + 200 = 201. With a join, there would be only 1.'
+    - prompt: The database needs 2 ms for each query, and the network needs 1 ms. How long do 501 queries take at least, one after the other?
+      choices:
+        - About 1.5 seconds
+        - About 2 ms
+        - 0, because the queries are in a cache
+      answer: 0
+      reveal: Each query takes 2 + 1 = 3 ms. So 501 × 3 ms = 1,503 ms, which is about 1.5 seconds.
 real_life:
   use: |-
-    N+1 hides inside ORM code. Reading `author.books` in a loop can silently send one query per author. ORMs such as SQLAlchemy have a way to **load related rows up front**, called eager loading.
+    Many apps use an **ORM** (a library that turns table rows into objects of your language), such as SQLAlchemy. There, the problem is easy to miss: if you read `author.books` in a loop, each access can run a query.
 
-    To catch it, log the queries for one request and count them. If the count grows with the list size, you have N+1.
+    - Tell the ORM to load the books together with the authors. This is called **eager loading**.
+    - Count the queries of one page in the log. If the number grows with the length of the list, you have an N+1 problem.
   story:
     label: illustrative
     text: |-
-      A dashboard showed 100 projects with their owners. The page took four seconds, and the slow-query log was empty.
+      A page showed 100 projects with their owners and took four seconds. The log for slow queries was empty.
 
-      Every query was fast. There were just 101 of them. One join on the owner table made it one query.
-
-engineer_note: Say "N+1 is one query for the list plus one per row, so I load related rows with a join or an IN query, and I count queries per request to catch it."
-
-# VERIFY: eager loading names differ by ORM (for example joinedload and selectinload in SQLAlchemy); see backend-m5-session-per-request
+      Every query was fast, but there were 1 + 100 = 101 of them. With a join, there was only one.
+engineer_note: If a program runs one more query for each entry of a list, load everything with a join or with `IN`. Count the queries of a page to find this problem.
 checks:
-- prompt: "Your page runs 1 query for 50 rows and then 1 query per row. How many queries is that?"
-  choices:
-  - "51"
-  - "50"
-  - "2"
-  answer: 0
-  explanation: Fifty is tempting because there are 50 rows. But the first query that fetched the list also counts, so it is 50 plus 1.
-- prompt: "Each query in the log takes under 5 ms, yet the page takes 3 seconds. What do you check first?"
-  choices:
-  - "How many queries one page load sends"
-  - "Whether the database server is on"
-  - "The table's column names"
-  answer: 0
-  explanation: Fast queries look like proof the database is fine. Hundreds of fast queries plus a round trip each still add up, so count them.
-
+  - prompt: Your page runs 1 query for 50 rows, and then 1 query for each row. How many queries is this?
+    choices:
+      - '51'
+      - '50'
+      - '2'
+    answer: 0
+    explanation: '50 queries for the rows, plus the first one for the list: 50 + 1 = 51.'
+  - prompt: Each query in the log takes less than 5 ms, but the page needs 3 seconds. What do you check first?
+    choices:
+      - How many queries the page sends
+      - If the database server is switched on
+      - The names of the columns
+    answer: 0
+    explanation: If the page sends hundreds of queries, the short times add up, together with the round trips. So count the queries first.
 deck:
-- level: core
-  question: What is the N+1 query problem and how do you fix it?
-  weak: Too many queries.
-  s15: "One query loads a list, then one extra query loads details for each row. Fix it with a join, or one IN query for all the ids."
-  s45: |-
-    For N rows you send 1 + N queries, each with its own network round trip. It appears when code reads a related object inside a loop, often through an ORM that loads it lazily. The fix is to fetch related data in one go, using a `JOIN` or a `WHERE id IN (...)` query, or the ORM's eager loading. Count queries per request to catch it.
-  followup:
-    question: Is a JOIN always better than the loop?
-    answer: Usually, but a join that multiplies rows can return a lot of duplicate data. A second query with IN keeps results smaller, and is still only two queries in total.
-- level: tradeoff
-  question: "Join or IN query: how do you choose?"
-  weak: Use a join.
-  s15: "A join returns one wide result and needs code to group it. A second IN query returns narrower rows with no duplicates, at the cost of one more round trip."
-  s45: |-
-    With a join, each parent row repeats for each child, so a parent with many children is sent many times. With the IN approach you run one query for the parents and one for all their children, then group in code. That is 2 queries, not N+1. Choose the join for many-to-one links, and usually the IN approach for one-to-many collections.
-  followup:
-    question: Can you cache your way out of N+1?
-    answer: A cache can hide it but not remove it. The cleaner fix is to send fewer queries.
-
+  - level: core
+    question: What is the N+1 query problem and how do you fix it?
+    weak: Too many queries.
+    s15: One query loads a list, then one extra query loads details for each row. Fix it with a join, or one IN query for all the ids.
+    s45: For N rows you send 1 + N queries, each with its own network round trip. It appears when code reads a related object inside a loop, often through an ORM that loads it lazily. The fix is to fetch related data in one go, using a `JOIN` or a `WHERE id IN (...)` query, or the ORM's eager loading. Count queries per request to catch it.
+    followup:
+      question: Is a JOIN always better than the loop?
+      answer: Usually, but a join that multiplies rows can return a lot of duplicate data. A second query with IN keeps results smaller, and is still only two queries in total.
+  - level: tradeoff
+    question: 'Join or IN query: how do you choose?'
+    weak: Use a join.
+    s15: A join returns one wide result and needs code to group it. A second IN query returns narrower rows with no duplicates, at the cost of one more round trip.
+    s45: With a join, each parent row repeats for each child, so a parent with many children is sent many times. With the IN approach you run one query for the parents and one for all their children, then group in code. That is 2 queries, not N+1. Choose the join for many-to-one links, and usually the IN approach for one-to-many collections.
+    followup:
+      question: Can you cache your way out of N+1?
+      answer: A cache can hide it but not remove it. The cleaner fix is to send fewer queries.
 resources:
-- title: 'PostgreSQL docs, "Table Expressions" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-table-expressions.html
-  kind: docs
-  level: builder
-  minutes: 15
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Table Expressions" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-table-expressions.html
+    kind: docs
+    level: builder
+    minutes: 15
 format: v3.1
 worked_scenario:
   domain: authors page
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example: 10 authors with 50 books, listed on one page. The data is made up.
+      The example from above: 10 authors with 50 invented books.
 
-      The program loads the page twice, with a loop and with a join, and counts every statement it sends to SQLite with a trace callback. SQLite runs inside the program, so the time saved is small here. With a network between app and database, each statement is a round trip.
-  goal: "Count the statements a loop sends against a join, for the same page and the same rows."
+      The program loads the page with a loop and then with a join, and counts all queries. SQLite runs inside the program, so there is no network, and you wouldn't notice a difference in time here.
+  goal: Count the queries that a loop and a join need for the same page.
   code: |-
     import sqlite3
 
@@ -209,29 +228,30 @@ worked_scenario:
     def main():
         return [with_loop(), with_join()]
   walkthrough:
-  - line: 15
-    note: "sqlite3 calls this for each statement SQLite actually runs. Plain SELECTs start no transaction here, so `sent` counts only the queries."
-  - line: 21
-    note: "One query fetches the 10 authors. Then the loop sends one more query for each author: the N in N+1."
-  - line: 27
-    note: "The join asks once for every author's books, and the database matches them up."
-  - line: 32
-    note: "The loop sent 11 statements and the join 1, as in the lesson's table. Both pages got the same 50 books."
+    - line: 15
+      note: SQLite calls this function for each command that it runs. So the list sent contains all queries.
+    - line: 21
+      note: One query loads the 10 authors. Then the loop runs one more query for each of them.
+    - line: 27
+      note: The join loads the books of all authors with one query.
+    - line: 32
+      note: The loop needs 11 queries, and the join needs 1. Both return the same 50 books.
 practice_scenario:
   domain: photo album tags
   story:
     label: illustrative
     text: |-
-      A photo app shows each album with its tags. The team replaced one query per album with a single LEFT JOIN, so albums with no tags still show.
+      A photo app shows albums with their tags. The team replaced the loop with one LEFT JOIN, so that albums without tags are also shown.
 
-      The page now lists a tag called None under empty albums.
+      Now the page shows a tag with the name None for these albums.
   task: |-
-    Write `group_tags(rows)`. Each row comes from `albums LEFT JOIN tags`, sorted by album: `[album, tag]`, where `tag` is `None` for an album with no tags.
+    Write `group_tags(rows)`. The rows come from `albums LEFT JOIN tags` and are sorted by album: `[album, tag]`. For an album without tags, `tag` is `None`.
 
-    Return `[album, tags]` pairs in the order the albums first appear. `tags` lists that album's tags in row order, and is empty for an album whose only row has `None`.
+    Return a list of `[album, tags]`, in the order in which the albums appear. `tags` is the list of the tags of this album in their order. For an album without tags, the list is empty.
   function:
     name: group_tags
-    params: [rows]
+    params:
+      - rows
   starter: |-
     def group_tags(rows):
         albums = {}
@@ -239,24 +259,56 @@ practice_scenario:
             albums.setdefault(album, []).append(tag)
         return [[album, tags] for album, tags in albums.items()]
   tests:
-  - name: "two albums with tags"
-    args: [[["Goa", "beach"], ["Goa", "sunset"], ["Ooty", "tea"]]]
-    expected: [["Goa", ["beach", "sunset"]], ["Ooty", ["tea"]]]
-  - name: "an album with no tags"
-    args: [[["Goa", "beach"], ["Pune", null]]]
-    expected: [["Goa", ["beach"]], ["Pune", []]]
-  - name: "only empty albums"
-    args: [[["A", null], ["B", null]]]
-    expected: [["A", []], ["B", []]]
-  - name: "non-ASCII names"
-    args: [[["Café", "été"]]]
-    expected: [["Café", ["été"]]]
-  - name: "no rows"
-    args: [[]]
-    expected: []
+    - name: two albums with tags
+      args:
+        - - - Goa
+            - beach
+          - - Goa
+            - sunset
+          - - Ooty
+            - tea
+      expected:
+        - - Goa
+          - - beach
+            - sunset
+        - - Ooty
+          - - tea
+    - name: an album with no tags
+      args:
+        - - - Goa
+            - beach
+          - - Pune
+            - null
+      expected:
+        - - Goa
+          - - beach
+        - - Pune
+          - []
+    - name: only empty albums
+      args:
+        - - - A
+            - null
+          - - B
+            - null
+      expected:
+        - - A
+          - []
+        - - B
+          - []
+    - name: non-ASCII names
+      args:
+        - - - Café
+            - été
+      expected:
+        - - Café
+          - - été
+    - name: no rows
+      args:
+        - []
+      expected: []
   hints:
-  - "A LEFT JOIN gives an album with no tags one row whose tag is NULL, which Python sees as None."
-  - "Create the album's list first, then add the tag only when it is not None."
+    - For an album without tags, a LEFT JOIN returns one row with NULL. In Python, this is `None`.
+    - First create the list for the album. Then add the tag only if it isn't `None`.
   solution: |-
     def group_tags(rows):
         albums = {}

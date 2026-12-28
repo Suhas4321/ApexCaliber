@@ -28,23 +28,32 @@ hidden_seeds:
   INSERT INTO staff (id, name, salary, dept_id) VALUES
     (9, 'Ira', 45000, 6), (10, 'Jo', NULL, 7), (11, 'Kim', 45000, 6), (12, 'Lu', 44000, 6);
 concept:
-  problem_it_solves: You need every person who earns the top salary in their own department. When two
-    people share the top salary, both must be listed.
-  brute_force: Group by department, take `MAX(salary)` and also select the name. The engine has to pick
-    one name per group, so one of two tied people silently disappears, and PostgreSQL rejects the query
-    outright.
+  problem_it_solves: "You look for the person with the highest salary in each department. If two people earn the same highest salary, both should be in the result."
+  brute_force: "Group by department and return `MAX(salary)` together with the name. But one group gives only one row. SQLite then shows only one of the two names, and PostgreSQL returns an error."
   brute_force_complexity: O(N) for the grouping, but the answer is wrong whenever there is a tie.
-  key_insight: Find the top salary per department first, then keep every row whose salary equals the
-    top salary of its own department. Comparing rows to a number keeps all ties.
+  key_insight: |-
+    Do it in two steps:
+
+    - Find the highest salary of the department.
+    - Return every person of this department who earns exactly this amount.
+
+    Because you compare with a number, all people with this salary are found.
   real_world: Payroll reviews, "best seller per category" reports and "latest event per device" lookups
     all need every row that matches the group's maximum, not one arbitrary row.
 statement:
   clean: |
-    `departments(id, name)` lists the teams of a small business. `staff(id, name, salary, dept_id)` lists the people, and `dept_id` points to a department.
+    A small company has two tables:
 
-    Find the highest salary per department and return every employee who earns it. When two people in the same department share the top salary, return both. Departments with no staff do not appear. A person with no department (`dept_id` is `NULL`) or no recorded salary (`salary` is `NULL`) is never a top earner.
+    - `departments(id, name)`
+    - `staff(id, name, salary, dept_id)`: the people. `dept_id` is the id of their department.
 
-    Return the columns `department`, `employee` and `salary`, ordered by `department`, then by `employee`.
+    Find the highest salary per department, and return everybody who earns it:
+
+    - If several people share the top salary, return all of them.
+    - A department without people isn't in the result.
+    - If `dept_id` or `salary` is `NULL`, the person isn't in the result.
+
+    Return the columns `department`, `employee` and `salary`, sorted by `department` and then by `employee`.
   oa_story: |
     **Ladle & Loaf Bakery: year-end bonus list**
 
@@ -58,10 +67,10 @@ statement:
   examples:
   - input: 'staff: (Ivy, 50, Kitchen), (Jai, 50, Kitchen), (Kim, 40, Kitchen)'
     output: Kitchen | Ivy | 50 and Kitchen | Jai | 50
-    explanation: Ivy and Jai share the top salary, so both are returned.
+    explanation: "Ivy and Jai both earn 50, and this is the highest salary. So both are in the result."
   - input: 'staff: (Lou, 30, Delivery), (Mo, NULL, Delivery)'
     output: Delivery | Lou | 30
-    explanation: '`MAX` ignores `NULL`, and `NULL = 30` is never true, so Mo is not a top earner.'
+    explanation: "The highest salary is 30, because MAX ignores NULL. For Mo, the comparison NULL = 30 isn't true."
   constraints:
   - staff holds between 0 and 10^5 rows
   - dept_id and salary may be NULL
@@ -228,11 +237,9 @@ drills:
   hint: '`ROW_NUMBER` gives tied rows different numbers, so one of them loses. `RANK` gives them the same
     number.'
 hints:
-- One department can have more than one top earner. Which comparison keeps all of them?
-- Work out the top salary of each department, then test every row against the top salary of its own
-  department.
-- '`WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)` compares each
-  row with its own department.'
+  - "More than one person can have the highest salary. What must you compare so that all of them are found?"
+  - "First find the highest salary of a department. Then compare the salary of each person with the highest one of their own department."
+  - "`WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)`"
 solution:
   code: |
     SELECT d.name AS department, s.name AS employee, s.salary
@@ -241,11 +248,11 @@ solution:
     WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)
     ORDER BY d.name, s.name;
   explanation: |
-    The inner query reads the outer row's `dept_id` and returns that department's top salary. The outer `WHERE` keeps every row equal to it, so two people who share the top salary both stay.
+    For each person, the subquery finds the highest salary in the same department. `WHERE` keeps the person if the own salary is equal to it. So two people with the same highest salary are both kept.
 
-    The join to `departments` drops staff with no department and never produces an empty department. `MAX` skips `NULL` salaries, and `NULL = 61000` is unknown, so a missing salary is never a match.
+    The join with `departments` removes people without a department. A missing salary is removed too, because a comparison with `NULL` is never true.
 
-    The same answer with a window function is `RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) = 1`, after `WHERE salary IS NOT NULL`. The filter matters on PostgreSQL, which sorts `NULL` first in a descending order, so a missing salary would otherwise rank first. Both forms then give the same rows on SQLite and PostgreSQL.
+    You can also use a window function: `RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC)`, and keep the rank 1. But first remove missing salaries with `WHERE salary IS NOT NULL`. With `DESC`, PostgreSQL puts `NULL` first, so a missing salary would get the rank 1.
   time: O(N log N) with an index on (dept_id, salary), one probe per row; O(N^2) without one
   space: O(D) for D department maximums
 pitch_script: |

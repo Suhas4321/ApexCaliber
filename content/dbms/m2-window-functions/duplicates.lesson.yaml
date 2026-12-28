@@ -1,69 +1,94 @@
 id: dbms-m2-duplicates
 track: dbms
 module: dbms-m2
-title: "Finding and removing duplicate rows"
-summary: GROUP BY with HAVING COUNT(*) > 1 finds the duplicates. ROW_NUMBER over PARTITION BY the duplicated column marks which copy to keep, and deleting rows numbered above 1 removes the rest.
+title: Find and delete duplicate rows
+summary: GROUP BY with HAVING COUNT(*) > 1 finds values that appear more than once. With ROW_NUMBER, you keep one row of each and delete the others.
 tier: B
 level: builder
 position: 5
 minutes: 7
-prereqs: [dbms-m2-ranking]
-as_of: "2026-12"
+prereqs:
+  - dbms-m2-ranking
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "DELETE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-delete.html
-- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/tutorial-window.html
-- title: 'SQLite docs, "Built-In Scalar SQL Functions" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_corefunc.html
-
-question: "An import loaded the same email into three rows, and you want to add a UNIQUE rule on that column. The database refuses until the copies are gone. How do you find them, and keep exactly one?"
-
+  - title: PostgreSQL docs, "DELETE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-delete.html
+  - title: PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/tutorial-window.html
+  - title: SQLite docs, "Built-In Scalar SQL Functions" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_corefunc.html
+question: After an import, the same email is in three rows. You want each email to be `UNIQUE`, but the database refuses this rule as long as there are duplicates. How do you find them and keep exactly one row?
 idea:
   text: |-
-    A **duplicate** here means two rows with the same value in the column that should be unique. Finding them is a `GROUP BY`: group on the column and keep groups with `HAVING COUNT(*) > 1`.
+    **Duplicates** are rows with the same value in a column that should be unique.
 
-    Removing them needs more care, because you must keep **one** row per group. Use `ROW_NUMBER() OVER (PARTITION BY email ORDER BY id)`. The row to keep gets number 1, and every copy gets 2, 3 and so on.
+    **Find them:** group by the column and keep the groups with more than one row: `GROUP BY email HAVING COUNT(*) > 1`.
 
-    Delete the rows whose number is above 1. After that the column is clean and you can add `UNIQUE`.
+    **Delete them, but keep one:**
+
+    - Number the rows of each email: `ROW_NUMBER() OVER (PARTITION BY email ORDER BY id)`.
+    - The first row of each email gets 1. You keep this one.
+    - All others get 2, 3 and so on. Delete them.
+
+    After that, the database accepts the rule `UNIQUE`.
   figure:
     kind: table
-    alt: "Six user rows with row numbers per email. Ids 1, 2 and 4 get number 1 and are kept. Ids 3, 5 and 6 get number 2 or 3 and are marked for deletion."
-    caption: "The lowest id in each email group is kept. Rows numbered above 1 are the copies."
+    alt: Six user rows with row numbers per email. Ids 1, 2 and 4 get number 1 and are kept. Ids 3, 5 and 6 get number 2 or 3 and are marked for deletion.
+    caption: The row with the lowest id of each email has number 1 and stays. The rows with 2 and 3 are deleted.
     tables:
-    - title: "ROW_NUMBER per email"
-      columns: [id, email, rn]
-      highlight: [rn]
-      rows:
-      - cells: [1, a@example.com, 1]
-      - cells: [2, b@example.com, 1]
-      - cells: [3, a@example.com, 2]
-        state: removed
-        note: copy of id 1
-      - cells: [4, c@example.com, 1]
-      - cells: [5, b@example.com, 2]
-        state: removed
-        note: copy of id 2
-      - cells: [6, a@example.com, 3]
-        state: removed
-        note: copy of id 1
-
+      - title: ROW_NUMBER per email
+        columns:
+          - id
+          - email
+          - rn
+        highlight:
+          - rn
+        rows:
+          - cells:
+              - 1
+              - a@example.com
+              - 1
+          - cells:
+              - 2
+              - b@example.com
+              - 1
+          - cells:
+              - 3
+              - a@example.com
+              - 2
+            state: removed
+            note: copy of id 1
+          - cells:
+              - 4
+              - c@example.com
+              - 1
+          - cells:
+              - 5
+              - b@example.com
+              - 2
+            state: removed
+            note: copy of id 2
+          - cells:
+              - 6
+              - a@example.com
+              - 3
+            state: removed
+            note: copy of id 1
 analogy:
-  text: |-
-    Imagine two library cards issued to the same person. The library wants one card per person.
-
-    You find the people with two cards, keep the oldest card, and shred the newer ones.
-  breaks: A library checks a face. SQL only compares the column you choose, so `A@example.com` and `a@example.com` count as different unless you lower-case them first.
-
+  text: A library has given two cards to some members. You find the people with two cards, keep the oldest one and destroy the others.
+  breaks: The librarian knows the person. SQL only compares the text. `A@example.com` and `a@example.com` are different, unless you change both to small letters first.
 example:
   text: |-
-    The first query lists the duplicated emails: `a@example.com` appears 3 times and `b@example.com` 2 times. The second query deletes ids 3, 5 and 6.
+    There are six rows. `a@example.com` appears 3 times (ids 1, 3 and 6), `b@example.com` appears 2 times (ids 2 and 5), and `c@example.com` once (id 4).
 
-    The numbering is done in a subquery, because `DELETE` cannot filter on a window result directly. Run the inner `SELECT` first to see what will go. After the delete, ids 1, 2 and 4 remain.
+    - The ids 1, 2 and 4 get number 1 and stay.
+    - The ids 3, 5 and 6 get number 2 or 3 and are deleted. So 6 - 3 = 3 rows are left.
+
+    The numbers are calculated in a subquery, because `DELETE` can't use a window function in its `WHERE`. Run only the inner `SELECT` first, and look at the rows that would be deleted.
   figure:
     kind: code
     lang: sql
-    alt: "SQL that deletes every user whose ROW_NUMBER within the same email is greater than 1."
+    alt: SQL that deletes every user whose ROW_NUMBER within the same email is greater than 1.
     code: |-
       DELETE FROM users
       WHERE id IN (
@@ -76,110 +101,104 @@ example:
         ) AS t
         WHERE rn > 1
       );
-
 visual:
-  intro: Count how many rows each email has before you delete anything.
+  intro: Before you delete anything, count the rows of each email.
   figure:
     kind: bars
     unit: plain
-    caption: "Rows per email in the six-row example (run in SQLite, 11 Dec 2026)."
-    alt: "Bar chart: a@example.com has 3 rows, b@example.com has 2 rows and c@example.com has 1 row."
+    caption: The number of rows for each email in the example.
+    alt: 'Bar chart: a@example.com has 3 rows, b@example.com has 2 rows and c@example.com has 1 row.'
     bars:
-    - label: a@example.com
-      value: 3
-    - label: b@example.com
-      value: 2
-    - label: c@example.com
-      value: 1
+      - label: a@example.com
+        value: 3
+      - label: b@example.com
+        value: 2
+      - label: c@example.com
+        value: 1
   predict:
-  - prompt: "Three rows with ids 1, 3 and 6 share `a@example.com`. What does `ROW_NUMBER() OVER (PARTITION BY email ORDER BY id)` give id 6?"
-    choices:
-    - "1"
-    - "2"
-    - "3"
-    answer: 2
-    reveal: "Within that email, id 1 is first, id 3 is second and id 6 is third. Only the first one is kept."
-  - prompt: "After you delete every row numbered above 1 from the six users, how many rows remain?"
-    choices:
-    - "3"
-    - "6"
-    - "4"
-    answer: 0
-    reveal: "There are three distinct emails, so exactly three rows have number 1. The other three copies go."
-
+    - prompt: Three rows with the ids 1, 3 and 6 have the email `a@example.com`. What does `ROW_NUMBER() OVER (PARTITION BY email ORDER BY id)` give the row with the id 6?
+      choices:
+        - '1'
+        - '2'
+        - '3'
+      answer: 2
+      reveal: 'The rows are sorted by id: 1 gets number 1, 3 gets number 2, and 6 gets number 3. Only number 1 is kept.'
+    - prompt: You delete all rows with a number above 1 from these six users. How many rows are left?
+      choices:
+        - '3'
+        - '6'
+        - '4'
+      answer: 0
+      reveal: There are three different emails, and each one has exactly one row with number 1. So 3 rows are left, and the other 3 are deleted.
 real_life:
   use: |-
-    Clean **imported data** before you add a `UNIQUE` constraint. Always run the `SELECT` that marks the copies first. Do the delete inside a transaction, and keep a backup.
+    Clean imported data before you add a `UNIQUE` rule:
 
-    Decide which copy to keep. The lowest id is a good default, but you may prefer the newest one.
+    - First run the `SELECT` and look at the rows.
+    - Make a backup.
+    - Delete inside a **transaction** (a group of changes that you can undo, module 7).
+
+    Also decide which row you want to keep. Often it is the lowest id, but sometimes it is the newest row.
   story:
     label: illustrative
     text: |-
-      A club app imported a spreadsheet twice by mistake. Members got two welcome emails each.
+      A sports club imported the same spreadsheet twice by mistake. So every member got two emails.
 
-      The team removed the copies with a numbered delete, then added a `UNIQUE` rule so a third import would fail.
-
-engineer_note: Say "I find duplicates with GROUP BY and HAVING, then keep the first row per group with ROW_NUMBER and delete the rest, and I add UNIQUE afterwards so it cannot happen again."
-
+      The team deleted the duplicates with `ROW_NUMBER`. Then it added a `UNIQUE` rule, so that another import of the same members would fail.
+engineer_note: Find duplicates with `GROUP BY` and `HAVING`, and use `ROW_NUMBER` to keep one row of each. Then add a `UNIQUE` rule, so that it can't happen again.
 checks:
-- prompt: "You run `DELETE FROM users WHERE email IN (SELECT email FROM users GROUP BY email HAVING COUNT(*) > 1)` to remove duplicates. What goes wrong?"
-  choices:
-  - Nothing, it removes only the extra copies
-  - It deletes every row of each duplicated email, including the one you wanted to keep
-  - It raises an error, because HAVING is not allowed in subqueries
-  answer: 1
-  explanation: The subquery returns the duplicated emails, not the extra rows. So all rows with those emails match, and no copy survives. You need a row number to single out the extras.
-- prompt: "You only want a list of emails that appear more than once. Which fits best?"
-  choices:
-  - "`GROUP BY email HAVING COUNT(*) > 1`"
-  - "`ROW_NUMBER()` and a `DELETE`"
-  - "`SELECT DISTINCT email`"
-  answer: 0
-  explanation: "`DISTINCT` is tempting, but it only hides copies and does not show which ones repeat. `ROW_NUMBER` is for choosing a row to keep. Grouping with `HAVING` lists the repeated values directly."
-
+  - prompt: You run `DELETE FROM users WHERE email IN (SELECT email FROM users GROUP BY email HAVING COUNT(*) > 1)`. What goes wrong?
+    choices:
+      - Nothing, it deletes only the additional rows
+      - It deletes every row with such an email, also the one that you want to keep
+      - An error, because HAVING isn't allowed in a subquery
+    answer: 1
+    explanation: The subquery returns the emails that appear more than once. So every row with such an email matches, also the one that you wanted to keep. You need a row number to delete only the additional rows.
+  - prompt: You only want a list of the emails that appear more than once. What fits best?
+    choices:
+      - '`GROUP BY email HAVING COUNT(*) > 1`'
+      - '`ROW_NUMBER()` and a `DELETE`'
+      - '`SELECT DISTINCT email`'
+    answer: 0
+    explanation: '`GROUP BY` with `HAVING COUNT(*) > 1` returns exactly these emails. `DISTINCT` shows every email once and doesn''t tell you which ones appear more often.'
 deck:
-- level: core
-  question: How do you delete duplicate rows but keep one?
-  weak: Delete the rows that have the same value.
-  s15: "Number the rows in each duplicate group with `ROW_NUMBER() OVER (PARTITION BY col ORDER BY id)`, then delete the rows numbered above 1."
-  s45: |-
-    First find the groups with `GROUP BY col HAVING COUNT(*) > 1`. To delete, number the rows within each value of `col`, ordered by the row you prefer to keep, such as the lowest id. Delete the rows whose number is above 1. Window results can't be used in `WHERE`, so the numbering sits in a subquery. Run the inner `SELECT` first, and do the delete in a transaction.
-  followup:
-    question: How do you stop duplicates coming back?
-    answer: Add a `UNIQUE` constraint on the column. The database then refuses a second row with the same value.
-- level: tradeoff
-  question: Why not just use SELECT DISTINCT to remove duplicates?
-  weak: DISTINCT is slow.
-  s15: "`DISTINCT` only hides repeated rows in one query's result. It does not delete the extra rows in the table, so the duplicates stay in your data."
-  s45: |-
-    `SELECT DISTINCT` removes repeated rows from a result, but the table still holds every copy. Other queries, joins and counts still see them. It also compares whole rows, so two rows with the same email but different ids are not duplicates to `DISTINCT`. Deleting the copies and adding a `UNIQUE` constraint fixes the data itself.
-  followup:
-    question: When is DISTINCT the right tool?
-    answer: When you only need a unique list for one report and you do not want to change the stored data.
-
+  - level: core
+    question: How do you delete duplicate rows but keep one?
+    weak: Delete the rows that have the same value.
+    s15: Number the rows in each duplicate group with `ROW_NUMBER() OVER (PARTITION BY col ORDER BY id)`, then delete the rows numbered above 1.
+    s45: First find the groups with `GROUP BY col HAVING COUNT(*) > 1`. To delete, number the rows within each value of `col`, ordered by the row you prefer to keep, such as the lowest id. Delete the rows whose number is above 1. Window results can't be used in `WHERE`, so the numbering sits in a subquery. Run the inner `SELECT` first, and do the delete in a transaction.
+    followup:
+      question: How do you stop duplicates coming back?
+      answer: Add a `UNIQUE` constraint on the column. The database then refuses a second row with the same value.
+  - level: tradeoff
+    question: Why not just use SELECT DISTINCT to remove duplicates?
+    weak: DISTINCT is slow.
+    s15: '`DISTINCT` only hides repeated rows in one query''s result. It does not delete the extra rows in the table, so the duplicates stay in your data.'
+    s45: '`SELECT DISTINCT` removes repeated rows from a result, but the table still holds every copy. Other queries, joins and counts still see them. It also compares whole rows, so two rows with the same email but different ids are not duplicates to `DISTINCT`. Deleting the copies and adding a `UNIQUE` constraint fixes the data itself.'
+    followup:
+      question: When is DISTINCT the right tool?
+      answer: When you only need a unique list for one report and you do not want to change the stored data.
 resources:
-- title: 'PostgreSQL docs, "DELETE" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/sql-delete.html
-  kind: docs
-  level: builder
-  minutes: 10
-- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/tutorial-window.html
-  kind: docs
-  level: builder
-  minutes: 8
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "DELETE" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/sql-delete.html
+    kind: docs
+    level: builder
+    minutes: 10
+  - title: PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/tutorial-window.html
+    kind: docs
+    level: builder
+    minutes: 8
 format: v3.1
 worked_scenario:
   domain: user accounts
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example: an import loaded `a@example.com` three times and `b@example.com` twice.
+      The example from above: after an import, `a@example.com` is in three rows and `b@example.com` in two.
 
-      The program finds the copies, sees `UNIQUE` refused, keeps the lowest id per email and then adds the rule.
-  goal: "Find duplicate emails, delete every copy but the first, then add the UNIQUE rule."
+      The program finds the duplicates and tries to add the rule `UNIQUE`, which fails. Then it deletes the additional rows and adds the rule.
+  goal: Find duplicate emails, keep only the first row of each one, and then add the UNIQUE rule.
   code: |-
     import sqlite3
 
@@ -213,29 +232,32 @@ worked_scenario:
         db.execute(UNIQUE)
         return [[list(r) for r in dupes], refused, kept]
   walkthrough:
-  - line: 17
-    note: "GROUP BY with HAVING finds the copies: `a@example.com` 3 times and `b@example.com` 2 times."
-  - line: 21
-    note: "Creating the UNIQUE index is refused while copies exist, and SQLite's error names the column."
-  - line: 24
-    note: "ROW_NUMBER numbers each email's rows by id, so the first copy is 1. The window sits in a subquery, and rows above 1 are deleted: ids 3, 5 and 6."
-  - line: 28
-    note: "Ids 1, 2 and 4 are left, one per email."
-  - line: 30
-    note: "With the copies gone, the UNIQUE index is accepted, so a later import can't add them again."
+    - line: 17
+      note: 'GROUP BY with HAVING finds the duplicates: a@example.com 3 times and b@example.com 2 times.'
+    - line: 21
+      note: The rule UNIQUE is refused as long as there are duplicates. The error message names the column.
+    - line: 24
+      note: In each email, the lowest id gets 1. The subquery is needed for the filter. The ids 3, 5 and 6 are deleted.
+    - line: 28
+      note: The ids 1, 2 and 4 are left, one for each email.
+    - line: 30
+      note: Now the rule is accepted. A new import can't add the same email again.
 practice_scenario:
   domain: newsletter sign-ups
   story:
     label: illustrative
-    text: |-
-      A newsletter form saved some people twice, sometimes with different capital letters, such as `Ana@Example.com` and `ana@example.com`. The newsletter team counts those as one person.
+    text: 'Some people are in the list of a newsletter twice, because they wrote their email with other letters: `Ana@Example.com` and `ana@example.com`. The team wants to count them as one person.'
   task: |-
-    Fix the SQL in `dedupe(signups)`. Each sign-up is `[id, email]`, and ids are unique.
+    Correct the SQL in `dedupe(signups)`. Each entry is `[id, email]`, and every id is different.
 
-    Treat two emails as the same when they match after converting to lower case. The addresses use only plain ASCII letters, because SQLite's built-in `lower()` changes ASCII letters only. Keep the sign-up with the lowest id for each email, delete the rest, and return the ids that are left, in ascending order.
+    - Two emails are equal if they are the same in small letters. All emails contain only normal English letters, because `lower()` in SQLite changes only these.
+    - For each email, keep the row with the lowest id and delete the others.
+
+    Return the ids that are left, in ascending order.
   function:
     name: dedupe
-    params: [signups]
+    params:
+      - signups
   starter: |-
     import sqlite3
 
@@ -250,21 +272,43 @@ practice_scenario:
         sql = "SELECT id FROM signups ORDER BY id"
         return [row[0] for row in db.execute(sql)]
   tests:
-  - name: "exact copies keep the lowest id"
-    args: [[[4, "ana@example.com"], [2, "ana@example.com"], [7, "bo@example.com"]]]
-    expected: [2, 7]
-  - name: "capital letters still match"
-    args: [[[1, "Ana@Example.com"], [2, "ana@example.com"], [3, "ANA@EXAMPLE.COM"]]]
-    expected: [1]
-  - name: "no copies at all"
-    args: [[[1, "a@example.com"], [2, "b@example.com"]]]
-    expected: [1, 2]
-  - name: "no sign-ups"
-    args: [[]]
-    expected: []
+    - name: exact copies keep the lowest id
+      args:
+        - - - 4
+            - ana@example.com
+          - - 2
+            - ana@example.com
+          - - 7
+            - bo@example.com
+      expected:
+        - 2
+        - 7
+    - name: capital letters still match
+      args:
+        - - - 1
+            - Ana@Example.com
+          - - 2
+            - ana@example.com
+          - - 3
+            - ANA@EXAMPLE.COM
+      expected:
+        - 1
+    - name: no copies at all
+      args:
+        - - - 1
+            - a@example.com
+          - - 2
+            - b@example.com
+      expected:
+        - 1
+        - 2
+    - name: no sign-ups
+      args:
+        - []
+      expected: []
   hints:
-  - "PARTITION BY puts rows in one group only when the values are exactly equal, letter case included."
-  - "Partition by `lower(email)` so rows that differ only in case land in one group."
+    - PARTITION BY puts rows into the same group only if the values are exactly equal. So `Ana` and `ana` are different.
+    - Use `PARTITION BY lower(email)`. Then emails that differ only in capital letters are in the same group.
   solution: |-
     import sqlite3
 

@@ -4,31 +4,34 @@ citadel_id: sql_dbms
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: After a burst of writes, a store holds a memtable and several immutable tables. A
-    read must return the newest value for a key, including when it was deleted, and the team wants to
-    know how many tables each read had to open.
-  brute_force: Merge every table into one before each read. It returns the right value but throws away
-    the point of keeping tables separate, and it costs a full merge per read.
+  problem_it_solves: "An **LSM tree** never changes a file on the disk. New values are first collected in memory (**memtable**) and later written as a new file. So the same key can be in several files. A read must find the newest value, and you want to know how many files it must check for this."
+  brute_force: "Combine all files into one before each read. The result is correct, but this is a lot of work for each single read."
   brute_force_complexity: O(N) per read for N stored entries.
-  key_insight: Check the memtable first, then the tables from newest to oldest, and stop at the first
-    one that mentions the key. A deletion marker found first means not found. A key that was never written
-    has to be looked for in every table.
+  key_insight: |-
+    Look in the memtable first, then in the newest file, and then in the older ones. Stop at the first place that contains the key.
+
+    A deleted key is stored with the value `None` (**tombstone**). If you find it, you must also stop. If not, you would find an older value that is no longer valid.
   real_world: This is the read path of LSM-tree stores such as Cassandra and RocksDB, which add bloom
     filters to skip tables.
 statement:
   clean: |
-    Simulate a small log-structured store: `replay_lsm(ops: list, memtable_limit: int) -> list`.
+    Simulate a small LSM tree. Write `replay_lsm(ops, memtable_limit)`.
 
-    The store has a **memtable** (a dictionary in memory) and a list of **tables** on disk, newest first. Process `ops` in order. Each op is one of:
-    - `["put", key, value]`: set the key in the memtable;
-    - `["delete", key]`: set the key to a deletion marker (`None`) in the memtable;
-    - `["get", key]`: look the key up.
+    There is a **memtable** (a dictionary in memory) and a list of files, the newest one first. In this task, a file is called a table. Process the actions in `ops` in their order:
 
-    After every `put` or `delete`, if the memtable holds `memtable_limit` or more distinct keys, copy it to the front of the table list as a new table and start an empty memtable.
+    - `["put", key, value]`: store the value in the memtable.
+    - `["delete", key]`: store `None` for this key in the memtable.
+    - `["get", key]`: look for the key.
 
-    A `get` looks in the memtable first (this costs 0 tables), then in the tables from newest to oldest, counting each table it opens. It stops at the first place that holds the key. A deletion marker means the key is not found.
+    **After each put or delete:** if the memtable contains at least `memtable_limit` different keys, put a copy of it at the front of the list as a new table. Then the memtable is empty again.
 
-    Return a list with one `[value, tables_checked]` pair per `get`, where `value` is `null` if the key is not found.
+    **For each get:**
+
+    - First look in the memtable. This counts as 0 tables.
+    - Then look in the tables, from the newest to the oldest one. Count each table that you check.
+    - Stop at the first place that contains the key. If its value is `None`, the key was deleted.
+
+    Return a list with `[value, tables_checked]` for each get. If the key was deleted or doesn't exist, the value is `None`.
   oa_story: |
     **Storage team ticket: read path audit**
 
@@ -41,8 +44,7 @@ statement:
   - input: ops = [['put','a',1],['put','b',2],['put','c',3],['put','b',20],['delete','a'],['put','d',4],['get','b'],['get','c'],['get','a'],['get','z']],
       memtable_limit = 3
     output: '[[20, 1], [3, 2], [None, 1], [None, 2]]'
-    explanation: Two flushes make two tables. b is in the newest, c only in the oldest, a is a deletion
-      marker in the newest, and z is in neither.
+    explanation: "After c = 3 and after d = 4, the memtable is full, so there are two tables. b is in the newest one, and c is only in the older one. a was deleted, and this is in the newest one. z isn't in any table, so both are checked."
   constraints:
   - 0 <= len(ops) <= 1,000
   - memtable_limit >= 1
@@ -200,10 +202,9 @@ tests:
     - 0
 visualize_test: 0
 hints:
-- A put of a key that is already in the memtable does not add a new distinct key.
-- Keep the memtable and the table list as separate variables. A flush empties the memtable and puts the
-  new table first.
-- Inside a get, count a table before you check whether it holds the key.
+  - "If you change a key that is already in the memtable, the number of different keys stays the same."
+  - "You need a dictionary for the memtable and a list for the tables. A new table goes to the front: `tables.insert(0, dict(memtable))`."
+  - "For a get, add 1 to the counter before you look into the table. Check with `if key in table`, and not if the value is `None`, because `None` means that the key was deleted."
 solution:
   code: |
     class Solution:
@@ -231,10 +232,18 @@ solution:
                         tables.insert(0, dict(memtable))
                         memtable = {}
             return answers
-  explanation: Writes go to the memtable, and a flush copies it to the front of the table list. A get
-    checks the memtable at no cost, then walks the tables newest first, counting each one it opens, and
-    stops at the first mention of the key. A stored `None` is a deletion marker, so it is returned as
-    not found.
+  explanation: |
+    For the example with the limit 3:
+
+    - After a, b and c, the memtable is full: table {a: 1, b: 2, c: 3}.
+    - After b = 20, delete a and d = 4, it is full again: table {b: 20, a: None, d: 4}. This one is newer.
+
+    The reads:
+
+    - b: 20, found in the first table.
+    - c: 3, found in the second table.
+    - a: `None`, found in the first table, so it was deleted.
+    - z: `None` after both tables, because it doesn't exist.
   time: O(T) per get for T tables
   space: O(N) for N stored entries
 pitch_script: |

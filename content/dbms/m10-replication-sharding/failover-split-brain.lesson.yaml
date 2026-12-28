@@ -1,187 +1,214 @@
 id: dbms-m10-failover-split-brain
 track: dbms
 module: dbms-m10
-title: "Failover, lost commits, and stopping split brain"
-summary: Promoting an async standby recovers availability, yet drops unshipped commits beyond its log position and risks split brain if the old primary resumes. Fencing tokens let storage reject stale leaders.
+title: 'Failover: when the primary fails'
+summary: If the primary fails, a replica takes over. The last changes can be lost, and if the old primary comes back, there must not be two of them.
 tier: B
 level: builder
 fast_track: false
 position: 2
 minutes: 7
-prereqs: [dbms-m10-replication-lag-guarantees]
-see_also: [backend-m8-locks-leases-fencing]
-as_of: "2026-12"
+prereqs:
+  - dbms-m10-replication-lag-guarantees
+see_also:
+  - backend-m8-locks-leases-fencing
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Failover" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby-failover.html
-- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/high-availability.html
-- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby.html
-- title: 'PostgreSQL docs, "pg_rewind" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/app-pgrewind.html
-- title: 'Patroni docs, "Patroni: A Template for PostgreSQL HA with ZooKeeper, etcd or Consul" (read 17 Dec 2026)'
-  url: https://patroni.readthedocs.io/en/latest/
-
-question: "Your primary freezes in a garbage-collection pause, a monitor promotes a standby with pg_promote(), and five minutes later the old primary wakes up and accepts writes. Why does split brain happen, and what stops it?"
-
+  - title: PostgreSQL docs, "Failover" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby-failover.html
+  - title: PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/high-availability.html
+  - title: PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby.html
+  - title: PostgreSQL docs, "pg_rewind" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/app-pgrewind.html
+  - title: 'Patroni docs, "Patroni: A Template for PostgreSQL HA with ZooKeeper, etcd or Consul" (read 17 Dec 2026)'
+    url: https://patroni.readthedocs.io/en/latest/
+question: The primary doesn't answer anymore, so a replica takes over. Five minutes later, the old primary is back and also accepts writes. What can go wrong, and how can you prevent it?
 idea:
   text: |-
-    Promoting a standby takes one call (`SELECT pg_promote()` or `pg_ctl promote`), switching it to accept writes on a new timeline. Two hazards strike during failover.
+    If the primary fails, a replica becomes the new primary. This is called **failover**.
 
-    First, async standbys drop recent writes past `applied_lsn`. Second, an old primary can wake up unaware of failover. That creates **split brain**, where two leaders accept writes at once.
+    In PostgreSQL, you do this with `pg_promote()`. There are two dangers:
 
-    Storage stops split brain with an increasing **epoch token** (`current_epoch`) issued on failover. Shared storage rejects any write carrying a smaller token. On recovery, the old primary rewinds divergent WAL via `pg_rewind`.
+    - **Lost changes:** with asynchronous replication, the replica is maybe a little behind. Everything after its position is lost.
+    - **Split brain:** the old primary was only frozen and doesn't know that there is a new one. Now two servers accept writes, and their data becomes different.
+
+    Against split brain, you use **fencing**: each new primary gets a higher number, the **epoch**. It sends this number with every write. The storage remembers the highest number and refuses all writes with a smaller one.
   figure:
     kind: flow
-    alt: "Old Leader (epoch 1) pauses after WAL 104, Standby promotes at epoch 2 (applied 102), commits 103 and 104 are lost, and old leader resuming with token 1 is rejected by storage."
-    caption: "Leader pause, standby promotion to epoch 2, and storage rejecting stale epoch 1 writes."
+    alt: Old Leader (epoch 1) pauses after WAL 104, Standby promotes at epoch 2 (applied 102), commits 103 and 104 are lost, and old leader resuming with token 1 is rejected by storage.
+    caption: The old primary still sends the number 1. The storage already knows 2 and refuses the write.
     motion: dot
     nodes:
-    - {id: p1, label: "Old Leader (ep 1)", sub: "WAL 104 -> pauses"}
-    - {id: p2, label: "Standby promotes", sub: "epoch 2 @ LSN 102", accent: true}
-    - {id: zmb, label: "Old Leader resumes", sub: "sends token 1"}
-    - {id: st, label: "Storage Guard", sub: "1 < 2 -> rejected"}
+      - id: p1
+        label: Old primary (1)
+        sub: at 104, then frozen
+      - id: p2
+        label: New primary (2)
+        sub: takes over at 102
+        accent: true
+      - id: zmb
+        label: Old one is back
+        sub: still sends 1
+      - id: st
+        label: Storage
+        sub: '1 < 2: refused'
     edges:
-    - {from: p1, to: p2, label: failover timeout}
-    - {from: p2, to: zmb, label: partition heals}
-    - {from: zmb, to: st, label: write blocked}
-
+      - from: p1
+        to: p2
+        label: failover
+      - from: p2
+        to: zmb
+        label: minutes later
+      - from: zmb
+        to: st
+        label: write
 analogy:
   text: |-
-    Imagine the head library losing power while a branch stops at log entry 102. Staff crown that branch as the new head desk (`epoch 2`). Entries 103 and 104 are lost.
+    The head of a library disappears, so somebody else takes over and gets a badge with the number 2. Suddenly, the first person is back and wants to continue, with the badge number 1.
 
-    Later, the old head librarian wakes up stamping slips with Badge 1. Storage refuses Badge 1 right away because Badge 2 already won.
-  breaks: Paper badges can be forged or misread if desks lose sync. Database storage enforces monotonic integer epoch comparisons atomically with every disk write or consensus log append.
-
+    The storekeeper has already seen number 2. So they don't accept orders with number 1 anymore.
+  breaks: A storekeeper can make a mistake or can be persuaded. The storage compares the numbers at every write, without an exception.
 example:
   text: |-
-    Suppose the old primary committed `tx-1` (LSN 101), `tx-2` (LSN 102), `tx-3` (LSN 103), and `tx-4` (LSN 104) before crashing. The promoted standby had only replayed through LSN `102`, moving leadership to `epoch = 2`.
+    The old primary has saved four changes: 101, 102, 103 and 104. Then it freezes. The replica has only reached 102.
 
-    Entries `103` and `104` (`2` commits) are lost from async failover. Any late zombie write arriving with `fence_token = 1` fails because `1 < 2`.
+    - The replica takes over and gets the epoch 2.
+    - The changes 103 and 104 are missing on it. So 104 - 102 = 2 changes are lost.
+    - Later, the old primary sends a write with the epoch 1. The storage compares: 1 < 2, so it refuses the write.
   figure:
     kind: table
-    alt: "Failover failure modes and defenses: async lag loses unshipped commits (pick freshest standby or sync commit); split brain from old primary causes silent forks (fencing token + STONITH); timeline conflict blocks old primary rejoin (pg_rewind)."
-    caption: "Common failover failure modes and how clusters guard against each."
+    alt: 'Failover failure modes and defenses: async lag loses unshipped commits (pick freshest standby or sync commit); split brain from old primary causes silent forks (fencing token + STONITH); timeline conflict blocks old primary rejoin (pg_rewind).'
+    caption: Three dangers and what helps against each.
     tables:
-    - title: "failover hazards"
-      columns: [hazard, symptom, defense]
-      highlight: [defense]
-      rows:
-      - cells: ["stale standby promoted", "lsn > applied_lsn vanishes", "pick highest LSN or synchronous standby"]
-      - cells: ["zombie old primary", "split brain forks keys", "monotonic fencing token + lease kill"]
-      - cells: ["old primary restarts", "divergent timeline conflict", "resync via pg_rewind or base backup"]
-
+      - title: dangers of a failover
+        columns:
+          - danger
+          - what happens
+          - what helps
+        highlight:
+          - what helps
+        rows:
+          - cells:
+              - The replica is behind
+              - the last changes are lost
+              - take the replica with the highest position, or use synchronous replication
+          - cells:
+              - The old primary writes again
+              - two servers have different data
+              - fencing with a higher number
+          - cells:
+              - The old primary should be used again
+              - it has changes that nobody else has
+              - pg_rewind, or a new copy
 visual:
-  intro: Primary commits at LSN `101` through `104` against a promoted async standby at `applied_lsn = 102`.
+  intro: The primary has saved the changes 101 to 104, and the replica has reached 102. How many changes are lost?
   figure:
     kind: bars
-    alt: "Failover log counts: 4 total commits on old leader, 2 safely replicated up to LSN 102, and 2 unreplicated commits lost (LSN 103 and 104)."
-    caption: "Two commits above applied_lsn 102 are lost if an async follower is promoted."
+    alt: 'Failover log counts: 4 total commits on old leader, 2 safely replicated up to LSN 102, and 2 unreplicated commits lost (LSN 103 and 104).'
+    caption: 4 changes were saved, and 2 have arrived at the replica. So 4 - 2 = 2 are lost.
     unit: plain
     bars:
-    - {label: "Leader commits", value: 4}
-    - {label: "Follower applied", value: 2}
-    - {label: "Lost on failover", value: 2}
+      - label: Saved on primary
+        value: 4
+      - label: Arrived at replica
+        value: 2
+      - label: Lost
+        value: 2
   predict:
-  - prompt: "An async primary crashes after flushing LSNs 10, 11, 12, and 13 locally. Its standby had replayed up to LSN 11 when `pg_promote()` finishes. How many committed transactions did async failover drop?"
-    choices:
-    - "0 transactions"
-    - "2 transactions (LSN 12 and LSN 13)"
-    - "4 transactions"
-    answer: 1
-    reveal: "Every entry strictly above `applied_lsn` (`12` and `13`) was never replayed on the standby before promotion, so `2` commits are missing on the new timeline."
-
+    - prompt: The primary has saved 10, 11, 12 and 13 and then fails. The replica has reached 11 and takes over. How many changes are lost?
+      choices:
+        - '0'
+        - 2 (12 and 13)
+        - '4'
+      answer: 1
+      reveal: 'Everything after the position of the replica is missing: 12 and 13. So 2 changes are lost.'
 real_life:
   use: |-
-    Before failover, pick the standby with the highest replay LSN. For zero data loss, add synchronous standbys. Always pair failover with **fencing** so an old primary stays blocked.
+    - Choose the replica with the highest position in the log.
+    - If no change may be lost, use synchronous replication.
+    - Always use fencing or switch the old primary off safely.
+    - Don't let the old primary continue directly. `pg_rewind` changes it back to the state of the new one, or you make a new copy.
 
-    Never rejoin a crashed primary straight into traffic. Rewind its divergent WAL via `pg_rewind`, or rebuild from a fresh backup.
+    PostgreSQL doesn't do an automatic failover itself. Many teams use a program such as Patroni for this.
   story:
     label: illustrative
     text: |-
-      In an illustrative payment ledger outage, an automation script promoted a secondary database when a network blip hid the primary. Because no fencing blocked the old primary, traffic split across both servers for three minutes before alerts fired.
+      Because of a short problem in the network, a program thought that the primary had failed. It made a replica the new primary, but the old one was still running. For three minutes, both accepted payments.
 
-      Moving cluster locks into a consensus service that incremented epoch tokens blocked zombie writes cleanly and prevented future split-brain forks.
-
-engineer_note: "Real-world note: PostgreSQL itself does not perform automatic failover or epoch fencing alone; production clusters rely on external HA orchestrators (such as Patroni backed by etcd) plus OS-level fencing and `pg_rewind` on timeline divergence."
-
+      Now each new primary gets a higher number, and writes with an old number are refused.
+engineer_note: In a failover, the last changes can be lost with asynchronous replication. Use fencing with a higher number for each new primary, so that the old one can't write anymore.
 checks:
-- prompt: "During a short network partition, a monitor promotes Replica B (`epoch = 2`). Node A recovers, still thinking it leads (`epoch = 1`), and sends a write to storage. Why can Node A still corrupt data if timeouts alone were used without fencing?"
-  choices:
-  - "Because Node A froze or stayed partitioned past its lease window without realizing it fell behind epoch 2"
-  - "Because `pg_promote()` deletes storage indexes"
-  - "Because fencing tokens expire before `epoch` increments"
-  answer: 0
-  explanation: "A partitioned or GC-paused leader cannot detect its expired lease locally; only storage rejecting tokens below the current epoch blocks zombie writes."
-- prompt: "What happens if an administrator runs `pg_promote()` while the old primary stays reachable without fencing, and both nodes accept conflicting inserts on the same IDs?"
-  choices:
-  - "Rejoining later repairs all lost keys with zero conflicts"
-  - "Split brain forks divergent data that requires manual cleanup before the old node can rejoin"
-  - "PostgreSQL merges conflicting timelines automatically on restart"
-  answer: 1
-  explanation: "Two active primaries diverge onto separate WAL timelines, losing unique invariants and forcing `pg_rewind` or manual reconciliation."
-
+  - prompt: Because of a network problem, replica B takes over with the epoch 2. Then server A is back and still thinks that it is the primary (epoch 1). Why isn't it enough that A should stop after a certain time?
+    choices:
+      - A was maybe frozen and doesn't know that its time is over
+      - '`pg_promote()` deletes the indexes'
+      - The numbers expire before the epoch is increased
+    answer: 0
+    explanation: If A was frozen, it doesn't notice that the time is over, and it continues with its write. Only the storage can stop it, by comparing the numbers.
+  - prompt: Somebody runs `pg_promote()` while the old primary is still running, and there is no fencing. Both save different rows with the same ids. What happens?
+    choices:
+      - When they are connected again, everything is repaired automatically
+      - 'Split brain: the data is different, and somebody must repair it by hand'
+      - PostgreSQL puts the changes together at the next start
+    answer: 1
+    explanation: Now there are two databases with different data. PostgreSQL can't put them together. Somebody must decide which rows are correct, and reset the old server.
 deck:
-- level: core
-  question: What is split brain during database failover, and how do fencing tokens stop it?
-  weak: Split brain happens when failover fails and the standby crashes.
-  s15: "Split brain happens when both an old paused primary and a newly promoted standby accept writes. Incrementing an epoch token checked at storage blocks stale leaders."
-  s45: |-
-    During a network partition or long garbage-collection pause, an automated monitor promotes a healthy standby to be the new primary. If the old primary resumes thinking it still leads, clients split across two primaries and corrupt state. Raising a monotonic fencing token on every failover lets shared storage refuse any write tagged with an older token.
-  followup:
-    question: Can checking a local clock on the old primary prevent split brain?
-    answer: No, clock skew and process pauses mean a node's wall clock can appear valid after failover already passed leadership onward.
-- level: why
-  question: Why does promoting an async standby lose confirmed transactions, even if the primary flushed them to disk?
-  weak: Because promotion wipes the standby WAL folder on startup.
-  s15: "With async replication, commits confirm before shipping to replicas, so any WAL entries past the standby's applied LSN are missing when the old primary dies."
-  s45: |-
-    In asynchronous replication, the primary reports `COMMIT` right after flushing its own local WAL disk buffer. If the primary fails before streaming LSN 103 and 104 over TCP, the standby at LSN 102 never received them. When `pg_promote()` opens a new timeline at LSN 102, those unshipped transactions vanish or diverge if the old disk returns later.
-  followup:
-    question: How can PostgreSQL avoid losing that transaction window during failover?
-    answer: Configure `synchronous_standby_names` with `synchronous_commit = on` or `remote_apply` so at least one standby flushes the WAL before commit returns.
-- level: tradeoff
-  question: What is the trade-off between aggressive fast failover timeouts vs conservative slower timeouts?
-  weak: Short failover timeouts always improve availability with zero downsides.
-  s15: "Short timeouts recover real crashes faster, yet risk false failovers and split-brain churn during brief CPU stalls or network jitter."
-  s45: |-
-    Lowering health-check deadlines cuts downtime when hardware genuinely fails. However, tight deadlines trigger unnecessary promotions whenever the primary hits brief GC pauses, disk stalls, or asymmetric packet drops. Production teams pair moderate timeouts with quorum consensus and strict fencing before cutting traffic over.
-  followup:
-    question: What happens to the old PostgreSQL primary after a clean failover?
-    answer: It cannot stream from the new primary without rewinding divergent local WAL segments via `pg_rewind` or rebuilding from a fresh base backup.
-
+  - level: core
+    question: What is split brain during database failover, and how do fencing tokens stop it?
+    weak: Split brain happens when failover fails and the standby crashes.
+    s15: Split brain happens when both an old paused primary and a newly promoted standby accept writes. Incrementing an epoch token checked at storage blocks stale leaders.
+    s45: During a network partition or long garbage-collection pause, an automated monitor promotes a healthy standby to be the new primary. If the old primary resumes thinking it still leads, clients split across two primaries and corrupt state. Raising a monotonic fencing token on every failover lets shared storage refuse any write tagged with an older token.
+    followup:
+      question: Can checking a local clock on the old primary prevent split brain?
+      answer: No, clock skew and process pauses mean a node's wall clock can appear valid after failover already passed leadership onward.
+  - level: why
+    question: Why does promoting an async standby lose confirmed transactions, even if the primary flushed them to disk?
+    weak: Because promotion wipes the standby WAL folder on startup.
+    s15: With async replication, commits confirm before shipping to replicas, so any WAL entries past the standby's applied LSN are missing when the old primary dies.
+    s45: In asynchronous replication, the primary reports `COMMIT` right after flushing its own local WAL disk buffer. If the primary fails before streaming LSN 103 and 104 over TCP, the standby at LSN 102 never received them. When `pg_promote()` opens a new timeline at LSN 102, those unshipped transactions vanish or diverge if the old disk returns later.
+    followup:
+      question: How can PostgreSQL avoid losing that transaction window during failover?
+      answer: Configure `synchronous_standby_names` with `synchronous_commit = on` or `remote_apply` so at least one standby flushes the WAL before commit returns.
+  - level: tradeoff
+    question: What is the trade-off between aggressive fast failover timeouts vs conservative slower timeouts?
+    weak: Short failover timeouts always improve availability with zero downsides.
+    s15: Short timeouts recover real crashes faster, yet risk false failovers and split-brain churn during brief CPU stalls or network jitter.
+    s45: Lowering health-check deadlines cuts downtime when hardware genuinely fails. However, tight deadlines trigger unnecessary promotions whenever the primary hits brief GC pauses, disk stalls, or asymmetric packet drops. Production teams pair moderate timeouts with quorum consensus and strict fencing before cutting traffic over.
+    followup:
+      question: What happens to the old PostgreSQL primary after a clean failover?
+      answer: It cannot stream from the new primary without rewinding divergent local WAL segments via `pg_rewind` or rebuilding from a fresh base backup.
 resources:
-- title: 'PostgreSQL docs, "Failover" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby-failover.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/high-availability.html
-  kind: docs
-  level: builder
-  minutes: 15
-
+  - title: PostgreSQL docs, "Failover" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby-failover.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/high-availability.html
+    kind: docs
+    level: builder
+    minutes: 15
 deeper:
-  summary: Book reading on distributed leadership and zombie pauses.
+  summary: A book for more details, and what pg_promote does and doesn't do.
   minutes: 2
   text: |-
-    Read *Designing Data-Intensive Applications* (2nd ed., Chapters 6 and 9) from your own copy for full coverage of failover hazards, fencing tokens, and process pauses.
+    You can read more about this in the book *Designing Data-Intensive Applications* (2nd edition, chapters 6 and 9).
 
-    Remember that `SELECT pg_promote()` changes a single standby locally; orchestrating consensus across nodes requires a separate coordination tier.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    `pg_promote()` only changes this one replica into a primary. It doesn't tell the other servers and doesn't stop the old primary. For this, you need an additional program.
 format: v3.1
 worked_scenario:
   domain: database failover
   story:
     label: illustrative
     text: |-
-      This is the lesson's outage. The old primary committed LSNs 101 to 104 and then froze. Standby s1 had replayed up to 102 and standby s2 up to 103.
+      The old primary has saved the changes 101 to 104 and then froze. Replica `s1` has reached 102, and `s2` has reached 103.
 
-      A monitor promotes one of them as epoch 2, and later the old primary wakes up and writes again. It's a small model of fencing, not PostgreSQL's code: PostgreSQL leaves fencing to the tools around it.
-  goal: "Count the commits each standby would lose, promote the freshest, and watch storage refuse the old primary's late write."
+      One of them takes over with the epoch 2. Later, the old primary is back and writes again.
+
+      The program is a small model. In PostgreSQL, additional programs do the fencing.
+  goal: Count the changes that would be lost with each replica, choose the better one, and see how the storage refuses the old primary.
   code: |-
     PRIMARY_LOG = [101, 102, 103, 104]  # old primary commits
     STANDBYS = {"s1": 102, "s2": 103}     # replayed up to
@@ -207,33 +234,37 @@ worked_scenario:
                    write(store, 1, "seat_7", "Chen")]
         return [stale, best, lost, results, store["seat_7"]]
   walkthrough:
-  - line: 6
-    note: "Anything the old primary committed past the standby's replay point never reached it, so promotion drops it."
-  - line: 9
-    note: "Storage remembers the highest token it has seen and refuses any write that carries a smaller one."
-  - line: 16
-    note: "Promoting s1, the lesson's standby at 102, would lose 103 and 104: 2 commits."
-  - line: 17
-    note: "Picking the standby with the highest replay LSN chooses s2, which loses only 104."
-  - line: 21
-    note: "The new primary writes with epoch 2, and storage now expects tokens of 2 or more."
-  - line: 22
-    note: "The old primary wakes up with token 1. Storage rejects it, so seat 7 stays Ben's and there is no split brain."
+    - line: 6
+      note: All changes after the position of the replica never arrived there, so they are lost.
+    - line: 9
+      note: The storage remembers the highest number and refuses every write with a smaller one.
+    - line: 16
+      note: With s1 at 102, the changes 103 and 104 would be lost.
+    - line: 17
+      note: s2 has the highest position, so it is the better choice. Only 104 is lost.
+    - line: 21
+      note: The new primary writes with the number 2. From now on, the storage accepts only 2 or more.
+    - line: 22
+      note: The old primary still writes with 1, so it is refused. Seat 7 still belongs to Ben.
 practice_scenario:
   domain: warehouse robots
   story:
     label: illustrative
     text: |-
-      A warehouse runs one leader that assigns shelves to robots. When the leader is replaced, the new one gets a higher token, and every write to the shelf table carries the writer's token.
+      In a warehouse, one program is the leader and decides which robot works at which shelf. If another program takes over, it gets a higher number. Each write contains the number of its sender.
 
-      The first version refused any write whose token wasn't larger than the last one. A leader's second write was turned away.
+      The first version accepted a write only if its number was larger than the last one. So the second write of the same leader was refused.
   task: |-
-    Write `apply_writes(writes)`. Each write is `[token, shelf, robot]`, in the order they arrive. Accept a write when its token is at least the highest token accepted so far, and reject it when the token is smaller.
+    Write `apply_writes(writes)`. Each write is `[token, shelf, robot]`, in the order in which they arrive.
 
-    Return `[shelves, rejected]`: a dict of the final robot on each shelf, and the list of rejected tokens in arrival order.
+    - If `token` is at least the highest number so far, accept the write.
+    - If it is smaller, refuse it.
+
+    Return `[shelves, rejected]`. `shelves` is a dictionary with the last robot for each shelf. `rejected` is the list of the refused numbers in their order.
   function:
     name: apply_writes
-    params: [writes]
+    params:
+      - writes
   starter: |-
     def apply_writes(writes):
         shelves, rejected = {}, []
@@ -246,24 +277,64 @@ practice_scenario:
             shelves[shelf] = robot
         return [shelves, rejected]
   tests:
-  - name: "one leader writes twice"
-    args: [[[1, "A1", "r1"], [1, "B2", "r2"]]]
-    expected: [{"A1": "r1", "B2": "r2"}, []]
-  - name: "a new leader takes over"
-    args: [[[1, "A1", "r1"], [2, "A1", "r3"]]]
-    expected: [{"A1": "r3"}, []]
-  - name: "the old leader's late write is refused"
-    args: [[[2, "A1", "r3"], [1, "A1", "r1"]]]
-    expected: [{"A1": "r3"}, [1]]
-  - name: "refusals are listed in order"
-    args: [[[3, "C3", "r5"], [1, "C3", "r1"], [2, "C3", "r2"]]]
-    expected: [{"C3": "r5"}, [1, 2]]
-  - name: "no writes"
-    args: [[]]
-    expected: [{}, []]
+    - name: one leader writes twice
+      args:
+        - - - 1
+            - A1
+            - r1
+          - - 1
+            - B2
+            - r2
+      expected:
+        - A1: r1
+          B2: r2
+        - []
+    - name: a new leader takes over
+      args:
+        - - - 1
+            - A1
+            - r1
+          - - 2
+            - A1
+            - r3
+      expected:
+        - A1: r3
+        - []
+    - name: the old leader's late write is refused
+      args:
+        - - - 2
+            - A1
+            - r3
+          - - 1
+            - A1
+            - r1
+      expected:
+        - A1: r3
+        - - 1
+    - name: refusals are listed in order
+      args:
+        - - - 3
+            - C3
+            - r5
+          - - 1
+            - C3
+            - r1
+          - - 2
+            - C3
+            - r2
+      expected:
+        - C3: r5
+        - - 1
+          - 2
+    - name: no writes
+      args:
+        - []
+      expected:
+        - {}
+        - []
   hints:
-  - "A write with the same token as the last one comes from the same leader, so it must go through."
-  - "Reject only when the token is smaller than the highest one accepted so far."
+    - A write with the same number comes from the same leader, so it must be accepted.
+    - Refuse a write only if its number is smaller than the highest accepted one.
   solution: |-
     def apply_writes(writes):
         shelves, rejected = {}, []

@@ -1,76 +1,90 @@
 id: dbms-m11-vector-and-fulltext-indexes
 track: dbms
 module: dbms-m11
-title: "Full-text and vector indexes: finding by words and by meaning"
-summary: A B-tree answers exact and range questions. An inverted index finds rows by the words they contain, and a vector index finds the nearest items by meaning, usually as an approximate search.
+title: Search by words and by meaning
+summary: A B-tree finds exact values. For words in a text, you need a full-text index, and for texts with a similar meaning, you need a vector index.
 tier: C
 level: advanced
 position: 6
 minutes: 3
-prereqs: [dbms-m5-index-types]
-see_also: [genai-m1-embeddings]
+prereqs:
+  - dbms-m5-index-types
+see_also:
+  - genai-m1-embeddings
 as_of: 2026-12
 sources:
-- title: PostgreSQL docs, "GIN Indexes" (read 18 Dec 2026)
-  url: https://www.postgresql.org/docs/current/gin.html
-- title: pgvector README (read 18 Dec 2026)
-  url: https://github.com/pgvector/pgvector
-
+  - title: PostgreSQL docs, "GIN Indexes" (read 18 Dec 2026)
+    url: https://www.postgresql.org/docs/current/gin.html
+  - title: pgvector README (read 18 Dec 2026)
+    url: https://github.com/pgvector/pgvector
 reference:
-  intro: Each index type exists for one kind of question. Match the question to the index before you add it.
+  intro: |-
+    A B-tree is good for `=`, `<` and `>`. But it doesn't help if you look for a word in the middle of a text, or for texts with a similar meaning. For this, there are other indexes:
+
+    - **Inverted index:** it stores for each word in which rows it is. This is used for full-text search.
+    - **Vector index:** each text is changed into a list of numbers, an **embedding**. Texts with a similar meaning have similar numbers. The index finds the closest ones.
+
+    To be fast, a vector index doesn't compare everything. So it can miss some results. The share of the correct results that it finds is called **recall**.
   table:
-    columns: [Question, Index idea, Example in PostgreSQL, Exact answer]
+    columns:
+      - Question
+      - Index
+      - In PostgreSQL
+      - Exact
     rows:
-    - ["Equal to, or between", "B-tree: sorted keys", "`CREATE INDEX` default", "Yes"]
-    - ["Contains these words", "Inverted index: word to the list of rows", "GIN on a `tsvector`", "Yes, for the words"]
-    - ["Most similar to this", "Vector index: nearest neighbours of an embedding", "pgvector HNSW or IVFFlat", "No, the index is approximate"]
-
-engineer_note: 'Say "full-text search uses an inverted index from word to rows, vector search finds nearest embeddings and an approximate index trades some recall for speed, so I measure recall before I trust it."'
-
+      - - Equal, larger or smaller
+        - B-tree with sorted values
+        - '`CREATE INDEX`'
+        - 'Yes'
+      - - Contains these words
+        - 'Inverted index: word and its rows'
+        - GIN on a `tsvector`
+        - Yes, for these words
+      - - Has a similar meaning
+        - 'Vector index: the closest embeddings'
+        - pgvector with HNSW or IVFFlat
+        - No, it can miss some results
+engineer_note: Use a full-text index for words and a vector index for meaning. A vector index is fast but not exact, so measure the recall before you use it.
 checks:
-- prompt: "pgvector has no index on a table. A nearest-neighbour query returns which results?"
-  choices:
-  - "Exact nearest neighbours, by scanning all rows, which is slow on a big table"
-  - "Approximate neighbours"
-  - "No results"
-  answer: 0
-  explanation: Vector search sounds always approximate. Without an index pgvector compares every row and is exact. Adding an approximate index trades recall for speed and can change results.
-- prompt: "Why is a GIN index slow to update when you insert one document?"
-  choices:
-  - "One row holds many words, and each word needs its own index entry"
-  - "GIN locks the table"
-  - "It is not slow"
-  answer: 0
-  explanation: An inverted index is keyed by words, so one new row adds many entries. PostgreSQL softens this with a pending list that postpones part of the work.
-
+  - prompt: A table uses pgvector but has no index. You look for the closest embeddings. What do you get?
+    choices:
+      - The exact closest ones, but it is slow, because all rows are compared
+      - Only approximately the closest ones
+      - No result
+    answer: 0
+    explanation: Without an index, pgvector compares your vector with every row. This is exact but slow for a large table. With an index, it is fast but can miss some results.
+  - prompt: Why does adding a long text to a table with a GIN index take longer?
+    choices:
+      - One text has many words, and each one needs an entry in the index
+      - GIN locks the whole table
+      - It doesn't take longer
+    answer: 0
+    explanation: The index has an entry for each word. So one text with 200 different words leads to 200 changes in the index. PostgreSQL can collect some of this work and do it later.
 deck:
-- level: core
-  question: How does full-text search find rows by word?
-  weak: It scans every row for the word.
-  s15: "An inverted index maps each word to the rows that contain it, so a word lookup is a key lookup."
-  s45: |-
-    Text is split into words (lexemes). The index stores each word with the list of rows that hold it. A search for several words reads those lists and intersects them. PostgreSQL does this with a GIN index on a `tsvector`.
-  followup:
-    question: What does an insert cost?
-    answer: One entry per word in the new row, which is why GIN updates can be slow.
-- level: tradeoff
-  question: What do you give up with an approximate vector index?
-  weak: Nothing, it is just faster.
-  s15: "Some recall. The index can miss a true nearest neighbour in return for speed."
-  s45: |-
-    An exact search compares the query with every vector, which is perfect but slow at scale. Approximate indexes such as HNSW and IVFFlat search a small part of the data and may miss the true nearest items. You pick settings that balance recall and speed, and you measure recall on your own data.
-  followup:
-    question: How do you check it is good enough?
-    answer: Compare its results with an exact search on a sample of queries and count how many true neighbours it found.
-
+  - level: core
+    question: How does full-text search find rows by word?
+    weak: It scans every row for the word.
+    s15: An inverted index maps each word to the rows that contain it, so a word lookup is a key lookup.
+    s45: Text is split into words (lexemes). The index stores each word with the list of rows that hold it. A search for several words reads those lists and intersects them. PostgreSQL does this with a GIN index on a `tsvector`.
+    followup:
+      question: What does an insert cost?
+      answer: One entry per word in the new row, which is why GIN updates can be slow.
+  - level: tradeoff
+    question: What do you give up with an approximate vector index?
+    weak: Nothing, it is just faster.
+    s15: Some recall. The index can miss a true nearest neighbour in return for speed.
+    s45: An exact search compares the query with every vector, which is perfect but slow at scale. Approximate indexes such as HNSW and IVFFlat search a small part of the data and may miss the true nearest items. You pick settings that balance recall and speed, and you measure recall on your own data.
+    followup:
+      question: How do you check it is good enough?
+      answer: Compare its results with an exact search on a sample of queries and count how many true neighbours it found.
 resources:
-- title: PostgreSQL docs, "GIN Indexes" (read 18 Dec 2026)
-  url: https://www.postgresql.org/docs/current/gin.html
-  kind: docs
-  level: advanced
-  minutes: 15
-- title: pgvector README (read 18 Dec 2026)
-  url: https://github.com/pgvector/pgvector
-  kind: docs
-  level: builder
-  minutes: 15
+  - title: PostgreSQL docs, "GIN Indexes" (read 18 Dec 2026)
+    url: https://www.postgresql.org/docs/current/gin.html
+    kind: docs
+    level: advanced
+    minutes: 15
+  - title: pgvector README (read 18 Dec 2026)
+    url: https://github.com/pgvector/pgvector
+    kind: docs
+    level: builder
+    minutes: 15

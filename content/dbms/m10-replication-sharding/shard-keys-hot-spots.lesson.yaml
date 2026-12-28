@@ -1,195 +1,215 @@
 id: dbms-m10-shard-keys-hot-spots
 track: dbms
 module: dbms-m10
-title: "Shard keys, hot spots, and consistent hashing"
-summary: Range sharding keeps ordered scans cheap yet piles sequential keys onto one shard. Hashing scatters load evenly, and consistent hash rings or fixed slot counts avoid moving most keys when scaling out.
+title: 'Shard keys: spread the data evenly'
+summary: If you divide orders by date, all new ones go to the same server. A hash spreads them evenly, and with consistent hashing, only a few rows move to a new server.
 tier: B
 level: advanced
 fast_track: false
 position: 5
 minutes: 8
-prereqs: [dbms-m8-sharding]
-as_of: "2026-12"
+prereqs:
+  - dbms-m8-sharding
+as_of: 2026-12
 sources:
-- title: 'Citus docs, "Multi-tenant Applications" (read 21 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/use_cases/multi_tenant.html
-- title: 'Citus docs, "Citus Documentation" (read 17 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/
-- title: 'Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
-- title: 'Citus docs, "Concepts" (read 17 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/get_started/concepts.html
-- title: 'Citus docs, "Choosing Distribution Column" (read 17 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/sharding/data_modeling.html
-- title: 'Citus docs, "Frequently Asked Questions" (read 17 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/faq/faq.html
-- title: 'Wikipedia, "Consistent hashing" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Consistent_hashing
-- title: 'Wikipedia, "Partition (database)" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Partition_(database)
-- title: 'Python docs, "Command line and environment" (read 17 Dec 2026)'
-  url: https://docs.python.org/3/using/cmdline.html
-
-question: "Your database splits orders into four shards by timestamp range, yet 100 percent of today's inserts hammer Shard 1 while three other servers sit idle. Why does fixing that skew with plain `hash % N` trigger a massive migration when adding Shard 5?"
-
+  - title: Citus docs, "Multi-tenant Applications" (read 21 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/use_cases/multi_tenant.html
+  - title: Citus docs, "Citus Documentation" (read 17 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/
+  - title: Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+  - title: Citus docs, "Concepts" (read 17 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/get_started/concepts.html
+  - title: Citus docs, "Choosing Distribution Column" (read 17 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/sharding/data_modeling.html
+  - title: Citus docs, "Frequently Asked Questions" (read 17 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/faq/faq.html
+  - title: Wikipedia, "Consistent hashing" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Consistent_hashing
+  - title: Wikipedia, "Partition (database)" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Partition_(database)
+  - title: Python docs, "Command line and environment" (read 17 Dec 2026)
+    url: https://docs.python.org/3/using/cmdline.html
+question: Orders are divided between four servers by their date. All orders of today go to the same server, and the others have nothing to do. How can you spread them better, and what happens when you add a fifth server?
 idea:
   text: |-
-    **Range sharding** assigns key intervals to each node. Range scans stay fast on one shard. However, sequential IDs or today's timestamps pile onto one hot shard.
+    There are two basic ways to divide rows between servers:
 
-    **Hash sharding** spreads sequential keys across shards evenly, losing range scans. Never resize `% N` dynamically. Moving from `4` to `5` shifts `15` of `20` test keys.
+    - **By range:** each server has an area, for example the numbers 1000 to 1999. You can easily read a range, but new rows often all go to the same server. This is called a **hot spot**.
+    - **By hash:** you calculate a hash from the key, so the rows are spread evenly. But rows that follow each other are on different servers.
 
-    A **consistent hash ring** moves only `4` of those `20` keys. Fixed hash-range shards (as in Citus) also migrate as whole buckets.
+    If you use `hash % N`, there is a problem with a new server: N changes, so nearly every remainder changes too. With 5 instead of 4 servers, 15 of 20 rows in our test must move.
+
+    With **consistent hashing**, the servers and the keys are placed on a ring of numbers. A key belongs to the next server on the ring. A new server takes over only small parts of the ring, so only 4 of 20 rows move.
   figure:
     kind: table
-    alt: "Comparison across 20 sequential keys ord-1001..ord-1020 on 4 shards: fixed range buckets place all 20 on Shard 1; sha256 % 4 spreads [4, 6, 3, 7] yet moves 15 keys when N becomes 5; sha256 vnode ring moves 4 keys when N becomes 5."
-    caption: "Deterministic runs of 20 keys (ord-1001..ord-1020) across range, hash % N, and ring."
+    alt: 'Comparison across 20 sequential keys ord-1001..ord-1020 on 4 shards: fixed range buckets place all 20 on Shard 1; sha256 % 4 spreads [4, 6, 3, 7] yet moves 15 keys when N becomes 5; sha256 vnode ring moves 4 keys when N becomes 5.'
+    caption: A test with 20 orders, 1001 to 1020, on four servers. Then a fifth one is added.
     tables:
-    - title: "range vs sha256 % N vs vnode ring"
-      columns: [strategy, 4-shard spread, moved 4 to 5]
-      highlight: [moved 4 to 5]
-      rows:
-      - cells: ["range (1000-wide)", "[0, 20, 0, 0] (hot spot)", "0 if upper bucket added"]
-      - cells: ["sha256(key) % N", "[4, 6, 3, 7] (even)", "15 of 20 moved"]
-      - cells: ["sha256 ring (32 vn)", "balanced across ring", "4 of 20 moved"]
-
+      - title: three ways to divide
+        columns:
+          - way
+          - orders per server
+          - rows that move
+        highlight:
+          - rows that move
+        rows:
+          - cells:
+              - range, 1000 numbers each
+              - 0, 20, 0, 0
+              - '0'
+          - cells:
+              - hash % N
+              - 4, 6, 3, 7
+              - 15 of 20
+          - cells:
+              - hash ring
+              - about even
+              - 4 of 20
 analogy:
   text: |-
-    Imagine sorting 20 numbered books (`1001` to `1020`) across four branches by range. Every book lands in Branch 2 while three branches sit empty.
+    Imagine a clock. Four people sit around it, and each one takes all the books between the person before them and their own place.
 
-    Deterministic hashes spread books evenly (`[4, 6, 3, 7]`). Changing modulo `4` to `5` moves `15` books. A clock-face ring lets Branch 5 take one small slice (`4` books).
-  breaks: Physical books stay static on wooden shelves once sorted. Production clusters move whole fixed shards to new nodes with a rebalancer (as Citus does).
-
+    If a fifth person sits down, they take over only a part of the books of one neighbor. All others keep their books.
+  breaks: With only one place per person, the parts can have very different sizes. So in a database, each server gets many places on the ring.
 example:
   text: |-
-    Across `100` keys (`user-1`..`user-100`), scaling `sha256 % N` from `4` to `5` moves **`84` keys**.
+    A second test with 100 keys, `user-1` to `user-100`. There were 4 servers, and now there are 5:
 
-    On a `sha256` ring with `32` virtual points per server, only **`22` keys** move. The other `78` keys stay untouched on their existing servers.
+    - **`hash % N`:** a hash of 14 had the remainder 14 % 4 = 2, and now it is 14 % 5 = 4. So this row must move. In total, 84 of 100 rows move.
+    - **Ring** with 32 places per server: only 22 of 100 rows move.
   figure:
     kind: bars
-    alt: "Keys relocated out of 100 keys (user-1..user-100) when adding a fifth shard: sha256 % N moves 84 keys while consistent hash ring with 32 virtual nodes moves 22 keys."
-    caption: "Keys migrated (out of 100) when scaling from 4 shards to 5."
+    alt: 'Keys relocated out of 100 keys (user-1..user-100) when adding a fifth shard: sha256 % N moves 84 keys while consistent hash ring with 32 virtual nodes moves 22 keys.'
+    caption: Rows of 100 that move if there is a fifth server.
     unit: plain
     bars:
-    - {label: "sha256 % N (4->5)", value: 84}
-    - {label: "sha256 ring (4->5)", value: 22}
-
+      - label: hash % N
+        value: 84
+      - label: hash ring
+        value: 22
 visual:
-  intro: Even with perfect hashing, one extreme celebrity key can still overload a single shard.
+  intro: Even with a good hash, one key can be a problem, for example the post of a very famous person. These are three ways to solve such cases.
   figure:
     kind: table
-    alt: "Skew mitigations: compound partition + sort key groups scans inside one shard; salting a celebrity key spreads one hot key across N buckets at the cost of scatter-gather reads; explicit isolation moves VIP tenants."
-    caption: "Handling skewed keys and time-range access patterns together."
+    alt: 'Skew mitigations: compound partition + sort key groups scans inside one shard; salting a celebrity key spreads one hot key across N buckets at the cost of scatter-gather reads; explicit isolation moves VIP tenants.'
+    caption: Each solution has a disadvantage.
     tables:
-    - title: "skew and hot-spot mitigations"
-      columns: [pattern, how it helps, trade-off]
-      highlight: [how it helps]
-      rows:
-      - cells: ["compound (tenant, created_at)", "hash tenant, keep dates ordered inside shard", "queries must supply tenant"]
-      - cells: ["key salting (k#0..k#9)", "spreads one celebrity key over 10 shards", "reads must query all 10 salts"]
-      - cells: ["fixed slot partition count", "rebalance moves whole logical slots only", "cluster tracks slot-to-node table"]
+      - title: solutions
+        columns:
+          - solution
+          - what it does
+          - disadvantage
+        highlight:
+          - what it does
+        rows:
+          - cells:
+              - 'Two columns: customer and date'
+              - hash of the customer, sorted by date
+              - queries need the customer
+          - cells:
+              - 'Divide one key: k#0 to k#9'
+              - spreads one key over 10 parts
+              - a read must ask all 10 parts
+          - cells:
+              - Many fixed parts
+              - whole parts move to a new server
+              - a table must store where each part is
   predict:
-  - prompt: "A team shards `orders` across 4 servers with Python's built-in `hash(order_id) % 4` and later restarts one API container. Why do lookups suddenly hit the wrong shards?"
-    choices:
-    - "Python's built-in `hash()` uses a randomized per-process seed (`PYTHONHASHSEED`), producing different shard numbers across processes; use deterministic SHA-256 instead"
-    - "Python `hash()` only works on integer keys"
-    - "`% 4` wraps negative numbers to Shard 5"
-    answer: 0
-    reveal: "By default, built-in `hash()` of strings is seeded with a new random value in every process. Any stable sharding router must use a deterministic hash like `hashlib.sha256` or Murmur/CRC."
-
+    - prompt: A team divides its orders with `hash(order_id) % 4`. `hash()` is the function of Python, and `order_id` is a text. After a restart, the program looks on the wrong servers. Why?
+      choices:
+        - For texts, `hash()` gives other values after each start of Python
+        - '`hash()` only works with whole numbers'
+        - '`% 4` moves negative numbers to a fifth server'
+      answer: 0
+      reveal: For texts, Python uses a new random number at each start. So the same id has another hash. Use a function that always gives the same result, such as SHA-256.
 real_life:
   use: |-
-    Choose a high-cardinality shard key with balanced traffic. Pair a hash partition key with a sorted range key when tenants run time queries. Never use built-in Python `hash()` or raw `% N` resizing.
-
-    Watch for celebrity hot keys receiving massive traffic. Add a short salt suffix (`user#0..#7`) to spread writes across shards when scatter reads are fine.
+    - Choose a key with many different values that is in most queries.
+    - Combine both ways: divide by the hash of the customer, and sort by the date inside each server. So all orders of one customer are together and in order.
+    - Don't use `hash % N` if you want to add servers later. Use a ring or many fixed parts, which move as a whole.
+    - Don't use the function `hash()` of Python. For texts, it gives other values after each start of the program.
   story:
     label: illustrative
     text: |-
-      In an illustrative event-tracking service, engineers sharded ingestion using date-prefix ranges across four shards. Peak morning traffic overwhelmed the newest shard while three nodes loafed, and switching to `md5 % N` later forced 80 percent data backfill on node additions.
+      A team divided its events by date between four servers. In the morning, the newest one was overloaded, and the others did nothing. Then the team used `md5 % N`, but with each new server, about 80 percent of the data had to move.
 
-      Moving to compound keys (`tenant_id` hashed across 16384 fixed slots, ordered locally by `created_at`) eliminated hot writes and made shard expansion smooth.
-
-engineer_note: "Real-world note: Citus gives each shard a fixed range of hash values tracked in metadata (`pg_dist_shard`), and Cassandra gives each node several tokens (vnodes) on a hash ring, rather than raw `% N`."
-
+      Now the hash of the customer decides, and there are 16,384 fixed parts. A new server takes over some of these parts.
+engineer_note: A range puts all new rows on one server, and a hash spreads them. Don't use `hash % N` if the number of servers can change, because nearly all rows would have to move.
 checks:
-- prompt: "Why does choosing `created_at` date as the sole shard key often hurt write throughput?"
-  choices:
-  - "All current writes carry today's timestamp and hit the single shard owning the newest range, leaving older shards idle"
-  - "Hash functions reject date formats"
-  - "Timestamps prevent B-tree indexes inside shards"
-  answer: 0
-  explanation: "Range sharding on monotonic values concentrates all live inserts on the trailing active range partition."
-- prompt: "Why do systems like Citus (fixed hash-range shards) and Cassandra (token rings with vnodes) outperform `sha256(key) % N` when scaling out from `4` to `5` servers?"
-  choices:
-  - "Only `~1/5` of keys need to move to Shard 5 (`22` of `100` in our vnode test), whereas `% N` changes buckets for almost every key (`84` of `100`)"
-  - "Consistent hashing avoids running any hash function on keys"
-  - "Slots disable primary key uniqueness constraints globally"
-  answer: 0
-  explanation: "Modular division `% N` shifts nearly every key's remainder when `N` changes, triggering huge network data migrations."
-
+  - prompt: Why is the date a bad shard key if you write a lot?
+    choices:
+      - All new rows have today's date and go to the same server
+      - A hash function can't use a date
+      - With a date, no B-tree index is possible
+    answer: 0
+    explanation: If the data is divided by ranges of the date, all new rows belong to the newest range. So one server does all the work.
+  - prompt: You have 4 servers and add a fifth one. Why are fixed parts or a ring better than `hash % N`?
+    choices:
+      - Only about one fifth of the rows must move, and not nearly all of them
+      - You don't need a hash function
+      - The primary key doesn't have to be unique anymore
+    answer: 0
+    explanation: With `hash % N`, nearly every remainder changes (84 of 100 in our test). With a ring, only the rows that the new server takes over must move, so about one fifth (22 of 100).
 deck:
-- level: core
-  question: How do range sharding and hash sharding differ, and why avoid dynamic `% N` hashing?
-  weak: Range sharding uses SQL `BETWEEN`, while hash sharding stores strings in memory.
-  s15: "Range sharding preserves ordered scans yet risks sequential write hot spots; hash sharding spreads writes evenly yet destroys sort order, and `% N` reshuffles most keys when `N` changes."
-  s45: |-
-    Range sharding puts adjacent keys together on one shard so range filters avoid scatter-gather, at the risk that time-ordered keys flood one active node. Hashing scatters sequential IDs cleanly across shards, yet turns range filters into full-cluster fan-outs. Because `hash % N` shifts almost every key when `N` grows from 4 to 5, production systems use consistent hash rings or fixed logical shard slots instead.
-  followup:
-    question: Can you combine hashing and ordering in one schema?
-    answer: Yes. A compound key hashes `tenant_id` to pick the shard and sorts locally by `created_at`, keeping per-tenant time scans on a single node.
-- level: why
-  question: Why does a consistent hash ring use virtual nodes (vnodes) instead of placing each physical server at just one point?
-  weak: Because cryptographic hashes require 32 servers minimum.
-  s15: "One point per server can leave large uneven gaps on the ring; giving each server many virtual points distributes ranges evenly and spreads rebalancing work across peers."
-  s45: |-
-    With only four physical points placed on a ring, random hash spacing easily leaves one node owning 45 percent of the circle and another owning 10 percent. Assigning 32 or more virtual nodes (`shard-0#v0`..`#v31`) averages out random variance for balanced load, and when adding a fifth shard or losing a node, its keys spread evenly across all remaining servers rather than overloading one neighbor.
-  followup:
-    question: Why never use Python's built-in `hash(key)` in a shard router?
-    answer: Built-in `hash()` seeds string hashes with a new random value on every interpreter restart (`PYTHONHASHSEED`), routing the same key to different shards across servers.
-- level: tradeoff
-  question: What is the trade-off of key salting (appending `#0..#9` to a celebrity key) to fix an extreme hot spot?
-  weak: Salting improves both write throughput and single-shard point reads at zero cost.
-  s15: "Salting splits one hot celebrity key across multiple shards for write balance, at the cost of reading and merging across all salt buckets on reads."
-  s45: |-
-    If one celebrity account receives 80 percent of writes, even a SHA-256 hash sends all of them to one node. Appending a random or round-robin suffix (`celebrity#0`..`celebrity#7`) spreads writes across up to 8 shards cleanly. The trade-off hits reads: every query for that celebrity must scatter-gather across all 8 salted keys and merge results in application code.
-  followup:
-    question: How do you avoid salting normal cold keys unnecessarily?
-    answer: Apply salting selectively to known hot keys (tracked via a small config map or heavy-hitter list) so ordinary keys stay on one fast shard lookup.
-
+  - level: core
+    question: How do range sharding and hash sharding differ, and why avoid dynamic `% N` hashing?
+    weak: Range sharding uses SQL `BETWEEN`, while hash sharding stores strings in memory.
+    s15: Range sharding preserves ordered scans yet risks sequential write hot spots; hash sharding spreads writes evenly yet destroys sort order, and `% N` reshuffles most keys when `N` changes.
+    s45: Range sharding puts adjacent keys together on one shard so range filters avoid scatter-gather, at the risk that time-ordered keys flood one active node. Hashing scatters sequential IDs cleanly across shards, yet turns range filters into full-cluster fan-outs. Because `hash % N` shifts almost every key when `N` grows from 4 to 5, production systems use consistent hash rings or fixed logical shard slots instead.
+    followup:
+      question: Can you combine hashing and ordering in one schema?
+      answer: Yes. A compound key hashes `tenant_id` to pick the shard and sorts locally by `created_at`, keeping per-tenant time scans on a single node.
+  - level: why
+    question: Why does a consistent hash ring use virtual nodes (vnodes) instead of placing each physical server at just one point?
+    weak: Because cryptographic hashes require 32 servers minimum.
+    s15: One point per server can leave large uneven gaps on the ring; giving each server many virtual points distributes ranges evenly and spreads rebalancing work across peers.
+    s45: With only four physical points placed on a ring, random hash spacing easily leaves one node owning 45 percent of the circle and another owning 10 percent. Assigning 32 or more virtual nodes (`shard-0#v0`..`#v31`) averages out random variance for balanced load, and when adding a fifth shard or losing a node, its keys spread evenly across all remaining servers rather than overloading one neighbor.
+    followup:
+      question: Why never use Python's built-in `hash(key)` in a shard router?
+      answer: Built-in `hash()` seeds string hashes with a new random value on every interpreter restart (`PYTHONHASHSEED`), routing the same key to different shards across servers.
+  - level: tradeoff
+    question: What is the trade-off of key salting (appending `#0..#9` to a celebrity key) to fix an extreme hot spot?
+    weak: Salting improves both write throughput and single-shard point reads at zero cost.
+    s15: Salting splits one hot celebrity key across multiple shards for write balance, at the cost of reading and merging across all salt buckets on reads.
+    s45: 'If one celebrity account receives 80 percent of writes, even a SHA-256 hash sends all of them to one node. Appending a random or round-robin suffix (`celebrity#0`..`celebrity#7`) spreads writes across up to 8 shards cleanly. The trade-off hits reads: every query for that celebrity must scatter-gather across all 8 salted keys and merge results in application code.'
+    followup:
+      question: How do you avoid salting normal cold keys unnecessarily?
+      answer: Apply salting selectively to known hot keys (tracked via a small config map or heavy-hitter list) so ordinary keys stay on one fast shard lookup.
 resources:
-- title: 'Citus docs, "Citus Documentation" (read 17 Dec 2026)'
-  url: https://docs.citusdata.com/en/stable/
-  kind: docs
-  level: advanced
-  minutes: 15
-- title: 'Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)'
-  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
-  kind: docs
-  level: advanced
-  minutes: 15
-
+  - title: Citus docs, "Citus Documentation" (read 17 Dec 2026)
+    url: https://docs.citusdata.com/en/stable/
+    kind: docs
+    level: advanced
+    minutes: 15
+  - title: Apache Cassandra docs, "Dynamo" (read 17 Dec 2026)
+    url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+    kind: docs
+    level: advanced
+    minutes: 15
 deeper:
-  summary: Book reading on sharding strategies, fixed hash-range shards, and sharding by tenant.
+  summary: A book for more details, how Citus divides the data, and what to do about very large customers.
   minutes: 3
   text: |-
-    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 7) from your own copy for full coverage of key-range vs hash sharding, rebalancing strategies, and request routing tiers.
+    You can read more about this in the book *Designing Data-Intensive Applications* (2nd edition, chapter 7).
 
-    Notice Citus gives each shard a fixed range of hash values, so its shard rebalancer can move whole shards to a new node.
+    **Citus** gives each shard a fixed range of hash values. If there is a new server, whole shards are moved to it. **Cassandra** uses a ring, and each server has several places on it (**vnodes**).
 
-    **Multitenancy.** A SaaS app often shards by tenant id, such as `company_id`, so all of one customer's rows sit on one node and its joins stay local. The Citus docs recommend exactly this.
+    **One shard key per customer.** Many programs for companies use the number of the customer (`tenant_id`) as the key. So all data of a customer is on one server, and joins are fast. The documentation of Citus recommends this.
 
-    The risk is a **noisy neighbour**: one huge tenant slows everyone on its node. Citus can move such a tenant to its own shard and node with `isolate_tenant_to_new_shard`. The same idea applies to per-customer vector indexes in Gen AI apps.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    But one very large customer can slow down all others on the same server. This is called a **noisy neighbor**. In Citus, you can give this customer their own shard with `isolate_tenant_to_new_shard` and move it to another server.
 format: v3.1
 worked_scenario:
   domain: order shards
   story:
     label: illustrative
     text: |-
-      This is the lesson's test: 20 new orders, `ord-1001` to `ord-1020`, on 4 shards, and then a fifth shard is added. Range shards hold 1000 order numbers each, as in the lesson's table, so 1001 to 1020 all go to shard 1.
+      The test from above: 20 new orders, `ord-1001` to `ord-1020`, on 4 servers. Then there is a fifth one.
 
-      The program compares range sharding, `sha256 % N` and a hash ring. The ring has 4 points per shard, not the table's 32, to keep the trace short; both move 4 keys. It's a small model, not Citus's or Cassandra's code.
-  goal: "See every new order pile onto one range shard. Then count the keys that move to a fifth shard under hash modulo and under a ring."
+      The program compares a range, `sha256 % N` and a ring. To keep it short, each server has only 4 places on the ring here.
+
+      In the table above, there are 32. In both cases, 4 orders move.
+  goal: See how all new orders go to one server with a range. Then count how many move with hash % N and with a ring.
   code: |-
     import bisect
     import hashlib
@@ -216,56 +236,74 @@ worked_scenario:
         moved_mod = sum(x % 4 != x % 5 for x in hashes)
         return [spread(ranged), spread(mod4), moved_mod, moved_ring]
   walkthrough:
-  - line: 10
-    note: "The ring hashes 4 named points for each shard onto one circle of numbers."
-  - line: 13
-    note: "A key belongs to the first shard point clockwise from its own hash, wrapping round at the end."
-  - line: 17
-    note: "Range sharding: order numbers 1000 to 1999 belong to shard 1, so every new order lands there and the other three sit idle."
-  - line: 19
-    note: "Hash modulo spreads the 20 orders as 4, 6, 3 and 7, so no shard is idle."
-  - line: 21
-    note: "The fifth shard's points take over only the arcs just before them: 4 of the 20 keys move."
-  - line: 23
-    note: "Changing % 4 to % 5 gives 15 of the 20 keys a new shard, the migration the lesson warns about."
+    - line: 10
+      note: Each server gets 4 places on the ring. A hash decides where they are.
+    - line: 13
+      note: A key belongs to the next place on the ring. After the last one, it starts again at the first.
+    - line: 17
+      note: 'Range: 1001 // 1000 = 1, and this is the same for all 20 orders. So all of them go to server 1.'
+    - line: 19
+      note: With the remainder of the hash, the servers get 4, 6, 3 and 7 orders.
+    - line: 21
+      note: On the ring, the new server takes over only a few parts. 4 of 20 orders move.
+    - line: 23
+      note: With % 5 and no longer % 4, 15 of 20 orders have another server.
 practice_scenario:
   domain: a social app
   story:
     label: illustrative
     text: |-
-      A social app shards likes by post id, and one celebrity post gets most of the likes. The team spreads that one hot key over several salted buckets, `post:7#0` to `post:7#3`, and adds the counts back up on read.
+      An app stores likes by the id of the post. One post of a famous person gets most of the likes. So the team divides this post into several parts, `post:7#0` to `post:7#3`, and adds the numbers when it reads them.
 
-      The first version took the bucket from the post id, so every like on the celebrity post still went to one bucket.
+      The first version calculated the part from the id of the post. So all likes of this post still went to the same part.
   task: |-
-    Write `salted_key(post_id, user_id, buckets)`. Return the key `"post:<post_id>#<bucket>"`, where the bucket is `user_id % buckets`.
+    Write `salted_key(post_id, user_id, buckets)`. Return the key `"post:<post_id>#<part>"`. The part is `user_id % buckets`.
 
-    The same user must always land in the same bucket, so a retry or an unlike finds the same row.
+    So the same user always gets the same part. This is important if they remove their like later.
   function:
     name: salted_key
-    params: [post_id, user_id, buckets]
+    params:
+      - post_id
+      - user_id
+      - buckets
   starter: |-
     def salted_key(post_id, user_id, buckets):
         bucket = post_id % buckets
         return f"post:{post_id}#{bucket}"
   tests:
-  - name: "user 5 lands in bucket 1 of 4"
-    args: [7, 5, 4]
-    expected: "post:7#1"
-  - name: "user 8 lands in bucket 0 of 4"
-    args: [7, 8, 4]
-    expected: "post:7#0"
-  - name: "user 11 lands in bucket 3 of 4"
-    args: [7, 11, 4]
-    expected: "post:7#3"
-  - name: "one bucket means no salt"
-    args: [42, 99, 1]
-    expected: "post:42#0"
-  - name: "the bucket comes from the user, not the post"
-    args: [9, 6, 4]
-    expected: "post:9#2"
+    - name: user 5 lands in bucket 1 of 4
+      args:
+        - 7
+        - 5
+        - 4
+      expected: post:7#1
+    - name: user 8 lands in bucket 0 of 4
+      args:
+        - 7
+        - 8
+        - 4
+      expected: post:7#0
+    - name: user 11 lands in bucket 3 of 4
+      args:
+        - 7
+        - 11
+        - 4
+      expected: post:7#3
+    - name: one bucket means no salt
+      args:
+        - 42
+        - 99
+        - 1
+      expected: post:42#0
+    - name: the bucket comes from the user, not the post
+      args:
+        - 9
+        - 6
+        - 4
+      expected: post:9#2
   hints:
-  - "A bucket taken from the post id is the same for every like on that post, so nothing is spread."
-  - "Take the user id modulo the number of buckets."
+    - The id of the post is the same for all likes. So it can't spread them.
+    - 'Divide the number of the user by the number of parts and use the remainder. For example, user 5 with 4 parts: 5 % 4 = 1.'
   solution: |-
     def salted_key(post_id, user_id, buckets):
         bucket = user_id % buckets

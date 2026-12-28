@@ -22,23 +22,25 @@ hidden_seeds:
   INSERT INTO products (id, name) VALUES (6, 'Dice Bag'), (7, 'Coaster');
   INSERT INTO returns (id, product_id) VALUES (5, 6), (6, NULL);
 concept:
-  problem_it_solves: You need the rows of one table that have no match in another table, and the other
-    table's column can hold `NULL`.
-  brute_force: '`WHERE id NOT IN (SELECT product_id FROM returns)`. One `NULL` in that list makes every
-    `NOT IN` test unknown, so the query returns no rows at all.'
+  problem_it_solves: "You look for products that have never been returned. In the table with the returns, the product is sometimes missing (`NULL`). With `NOT IN`, one such row is enough to make the whole result empty."
+  brute_force: "Use `WHERE id NOT IN (SELECT product_id FROM returns)`. With the list (2, NULL), the database checks for product 1: `1 <> 2 AND 1 <> NULL`. The second part is unknown, so the whole condition is unknown, and the product isn't returned. This happens for every product."
   brute_force_complexity: O((P + R) log R) on SQLite, which builds the list once into a temporary index,
     but the answer is empty whenever the list holds a NULL.
-  key_insight: '`NOT EXISTS` asks "is there a matching row?", which is plainly true or false. A `NULL`
-    in the other table never matches, so it cannot poison the answer.'
+  key_insight: "`NOT EXISTS` asks: is there a return with this product? The answer is always yes or no. A row with `NULL` never matches, so it doesn't change the result."
   real_world: Products never returned, users who never logged in, invoices never paid. The other table
     often has a nullable column, for example a return logged without a product.
 statement:
   clean: |
-    `products(id, name)` lists what a board-game café sells. `returns(id, product_id)` lists returns. A return logged at the till without a product has `product_id` `NULL`.
+    A café with board games has two tables:
 
-    Return every product that was never returned. A product counts as returned when some row of `returns` has its `id` in `product_id`. The `NULL` row must not change the answer: `NOT IN` with a `NULL` in the list returns nothing, so use `NOT EXISTS` (or remove the `NULL`s).
+    - `products(id, name)`
+    - `returns(id, product_id)`: the returned products. If nobody entered the product, `product_id` is `NULL`.
 
-    Return `id` and `name`, ordered by `id`.
+    Find all products that were never returned. A product was returned if its id is in `product_id` in at least one row.
+
+    Rows with `NULL` must not change the result. `NOT IN` returns nothing if the list contains `NULL`. So use `NOT EXISTS`, or remove the `NULL` values first.
+
+    Return the columns `id` and `name`, sorted by `id`.
   oa_story: |
     **Two Dice Café: "never returned" shelf label**
 
@@ -52,10 +54,10 @@ statement:
   examples:
   - input: 'products: (1, A), (2, B); returns: (1, 2)'
     output: 1 | A
-    explanation: Product 2 was returned; product 1 was not.
+    explanation: "Product 2 was returned, and product 1 wasn't."
   - input: 'products: (1, A), (2, B); returns: (1, 2), (2, NULL)'
     output: 1 | A
-    explanation: The `NULL` return names no product, so product 1 is still never returned.
+    explanation: "In the second return, the product is missing. So product 1 still has no return."
   constraints:
   - products and returns each hold between 0 and 10^5 rows
   - returns.product_id may be NULL
@@ -184,9 +186,9 @@ drills:
     ORDER BY p.id;
   hint: Filter the inner query with `WHERE product_id IS NOT NULL`.
 hints:
-- What does `1 <> NULL` evaluate to, and what does `WHERE` do with that?
-- Ask "does a matching return exist?" for each product instead of comparing it with a list.
-- '`WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id) ORDER BY p.id`'
+  - "What is the result of `1 <> NULL`? And what does `WHERE` do with it?"
+  - "Don't compare the product with a list. Ask for each product if there is a return for it."
+  - "`WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id) ORDER BY p.id`"
 solution:
   code: |
     SELECT p.id, p.name
@@ -194,9 +196,9 @@ solution:
     WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id)
     ORDER BY p.id;
   explanation: |
-    For each product, the inner query looks for a return with that product's id. `NOT EXISTS` is true when it finds none. The `NULL` return never equals any id, so it is never found and never changes the answer.
+    For each product, the subquery looks for a return with the same id. If it finds none, `NOT EXISTS` is true, and the product is in the result. A return with `NULL` is never equal to an id, so it has no influence.
 
-    `NOT IN` fails here because `p.id NOT IN (2, NULL, 2, 5)` expands to `p.id <> 2 AND p.id <> NULL AND ...`, and the `NULL` part is unknown for every product.
+    With `NOT IN (2, NULL, 2, 5)`, the database checks `p.id <> 2 AND p.id <> NULL AND ...`. The comparison with `NULL` is unknown for every product. So the condition is never true, and the result is empty.
   time: O(P + R) as PostgreSQL's hash anti join; on SQLite O(P log R) with an index on returns.product_id,
     and O(P * R) when it scans returns once per product
   space: O(R) for the hash table

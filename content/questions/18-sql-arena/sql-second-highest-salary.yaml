@@ -5,36 +5,33 @@ brick_layer: 1
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we query the 2nd highest salary in SQL while correctly handling ties and returning NULL if only one distinct salary exists?"
-    A naive `ORDER BY salary DESC LIMIT 1 OFFSET 1` fails when there are multiple employees tied for 1st place
-    (e.g. two people making $300k, so offset 1 returns $300k instead of the 2nd highest salary).
-    Furthermore, if only one salary exists in the entire company, `OFFSET 1` returns an empty result set (0 rows) instead of `NULL`.
-  brute_force: >-
-    Using `SELECT salary FROM Employee ORDER BY salary DESC LIMIT 2` and attempting to inspect the second row in Python application code.
-    This pushes data over the network and fails to handle tied salaries.
+  problem_it_solves: |-
+    You look for the second highest salary. There are two special cases:
+
+    - Several people can have the highest salary. With 300, 300 and 200, the answer is 200.
+    - If there is only one salary, the answer should be `NULL` and not an empty result.
+  brute_force: "Sort the salaries and take the second row with `ORDER BY salary DESC LIMIT 1 OFFSET 1`. With 300, 300, 200, this returns 300, which is wrong. With only one row, it returns no row at all."
   brute_force_complexity: O(N log N) sorting without handling duplicate ties or empty null edge cases.
-  key_insight: >-
-    Wrap a subquery in `SELECT (...) AS SecondHighestSalary`. If the subquery produces 0 rows, SQL automatically casts
-    the scalar projection to `NULL`. Using `SELECT DISTINCT salary` ensures that ties for the top compensation tier
-    collapse into a single rank, guaranteeing that `LIMIT 1 OFFSET 1` targets the true second-highest tier.
+  key_insight: |-
+    - `SELECT DISTINCT salary` removes duplicates. So 300, 300, 200 becomes 300, 200, and the second row is 200.
+    - Put the query in brackets inside another `SELECT`. If such a subquery finds no row, its value is `NULL`.
   real_world: >-
     LeetCode 176 (Second Highest Salary), compensation banding analytics, and extracting p99 vs p95 percentile latency thresholds in SQL.
 
 statement:
   clean: |
-    Write a SQL query using offset or dense rank salary to find the second highest distinct salary from the `Employee` table.
-    If there is no second highest salary, the query should report `null` (or `NULL` in SQL).
-    
-    Table schema:
+    Find the second highest salary in the table `Employee`. Equal salaries count only once. You can use `LIMIT` with `OFFSET`, or number the salaries with `DENSE_RANK` (a dense rank salary list).
+
     ```sql
     CREATE TABLE Employee (
       id INTEGER PRIMARY KEY,
       salary INTEGER
     );
     ```
-    
-    Result column name: `SecondHighestSalary`.
+
+    If there is no second highest salary, return `NULL`.
+
+    The column in the result must have the name `SecondHighestSalary`.
   oa_story: |
     **Compensation & Equity Analytics — Banding Audit**
     
@@ -48,10 +45,10 @@ statement:
   examples:
     - input: "Employee table: id=[1, 2, 3], salary=[100, 200, 300]"
       output: "SecondHighestSalary = 200"
-      explanation: "200 is the second highest distinct salary."
+      explanation: "Sorted from high to low: 300, 200, 100. The second one is 200."
     - input: "Employee table: id=[1], salary=[100]"
       output: "SecondHighestSalary = null"
-      explanation: "Only one salary exists, so the query must return null."
+      explanation: "There is only one salary. So there is no second one, and the result is NULL."
   constraints:
     - "Employee table contains between 0 and 10^5 rows"
     - "salary is a positive integer"
@@ -170,9 +167,9 @@ drills:
     hint: "Use `LIMIT 1 OFFSET 1`."
 
 hints:
-  - "Use `SELECT DISTINCT salary FROM Employee ORDER BY salary DESC LIMIT 1 OFFSET 1`."
-  - "To handle the case where only 1 salary exists, wrap the entire expression as a scalar subquery: `SELECT (...) AS SecondHighestSalary;`."
-  - "Scalar subqueries returning 0 rows evaluate automatically to `NULL` in SQL."
+  - "How do you remove equal salaries before you take the second one?"
+  - "`SELECT DISTINCT salary FROM Employee ORDER BY salary DESC LIMIT 1 OFFSET 1` skips the highest salary and returns the next one. What does it return if there is only one salary?"
+  - "Put this query in brackets: `SELECT (...) AS SecondHighestSalary`. If it finds no row, the value is `NULL`."
 
 solution:
   code: |
@@ -183,11 +180,13 @@ solution:
       LIMIT 1 OFFSET 1
     ) AS SecondHighestSalary;
   explanation: |
-    1. `SELECT DISTINCT salary FROM Employee ORDER BY salary DESC`: sorts unique salary tiers from highest to lowest.
-    2. `LIMIT 1 OFFSET 1`: skips the #1 salary and returns the single row representing the #2 tier.
-    3. Wrapping inside `SELECT (...) AS SecondHighestSalary`: if the table contains fewer than 2 distinct salaries,
-       the subquery returns an empty rowset. In ANSI SQL, a scalar subquery producing 0 rows yields `NULL`,
-       satisfying the LeetCode 176 requirement cleanly without complicated `IFNULL` functions.
+    The inner query works in three steps:
+
+    - `DISTINCT` removes duplicates.
+    - `ORDER BY salary DESC` sorts from high to low.
+    - `OFFSET 1` skips the highest salary, and `LIMIT 1` returns the next one.
+
+    If there is only one salary, the inner query finds no row. Because it is used like a single value inside `SELECT (...)`, the result is one row with `NULL`.
   time: O(N log N) for sorting distinct salaries
   space: O(N) temporary buffer for sort and distinct hash
 

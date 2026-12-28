@@ -1,202 +1,252 @@
 id: dbms-m12-cdc-and-change-streams
 track: dbms
 module: dbms-m12
-title: "Change data capture: following a table through its changes"
-summary: Change data capture turns every insert, update and delete of a table into an ordered stream of change records. Other systems follow the stream to stay in step, and must cope with repeats.
+title: 'Change data capture: send changes to other systems'
+summary: A search index and a cache need the same data as your database. With change data capture, they get every change from the database, in the correct order.
 tier: B
 level: advanced
 position: 6
 minutes: 7
-prereqs: [dbms-m11-event-sourcing-cqrs-ledger, dbms-m7-wal-recovery]
+prereqs:
+  - dbms-m11-event-sourcing-cqrs-ledger
+  - dbms-m7-wal-recovery
 as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Logical Decoding Concepts" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
-- title: 'SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_createtrigger.html
-- title: 'PostgreSQL docs, "Overview of Trigger Behavior" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/trigger-definition.html
-- title: 'PostgreSQL docs, "Streaming of Large Transactions for Logical Decoding" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logicaldecoding-streaming.html
-- title: 'PostgreSQL docs, "Restrictions" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logical-replication-restrictions.html
-- title: 'Wikipedia, "Change data capture" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Change_data_capture
-- title: 'microservices.io, "Pattern: Transactional outbox" (read 17 Dec 2026)'
-  url: https://microservices.io/patterns/data/transactional-outbox.html
-
-question: "A search index and a cache both need to match a database table. The app writes to all three, and one write fails. How can the other systems follow the table without the app writing to them?"
-
+  - title: PostgreSQL docs, "Logical Decoding Concepts" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+  - title: SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_createtrigger.html
+  - title: PostgreSQL docs, "Overview of Trigger Behavior" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/trigger-definition.html
+  - title: PostgreSQL docs, "Streaming of Large Transactions for Logical Decoding" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logicaldecoding-streaming.html
+  - title: PostgreSQL docs, "Restrictions" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logical-replication-restrictions.html
+  - title: Wikipedia, "Change data capture" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Change_data_capture
+  - title: 'microservices.io, "Pattern: Transactional outbox" (read 17 Dec 2026)'
+    url: https://microservices.io/patterns/data/transactional-outbox.html
+question: Your app writes each change into the database, a search index and a cache. Sometimes one of these writes fails, and then the systems have different data. How can all of them get every change?
 idea:
   text: |-
-    Writing to a database and then to a second system is a **dual write**. If the second write fails, the two disagree, and nothing records the miss.
+    If an app writes into two systems one after the other, this is called a **dual write**. If the second write fails, the data is different, and nobody notices it.
 
-    **Change data capture** (CDC) reads the changes from the database itself. PostgreSQL does this with **logical decoding**, which turns the write-ahead log into a stream of row changes. A simpler version uses triggers that copy each change into a **change log** table.
+    With **change data capture (CDC)**, the app writes only into the database. The other systems get the changes from there. There are two ways:
 
-    Each change record has an increasing number. A consumer applies the records in order to build a copy, such as a search index. Delivery is usually **at least once**, so a consumer must ignore records it has already applied.
+    - The changes are read from the write-ahead log. In PostgreSQL, this is called **logical decoding**.
+    - A trigger writes each change into an additional table.
+
+    Each change has an increasing number, and the other system repeats the changes in this order. After an error, a change can arrive twice (**at least once**). So the receiver must ignore numbers that it already knows.
   figure:
     kind: flow
-    alt: "Application writes to a table. Triggers or the write-ahead log produce a change stream. A consumer reads the stream and updates a search index and a cache."
-    caption: "One write, one ordered change stream, many followers."
+    alt: Application writes to a table. Triggers or the write-ahead log produce a change stream. A consumer reads the stream and updates a search index and a cache.
+    caption: The app writes only once. The other systems follow the changes.
     motion: dot
     nodes:
-    - {id: app, label: App, sub: writes the table}
-    - {id: tab, label: Table, sub: system of record, accent: true}
-    - {id: log, label: Change stream, sub: ordered records}
-    - {id: idx, label: Index and cache, sub: derived copies}
+      - id: app
+        label: Your app
+        sub: writes once
+      - id: tab
+        label: Table
+        sub: the original
+        accent: true
+      - id: log
+        label: Changes
+        sub: in their order
+      - id: idx
+        label: Search, cache
+        sub: copies
     edges:
-    - {from: app, to: tab}
-    - {from: tab, to: log, label: capture}
-    - {from: log, to: idx, label: apply in order}
-
+      - from: app
+        to: tab
+      - from: tab
+        to: log
+        label: every change
+      - from: log
+        to: idx
+        label: repeat them
 analogy:
   text: |-
-    A shop keeps its stock register. Instead of asking every branch to phone in changes, the head office photocopies each new register line and posts it to the branches.
+    A main office writes each change into a list with numbers. Every day, it sends the new lines to all other offices, and they copy them.
 
-    Each branch copies the lines in order. If a line arrives twice, the branch sees the line number and skips it.
-  breaks: Photocopies are slow and rare. A change stream runs continuously, and a consumer can fall far behind or restart from an old position.
-
+    If line 12 arrives twice, an office sees the number and ignores the second one.
+  breaks: The offices get their lines once per day. A database sends changes all the time. If a receiver was off for a while, it must continue at its last position.
 example:
   text: |-
-    This SQLite trigger copies each update of `orders` into `order_changes`. Similar triggers cover insert and delete.
+    This trigger writes each `UPDATE` of the table `orders` into the table `order_changes`. There are similar ones for `INSERT` and `DELETE`.
 
-    Run on four orders with a few updates and one delete, the log has 8 rows. Folding it by taking each order's latest record gives the current state.
+    We insert four orders, change some of them and delete one. In total, there are 8 changes. If you take the latest change of each order, you get the current state.
   figure:
     kind: code
     lang: sql
-    alt: "A SQLite trigger that inserts a change record into order_changes after every update of the orders table."
-    caption: "SQLite syntax. The full run is in the table below."
+    alt: A SQLite trigger that inserts a change record into order_changes after every update of the orders table.
+    caption: The trigger for UPDATE in SQLite. NEW is the row after the change.
     code: |-
       CREATE TRIGGER orders_upd AFTER UPDATE ON orders
       BEGIN
         INSERT INTO order_changes (order_id, op, status)
         VALUES (NEW.id, 'update', NEW.status);
       END;
-
 visual:
-  intro: The change log from the run, and the projection folded from it. Order 2 was deleted, so it does not appear in the projection.
+  intro: All 8 changes from the example, and the state that you get from them. Order 2 was deleted, so it is missing.
   figure:
     kind: table
-    alt: "Eight change records for orders 1 to 4, and the projection that keeps the latest non-delete record per order: order 1 shipped, order 3 placed, order 4 placed."
-    caption: "Run in SQLite for this lesson."
+    alt: 'Eight change records for orders 1 to 4, and the projection that keeps the latest non-delete record per order: order 1 shipped, order 3 placed, order 4 placed.'
+    caption: Take the latest change of each order.
     tables:
-    - title: "order_changes"
-      columns: [change_id, order_id, op, status]
-      highlight: [op]
-      rows:
-      - cells: ["1", "1", "insert", "placed"]
-      - cells: ["2", "2", "insert", "placed"]
-      - cells: ["3", "3", "insert", "placed"]
-      - cells: ["4", "1", "update", "paid"]
-      - cells: ["5", "2", "update", "paid"]
-      - cells: ["6", "1", "update", "shipped"]
-      - cells: ["7", "2", "delete", "NULL"]
-      - cells: ["8", "4", "insert", "placed"]
-    - title: "projection"
-      columns: [order_id, status]
-      highlight: [status]
-      rows:
-      - cells: ["1", "shipped"]
-      - cells: ["3", "placed"]
-      - cells: ["4", "placed"]
+      - title: order_changes
+        columns:
+          - change_id
+          - order_id
+          - op
+          - status
+        highlight:
+          - op
+        rows:
+          - cells:
+              - '1'
+              - '1'
+              - insert
+              - placed
+          - cells:
+              - '2'
+              - '2'
+              - insert
+              - placed
+          - cells:
+              - '3'
+              - '3'
+              - insert
+              - placed
+          - cells:
+              - '4'
+              - '1'
+              - update
+              - paid
+          - cells:
+              - '5'
+              - '2'
+              - update
+              - paid
+          - cells:
+              - '6'
+              - '1'
+              - update
+              - shipped
+          - cells:
+              - '7'
+              - '2'
+              - delete
+              - 'NULL'
+          - cells:
+              - '8'
+              - '4'
+              - insert
+              - placed
+      - title: projection
+        columns:
+          - order_id
+          - status
+        highlight:
+          - status
+        rows:
+          - cells:
+              - '1'
+              - shipped
+          - cells:
+              - '3'
+              - placed
+          - cells:
+              - '4'
+              - placed
   predict:
-  - prompt: "The consumer receives change 6 for order 1 twice, because the stream redelivered it. What should it do the second time?"
-    choices:
-    - "Skip it: it has already applied a change with that number or a later one for that key"
-    - "Apply it again"
-    - "Stop the stream"
-    answer: 0
-    reveal: "At-least-once delivery means repeats are normal. Remember the highest change number applied per key, and ignore anything not higher."
-  - prompt: "The search index is damaged. How do you rebuild it from the change stream?"
-    choices:
-    - "Replay the retained changes from the start (or from a snapshot) into a fresh index"
-    - "Ask the app to rewrite every row"
-    - "It cannot be rebuilt"
-    answer: 0
-    reveal: "A retained, ordered log makes copies disposable. Real systems can also start a copy from a snapshot, as PostgreSQL's logical decoding allows, so a rebuild does not read the whole history."
-
+    - prompt: After an error, change 6 for order 1 arrives a second time. What should the receiver do?
+      choices:
+        - Ignore it, because it already has this number or a higher one
+        - Repeat it
+        - Stop receiving changes
+      answer: 0
+      reveal: A change can arrive more than once. The receiver remembers the highest number for each order and ignores everything that isn't higher.
+    - prompt: The search index is damaged. How do you create it again?
+      choices:
+        - Start with an empty index and repeat all stored changes, or start from a snapshot
+        - The app must write every row again
+        - This isn't possible
+      answer: 0
+      reveal: All changes are stored in their order. So you start with an empty index and repeat them. If there is a **snapshot** (a copy of one moment), you can start there and need only the changes after it.
 real_life:
   use: |-
-    CDC feeds search indexes, caches, analytics stores and other services from one database, without the app writing to each. PostgreSQL's logical decoding and tools built on it read the log; trigger-based change tables run inside every write, as part of its transaction.
+    With CDC, one database can supply a search index, a cache and reports.
 
-    The **outbox** pattern is a close cousin: the app writes the event to an outbox table in the same transaction as the change, and a relay publishes it.
+    A similar idea is the **outbox**: the app writes a message into an additional table, in the same transaction as the change. Another program reads this table and sends the messages. So there is never a change without its message.
   story:
     label: illustrative
     text: |-
-      A shop updated its search index inside the order request. When the search service was down, orders succeeded and the index silently missed them.
+      A shop changed its search index during the order. When the search service was down, the orders were saved, but the index didn't get the changes.
 
-      Moving to a change stream let the index catch up on its own after an outage, and a rebuild by replay fixed the missed orders.
-
-engineer_note: 'Say "CDC derives an ordered change stream from the database log or triggers, so followers stay in step without dual writes, and every consumer must be idempotent because delivery is at least once." Real CDC also has to handle schema changes, large transactions and log retention, which this model leaves out.'
-
+      Now the index follows the changes of the database. After an outage, it continues at its last position and gets everything that it has missed.
+engineer_note: With change data capture, the app writes only into the database, and other systems repeat the changes in their order. A change can arrive twice, so the receiver must ignore numbers that it knows.
 checks:
-- prompt: "A consumer applies change records but does not remember what it applied. It crashes and restarts from a few records back. What can go wrong?"
-  choices:
-  - "Records are applied twice, which breaks counters and sums but not simple overwrites"
-  - "Nothing, replays are harmless"
-  - "The log is deleted"
-  answer: 0
-  explanation: Replays feel harmless for overwrites, and they are. A change like "add 10" applied twice is wrong. Track the last applied change number per key.
-- prompt: "Why is the order of change records important?"
-  choices:
-  - "An update applied before the insert it follows, or after a later update, gives the wrong final state"
-  - "It is not, any order works"
-  - "Only for deletes"
-  answer: 0
-  explanation: The stream is a history, and a state depends on the order of its steps. Per-key order is the minimum a consumer needs.
-
+  - prompt: A receiver doesn't remember which changes it already has. After a crash, it starts a few changes earlier. What can go wrong?
+    choices:
+      - Some changes run twice. This makes sums and counters wrong
+      - Nothing, repeating is never a problem
+      - The log is deleted
+    answer: 0
+    explanation: If you set a value twice, the result is the same. But if you add 10 twice, it is wrong. So remember the last number.
+  - prompt: Why is the order of the changes important?
+    choices:
+      - If a newer change is followed by an older one, the result is wrong
+      - It isn't important
+      - Only for a delete
+    answer: 0
+    explanation: If "paid" comes after "shipped", the order has the wrong status at the end. At least the changes of one order must be in the correct order.
 deck:
-- level: core
-  question: What is change data capture?
-  weak: Copying the database.
-  s15: "Reading every insert, update and delete of a database as an ordered stream, so other systems can follow it."
-  s45: |-
-    CDC takes row changes from the database's own log (or from triggers) and publishes them as ordered records. Followers such as search indexes, caches and warehouses apply them to stay in step. The app writes to one place, and the stream carries the rest.
-  followup:
-    question: How does PostgreSQL do it?
-    answer: Logical decoding turns the write-ahead log into a stream of row changes.
-- level: why
-  question: Why is CDC better than the app writing to each system?
-  weak: It is newer.
-  s15: "A dual write can half-succeed and leave systems out of step. A stream from the log has one source of truth and can be replayed."
-  s45: |-
-    With a dual write, the first write can succeed and the second fail, and nothing records the gap. With CDC, the database commit is the one write. Followers read the committed changes in order and can resume or rebuild from a position, so a slow or failed follower catches up later.
-  followup:
-    question: What is the catch?
-    answer: Followers lag behind the table and must handle repeated records.
-- level: tradeoff
-  question: Triggers or log-based CDC?
-  weak: Triggers are always simpler.
-  s15: "Triggers are easy but add work to every write. Log-based CDC adds little work to writes but needs setup and log retention."
-  s45: |-
-    A trigger runs inside every write, so it adds work to each one, and an error in the trigger rolls the write back. Reading the write-ahead log moves the work out of the write path, and it needs the database to retain the log and a consumer that tracks its position. Reading the log has minimal impact on the database.
-  followup:
-    question: What happens if the consumer is down for long?
-    answer: The database must keep log segments for it, which uses disk, so a dead consumer needs an alarm.
-
+  - level: core
+    question: What is change data capture?
+    weak: Copying the database.
+    s15: Reading every insert, update and delete of a database as an ordered stream, so other systems can follow it.
+    s45: CDC takes row changes from the database's own log (or from triggers) and publishes them as ordered records. Followers such as search indexes, caches and warehouses apply them to stay in step. The app writes to one place, and the stream carries the rest.
+    followup:
+      question: How does PostgreSQL do it?
+      answer: Logical decoding turns the write-ahead log into a stream of row changes.
+  - level: why
+    question: Why is CDC better than the app writing to each system?
+    weak: It is newer.
+    s15: A dual write can half-succeed and leave systems out of step. A stream from the log has one source of truth and can be replayed.
+    s45: With a dual write, the first write can succeed and the second fail, and nothing records the gap. With CDC, the database commit is the one write. Followers read the committed changes in order and can resume or rebuild from a position, so a slow or failed follower catches up later.
+    followup:
+      question: What is the catch?
+      answer: Followers lag behind the table and must handle repeated records.
+  - level: tradeoff
+    question: Triggers or log-based CDC?
+    weak: Triggers are always simpler.
+    s15: Triggers are easy but add work to every write. Log-based CDC adds little work to writes but needs setup and log retention.
+    s45: A trigger runs inside every write, so it adds work to each one, and an error in the trigger rolls the write back. Reading the write-ahead log moves the work out of the write path, and it needs the database to retain the log and a consumer that tracks its position. Reading the log has minimal impact on the database.
+    followup:
+      question: What happens if the consumer is down for long?
+      answer: The database must keep log segments for it, which uses disk, so a dead consumer needs an alarm.
 resources:
-- title: 'PostgreSQL docs, "Logical Decoding Concepts" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
-  kind: docs
-  level: advanced
-  minutes: 10
-- title: 'SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_createtrigger.html
-  kind: docs
-  level: builder
-  minutes: 8
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Logical Decoding Concepts" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+    kind: docs
+    level: advanced
+    minutes: 10
+  - title: SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_createtrigger.html
+    kind: docs
+    level: builder
+    minutes: 8
 format: v3.1
 worked_scenario:
   domain: an order table and its change log
   story:
     label: illustrative
     text: |-
-      This is the lesson's run: four orders, a few updates and one delete. One trigger per kind of write copies each change into `order_changes`.
+      The example from above: four orders, a few changes and one delete. One trigger for each kind of change writes into `order_changes`.
 
-      Then the log is folded by taking each order's latest record, as the lesson's projection does. It runs in SQLite in memory.
-  goal: "Capture every write to orders as a numbered change record, then fold the log into the lesson's projection and check it against the table."
+      Then the program takes the latest change of each order and compares the result with the real table.
+  goal: Record every change of the table orders, calculate the current state from the changes, and compare it with the table.
   code: |-
     import sqlite3
 
@@ -230,33 +280,34 @@ worked_scenario:
         table = db.execute("SELECT * FROM orders").fetchall()
         return [len(log), log, projection, projection == table]
   walkthrough:
-  - line: 7
-    note: "Each trigger adds one change record after a write. The run numbers the records 1 to 8 in the order the writes happen."
-  - line: 25
-    note: "The lesson's update trigger, named orders_update here: after each updated row, log its id and new status."
-  - line: 26
-    note: "A delete has no NEW row, so the trigger reads OLD.id and logs NULL as the status."
-  - line: 27
-    note: "Three orders placed, two paid, one shipped, one deleted and one more placed: 8 writes, so 8 change records."
-  - line: 29
-    note: "The fold keeps each order's latest record and drops an order whose latest record is a delete: 1 shipped, 3 placed, 4 placed."
-  - line: 31
-    note: "The folded log matches the orders table row for row, so a follower can rebuild the table from the stream alone."
+    - line: 7
+      note: Each trigger adds a row after a change. The numbers 1 to 8 show the order.
+    - line: 25
+      note: 'The trigger for UPDATE: after each change, it stores the id and the new status.'
+    - line: 26
+      note: After a DELETE, there is no new row. So the trigger uses the id of the old one and stores NULL as the status.
+    - line: 27
+      note: '8 changes: 4 inserts, 3 updates and 1 delete.'
+    - line: 29
+      note: 'Take the latest change of each order and leave out deleted ones: 1 shipped, 3 placed, 4 placed.'
+    - line: 31
+      note: The result is the same as the table orders. So the changes alone are enough to create a copy.
 practice_scenario:
   domain: parcel tracking
   story:
     label: illustrative
     text: |-
-      A parcel tracking page follows a change stream from the courier's database. Each record is `[change_id, parcel, status]`, and change ids grow in the order the changes were made.
+      A page shows the status of parcels. It gets each change from the database of the delivery company: `[change_id, parcel, status]`. A newer change has a larger number.
 
-      After the follower restarts, the stream resends from an earlier position. The first version applied every record it received, so a resent "packed" overwrote "shipped".
+      After a restart, some changes arrive again. The first version used all of them, so an old "packed" replaced the newer "shipped".
   task: |-
-    Write `follow(records)`. Apply the records in arrival order, but skip any record whose `change_id` is not higher than the last one applied for that parcel.
+    Write `follow(records)`. Go through the changes in the given order. If the `change_id` isn't larger than the last one that you used for this parcel, skip the change.
 
-    Return `[statuses, skipped]`: a dict of each parcel's current status, and the list of skipped change ids in arrival order.
+    Return `[statuses, skipped]`. `statuses` contains the current status of each parcel. `skipped` is the list of the numbers that you have skipped, in their order.
   function:
     name: follow
-    params: [records]
+    params:
+      - records
   starter: |-
     def follow(records):
         statuses, skipped = {}, []
@@ -264,24 +315,69 @@ practice_scenario:
             statuses[parcel] = status
         return [statuses, skipped]
   tests:
-  - name: "changes in order"
-    args: [[[1, "P1", "packed"], [2, "P1", "shipped"]]]
-    expected: [{"P1": "shipped"}, []]
-  - name: "a resent old change is skipped"
-    args: [[[1, "P1", "packed"], [2, "P1", "shipped"], [1, "P1", "packed"]]]
-    expected: [{"P1": "shipped"}, [1]]
-  - name: "each parcel keeps its own position"
-    args: [[[1, "P1", "packed"], [3, "P2", "packed"], [2, "P1", "shipped"], [3, "P2", "packed"]]]
-    expected: [{"P1": "shipped", "P2": "packed"}, [3]]
-  - name: "the same change twice in a row"
-    args: [[[5, "P3", "delivered"], [5, "P3", "delivered"]]]
-    expected: [{"P3": "delivered"}, [5]]
-  - name: "no records"
-    args: [[]]
-    expected: [{}, []]
+    - name: changes in order
+      args:
+        - - - 1
+            - P1
+            - packed
+          - - 2
+            - P1
+            - shipped
+      expected:
+        - P1: shipped
+        - []
+    - name: a resent old change is skipped
+      args:
+        - - - 1
+            - P1
+            - packed
+          - - 2
+            - P1
+            - shipped
+          - - 1
+            - P1
+            - packed
+      expected:
+        - P1: shipped
+        - - 1
+    - name: each parcel keeps its own position
+      args:
+        - - - 1
+            - P1
+            - packed
+          - - 3
+            - P2
+            - packed
+          - - 2
+            - P1
+            - shipped
+          - - 3
+            - P2
+            - packed
+      expected:
+        - P1: shipped
+          P2: packed
+        - - 3
+    - name: the same change twice in a row
+      args:
+        - - - 5
+            - P3
+            - delivered
+          - - 5
+            - P3
+            - delivered
+      expected:
+        - P3: delivered
+        - - 5
+    - name: no records
+      args:
+        - []
+      expected:
+        - {}
+        - []
   hints:
-  - "Delivery is at least once, so a record can arrive again after a restart. Applying it again can move a parcel backwards."
-  - "Keep the last change_id applied per parcel, and skip a record whose id is not higher than that."
+    - After a restart, an old change can arrive again. If you use it, the parcel gets an old status.
+    - Remember the last number for each parcel. Use a change only if its number is larger.
   solution: |-
     def follow(records):
         statuses, skipped, last = {}, [], {}

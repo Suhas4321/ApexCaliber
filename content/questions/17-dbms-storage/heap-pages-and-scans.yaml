@@ -4,41 +4,37 @@ citadel_id: sql_dbms
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: '"Why does running SELECT * FROM logs WHERE user_id = 999 take
-    15 seconds on an unindexed table even when returning only 1 row?" Relational databases
-    do not store rows as text lines in a flat file. PostgreSQL and SQLite organize
-    data into fixed-size disk blocks (typically 8KB Heap Pages). Without an index,
-    the storage engine has no idea which page holds the record, forcing an exhaustive
-    Sequential Table Scan that loads every single 8KB disk block into RAM buffer pool
-    memory.'
-  brute_force: Executing unindexed `WHERE` queries across massive tables. The database
-    reads gigabytes of raw disk blocks from storage, saturating disk I/O channels
-    and blowing out database cache hit ratios.
+  problem_it_solves: |-
+    A table with logs has no index. The query `SELECT * FROM logs WHERE user_id = 999` returns only one row, but it takes 15 seconds. Why?
+
+    A database stores the rows of a table in **pages** (blocks with a fixed size, 8 kB in PostgreSQL). Without an index, it doesn't know which page contains the row. So it must read one page after the other. This is called a **sequential scan**.
+  brute_force: "Run such queries on large tables without an index. Then the database reads gigabytes from the disk to find one row."
   brute_force_complexity: O(N) disk page reads — reading millions of 8KB blocks.
-  key_insight: 'Rows inside 8KB heap pages are addressed by physical Tuple IDs (`ctid`:
-    page number, item index). An index is an auxiliary sorted structure mapping search
-    keys directly to `ctid` pointers, allowing the database to read exactly 1 disk
-    page instead of scanning thousands.'
+  key_insight: |-
+    Each row has an address, the **ctid**: the number of the page and the place of the row on this page. An index stores each value together with this address. So the database can go directly to the right page and doesn't have to read thousands of them.
+
+    In this task there is no index, so you count how many pages must be read.
   real_world: Suhas's DynamoDB to PostgreSQL migration (reducing latency from 200ms
     to 20ms by eliminating full-table scans with indexed lookups), and diagnosing
     PostgreSQL `EXPLAIN ANALYZE` reports showing `Seq Scan on large_table`.
 statement:
-  clean: "Implement a database disk page storage simulator using 8kb heap pages:\n\
-    `simulate_heap_scan(records: list[dict], page_capacity: int, search_id: int) ->\
-    \ dict`.\n\nGiven a list of database records where each record contains `{\"id\"\
-    : int, \"data\": str}`:\n1. Organize the records sequentially into fixed-size\
-    \ disk heap pages, where each page holds at most `page_capacity` records.\n  \
-    \ - Page indices start at 0.\n   - A record's physical tuple identifier `ctid`\
-    \ is a 2-element tuple: `(page_index, slot_index)`.\n2. Simulate an unindexed\
-    \ Sequential Table Scan searching for the record where `id == search_id`:\n  \
-    \ - The storage engine scans pages sequentially starting from page 0.\n   - For\
-    \ each page, it scans the slots from 0 to `page_capacity - 1`.\n   - If the target\
-    \ `search_id` is found, the scan halts immediately on that page.\n3. Return a\
-    \ dictionary containing:\n   - `total_pages`: total number of allocated pages\
-    \ (0 if records is empty).\n   - `pages_scanned`: number of disk pages loaded\
-    \ into memory before the target was found or table exhausted.\n   - `found`: boolean\
-    \ indicating if the record was located.\n   - `ctid`: the `[page_index, slot_index]`\
-    \ if found, otherwise `null`.\n"
+  clean: |
+    Simulate how a database searches a table in 8kb heap pages without an index. Write `simulate_heap_scan(records, page_capacity, search_id)`.
+
+    `records` is a list of rows such as `{"id": 1, "data": "A"}`. Put them on pages in the given order, with at most `page_capacity` rows on each page. The pages are numbered from 0, and the places (slots) on each page too. So the address of a row is `[page, slot]`. It is called `ctid`.
+
+    Now search for the row with the id `search_id`:
+
+    - Start with page 0 and read one page after the other.
+    - On each page, check the rows from the first to the last.
+    - If you find the row, stop. The following pages aren't read.
+
+    Return a dictionary with:
+
+    - `total_pages`: the number of all pages. It is 0 if there are no records.
+    - `pages_scanned`: how many pages were read.
+    - `found`: `True` if the row was found, else `False`.
+    - `ctid`: `[page, slot]` of the row, or `None` if it wasn't found.
   oa_story: '**PostgreSQL Storage Engine — Buffer Pool Diagnostic**
 
 
@@ -67,13 +63,12 @@ statement:
       {''id'': 3, ''data'': ''C''}], page_capacity = 2, search_id = 3'
     output: '{''total_pages'': 2, ''pages_scanned'': 2, ''found'': True, ''ctid'':
       [1, 0]}'
-    explanation: Page 0 has ids [1, 2], Page 1 has id [3]. Found on Page 1 slot 0
-      after scanning 2 pages.
+    explanation: "Page 0 contains the ids 1 and 2, and page 1 contains the id 3. The row is found on page 1 at the first place (slot 0), so 2 pages were read."
   - input: 'records = [{''id'': 1, ''data'': ''A''}], page_capacity = 2, search_id
       = 99'
     output: '{''total_pages'': 1, ''pages_scanned'': 1, ''found'': False, ''ctid'':
       null}'
-    explanation: Scanned all pages, target not found.
+    explanation: "There is only one page. It was read, but the id 99 isn't there. So found is False and there is no ctid."
   constraints:
   - records contains between 0 and 10,000 items
   - page_capacity >= 1
@@ -254,11 +249,9 @@ drills:
     \                return idx\n        return -1\n"
   hint: Loop with enumerate and return early.
 hints:
-- 'If `records` is empty, return total_pages: 0, pages_scanned: 0, found: False, ctid:
-  None.'
-- Divide records into chunks of size `page_capacity`.
-- 'Scan page by page: if `search_id` is found in page `p` at slot `s`, pages_scanned
-  is `p + 1` and ctid is `[p, s]`.'
+  - "If `records` is empty, return 0 pages, 0 pages read, `False` and `None`."
+  - "The number of pages is the number of rows divided by `page_capacity`, rounded up: `(len(records) + page_capacity - 1) // page_capacity`. Page `p` contains `records[p * page_capacity : (p + 1) * page_capacity]`."
+  - "Go through the pages and add 1 to `pages_scanned` for each one. If the row is on page `p` at place `s`, the `ctid` is `[p, s]`, and you can stop."
 solution:
   code: "class Solution:\n    def simulate_heap_scan(self, records: list[dict], page_capacity:\
     \ int, search_id: int) -> dict:\n        if not records:\n            return {\n\
@@ -274,21 +267,12 @@ solution:
     \n            if found:\n                break\n\n        return {\n         \
     \   \"total_pages\": total_pages,\n            \"pages_scanned\": pages_scanned,\n\
     \            \"found\": found,\n            \"ctid\": target_ctid,\n        }\n"
-  explanation: 'The simulator mirrors database buffer pool mechanics. Records are
-    chunked into 8KB page blocks.
+  explanation: |
+    First we calculate the number of pages. With 3 rows and 2 rows per page: (3 + 2 - 1) // 2 = 4 // 2 = 2 pages.
 
-    A sequential table scan iterates through pages starting at page 0.
+    Then we read page after page and add 1 to `pages_scanned` each time. If a row on the page has the right id, we store its address and stop.
 
-    Loading a page into memory increments `pages_scanned`.
-
-
-    If an item matches `search_id`, the scan halts immediately, returning the physical
-    `ctid = [page, slot]`.
-
-    If unindexed, searching for a non-existent key forces the engine to read every
-    single page into memory.
-
-    '
+    If the id doesn't exist, we must read all pages, because it could be on any of them. This is the reason why a query without an index is slow for a large table.
   time: O(N) worst case when searching unindexed heap pages
   space: O(1) auxiliary working memory
 pitch_script: '**(Clarify)** "We need to simulate physical 8KB heap page storage and

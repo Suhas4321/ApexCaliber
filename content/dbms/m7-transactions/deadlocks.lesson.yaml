@@ -1,177 +1,219 @@
 id: dbms-m7-deadlocks
 track: dbms
 module: dbms-m7
-title: "Deadlocks: two sessions waiting for each other"
-summary: "A deadlock is a cycle: A holds a row and waits for B's, while B waits for A's. PostgreSQL checks after deadlock_timeout (1 s by default) and aborts one. Lock in one order, and retry."
+title: 'Deadlock: two transactions wait for each other'
+summary: A has locked row 1 and needs row 2. B has locked row 2 and needs row 1. PostgreSQL finds this and stops one of them, and you can prevent it with a fixed order.
 tier: B
 level: builder
 position: 6
 minutes: 6
-prereqs: [dbms-m7-locking]
-as_of: "2026-12"
+prereqs:
+  - dbms-m7-locking
+as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/explicit-locking.html
-- title: 'PostgreSQL docs, "Lock Management" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-locks.html
-- title: 'PostgreSQL docs, "PostgreSQL Error Codes" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/errcodes-appendix.html
-- title: 'PostgreSQL source, "PostgreSQL Source Code: src/backend/storage/lmgr/deadlock.c Source File" (read 17 Dec 2026)'
-  url: https://doxygen.postgresql.org/deadlock_8c_source.html
-
-question: "Your logs show random 'deadlock detected' errors a few times a day. Nothing is broken, and a retry works. Why do two perfectly valid requests sometimes kill each other?"
-
+  - title: PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/explicit-locking.html
+  - title: PostgreSQL docs, "Lock Management" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-locks.html
+  - title: PostgreSQL docs, "PostgreSQL Error Codes" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/errcodes-appendix.html
+  - title: 'PostgreSQL source, "PostgreSQL Source Code: src/backend/storage/lmgr/deadlock.c Source File" (read 17 Dec 2026)'
+    url: https://doxygen.postgresql.org/deadlock_8c_source.html
+question: A few times a day, your log shows the error `deadlock detected`. The code is correct, and the second attempt always works. Why can two normal requests block each other?
 idea:
   text: |-
-    A **deadlock** happens when two sessions each hold a lock the other needs. A locks row 1 and wants row 2, while B locks row 2 and wants row 1. Neither can move.
+    A **deadlock** means that two transactions wait for each other:
 
-    PostgreSQL waits for `deadlock_timeout` (**1 second** by default) and then checks for a cycle. If it finds one, it **aborts one session** with `ERROR: deadlock detected` (SQLSTATE 40P01), and the other continues.
+    - A has locked row 1 and needs row 2.
+    - B has locked row 2 and needs row 1.
 
-    The cure is to take locks in a **consistent order**, so a cycle cannot form. Your code should also **retry** a transaction that was chosen as the victim.
+    Neither of them can continue, and neither gives its lock back.
+
+    If a transaction has been waiting for 1 second (the default of `deadlock_timeout`), PostgreSQL checks if there is such a circle. If so, it stops one of the transactions with the error `deadlock detected` (code 40P01). The other one can then continue.
+
+    You can prevent it: always lock the rows in the **same order**, for example the smallest id first. For the remaining cases, your code should **run the stopped transaction again**.
   figure:
     kind: flow
-    alt: "Session A holds row 1 and waits for row 2. Session B holds row 2 and waits for row 1. The waits form a cycle."
-    caption: "Illustrative: each session waits for the lock the other one holds."
+    alt: Session A holds row 1 and waits for row 2. Session B holds row 2 and waits for row 1. The waits form a cycle.
+    caption: Each session waits for the row that the other one has locked.
     nodes:
-    - {id: a, label: Session A, sub: holds row 1}
-    - {id: r2, label: Row 2, sub: held by B, accent: true}
-    - {id: b, label: Session B, sub: holds row 2}
-    - {id: r1, label: Row 1, sub: held by A, accent: true}
+      - id: a
+        label: Session A
+        sub: has locked row 1
+      - id: r2
+        label: Row 2
+        sub: locked by B
+        accent: true
+      - id: b
+        label: Session B
+        sub: has locked row 2
+      - id: r1
+        label: Row 1
+        sub: locked by A
+        accent: true
     edges:
-    - {from: a, to: r2, label: waits for}
-    - {from: r2, to: b}
-    - {from: b, to: r1, label: waits for}
-    - {from: r1, to: a}
-
+      - from: a
+        to: r2
+        label: waits for
+      - from: r2
+        to: b
+      - from: b
+        to: r1
+        label: waits for
+      - from: r1
+        to: a
 analogy:
   text: |-
-    Two cars meet on a one-lane bridge, one from each side. Each needs the other to back up.
+    Two cars meet on a narrow bridge with only one lane. Each one waits until the other drives back, so nobody moves.
 
-    Neither will move first, so a traffic officer waves one car back. The officer is the database's deadlock check.
-  breaks: Drivers can see each other. Two sessions cannot, so the database only finds the stuck pair when it checks after the timeout.
-
+    A police officer sends one of them back. In the database, PostgreSQL does this.
+  breaks: The drivers can see each other and talk. Transactions know nothing about each other, so only the database can find the circle.
 example:
   text: |-
-    Two transfers run at once. Transfer 1 moves money from account 1 to account 2, so it locks 1 and then 2. Transfer 2 moves from 2 to 1, so it locks 2 and then 1.
+    Transfer 1 sends money from account 1 to 2, and transfer 2 from 2 to 1, at the same moment.
 
-    If each gets its first lock before the other gets its second, they deadlock. If both always lock the **lower id first**, transfer 2 locks 1 first, waits for transfer 1 to finish, and there is no cycle.
+    **In the order of the transfer:**
+
+    - T1 locks 1, and T2 locks 2.
+    - T1 needs 2 and waits for T2. T2 needs 1 and waits for T1. This is a deadlock.
+
+    **Smallest id first:**
+
+    - Both want to lock account 1 first. T1 gets it, and T2 waits.
+    - T1 also locks 2 and finishes. Then T2 runs. There is no circle.
   figure:
     kind: table
-    alt: "Lock order for two transfers: without ordering, transfer 1 locks 1 then 2 and transfer 2 locks 2 then 1 so they can deadlock; with lowest-id-first both lock 1 then 2 so one simply waits."
-    caption: "Illustrative lock orders."
+    alt: 'Lock order for two transfers: without ordering, transfer 1 locks 1 then 2 and transfer 2 locks 2 then 1 so they can deadlock; with lowest-id-first both lock 1 then 2 so one simply waits.'
+    caption: Only the order of the locks is different.
     tables:
-    - title: "lock order"
-      columns: [rule, transfer 1, transfer 2, result]
-      highlight: [result]
-      rows:
-      - cells: [as written, "1 then 2", "2 then 1", "can deadlock"]
-      - cells: [lowest id first, "1 then 2", "1 then 2", "one waits"]
-
+      - title: lock order
+        columns:
+          - rule
+          - transfer 1
+          - transfer 2
+          - result
+        highlight:
+          - result
+        rows:
+          - cells:
+              - no rule
+              - 1 then 2
+              - 2 then 1
+              - a deadlock is possible
+          - cells:
+              - smallest id first
+              - 1 then 2
+              - 1 then 2
+              - one waits, then both finish
 visual:
-  intro: The only difference between the two rows is the order of locks. Same work, no cycle.
+  intro: What you can do, and why it helps.
   figure:
     kind: table
-    alt: "How to deal with deadlocks: lock in a fixed order, keep transactions short, retry the victim, and log deadlock errors."
-    caption: "A short checklist."
+    alt: 'How to deal with deadlocks: lock in a fixed order, keep transactions short, retry the victim, and log deadlock errors.'
+    caption: Four rules against deadlocks.
     tables:
-    - title: "deadlock checklist"
-      columns: [action, why]
-      highlight: [why]
-      rows:
-      - cells: ["lock in one order", "no cycle can form"]
-      - cells: ["keep transactions short", "locks are held less long"]
-      - cells: ["retry the victim", "the abort is safe and expected"]
-      - cells: ["log every deadlock", "repeats show the bad code path"]
+      - title: four rules
+        columns:
+          - rule
+          - why
+        highlight:
+          - why
+        rows:
+          - cells:
+              - always lock in the same order
+              - they can't wait for each other in a circle
+          - cells:
+              - keep transactions short
+              - each lock lasts only a short time
+          - cells:
+              - run the stopped transaction again
+              - it has changed nothing, so this is safe
+          - cells:
+              - write every deadlock into a log
+              - so you find the code that causes them
   predict:
-  - prompt: "PostgreSQL detects a deadlock between two sessions. What does it do?"
-    choices:
-    - "Aborts one session with an error, and the other continues"
-    - "Aborts both"
-    - "Waits forever"
-    answer: 0
-    reveal: "One session is chosen as the victim and gets `deadlock detected`. Its locks are released, so the other can finish. The victim should simply retry."
-  - prompt: "Two sessions each lock rows 5 and 9, but session 1 locks 5 then 9 and session 2 locks 9 then 5. Which change removes the deadlock risk?"
-    choices:
-    - "Make both lock the lower id first"
-    - "Make the transactions longer"
-    - "Raise deadlock_timeout"
-    answer: 0
-    reveal: "A cycle needs opposite orders. If every session takes the lower id first, one just waits behind the other. A longer timeout only delays the check."
-
+    - prompt: PostgreSQL finds a deadlock between two transactions. What does it do?
+      choices:
+        - It stops one of them with an error, and the other one continues
+        - It stops both
+        - It waits forever
+      answer: 0
+      reveal: One transaction gets the error `deadlock detected` and is reverted. Its locks are gone, so the other one can continue. The stopped one should run again.
+    - prompt: Two transactions lock the rows 5 and 9. Session 1 locks 5 and then 9, and session 2 locks 9 and then 5. What prevents a deadlock?
+      choices:
+        - Both lock the smaller id first
+        - Make the transactions longer
+        - Increase deadlock_timeout
+      answer: 0
+      reveal: If both lock row 5 first, one of them simply waits for the other. A circle needs different orders. A longer deadlock_timeout only means that they wait longer.
 real_life:
   use: |-
-    Deadlocks are normal on busy systems, and they are not a database bug. The fix is in your code: sort the ids you will lock, update parent rows before child rows everywhere, and wrap the transaction in a **retry**.
+    Deadlocks can happen in every busy database. They aren't a mistake in PostgreSQL.
 
-    Search the log for `deadlock detected`. PostgreSQL prints the two statements involved, which shows which code paths clash.
+    - Sort the ids before you lock several rows.
+    - Keep transactions short.
+    - If a transaction was stopped, run it again.
+    - Search your log for `deadlock detected`. PostgreSQL also writes the two commands there, so you can find the code.
   story:
     label: illustrative
     text: |-
-      A batch job updated orders in id order, while a web request updated the same orders in the order the user clicked them. A few times a day they deadlocked.
+      A program changed orders in the order of their ids. At the same time, a web page changed the same orders in the order in which the user had clicked on them. A few times a day, there was a deadlock.
 
-      Sorting the ids in the web request removed the cycles. The retry stayed in as a safety net.
-
-engineer_note: Say "a deadlock is a cycle of lock waits; PostgreSQL aborts one session after deadlock_timeout, and I prevent it by locking in a consistent order and retrying the victim."
-
-# VERIFY: deadlock_timeout default is one second (PostgreSQL docs, runtime-config-locks); the deadlock error text is "deadlock detected" and the server log detail lists each process's query (deadlock.c, DeadLockReport); its SQLSTATE is 40P01, condition name deadlock_detected (errcodes-appendix); deadlocks are resolved by aborting one transaction (explicit-locking)
+      The team now sorts the ids in the web page too. If a transaction is still stopped, the code runs it again.
+engineer_note: Lock rows always in the same order, for example the smallest id first, so that there can't be a circle. If PostgreSQL still stops a transaction, run it again.
 checks:
-- prompt: "What is the best long-term fix for frequent deadlocks?"
-  choices:
-  - "Take locks in the same order in every code path"
-  - "Increase deadlock_timeout to 10 minutes"
-  - "Disable locking"
-  answer: 0
-  explanation: A longer timeout feels like giving the system more room. It only makes stuck sessions wait longer. A fixed lock order stops the cycle from forming.
-- prompt: "A request fails with 'deadlock detected'. What should the application do?"
-  choices:
-  - "Retry the transaction"
-  - "Show the user a crash page and stop"
-  - "Commit what ran so far"
-  answer: 0
-  explanation: The error looks like a failure, but the aborted transaction left no changes. Running it again usually succeeds, because the other session has finished.
-
+  - prompt: You often have deadlocks. What is the best solution?
+    choices:
+      - Lock the rows in the same order everywhere in the code
+      - Set deadlock_timeout to 10 minutes
+      - Switch locks off
+    answer: 0
+    explanation: With the same order everywhere, there can't be a circle. With a longer timeout, the transactions only wait longer before one of them is stopped.
+  - prompt: A request fails with 'deadlock detected'. What should the app do?
+    choices:
+      - Run the transaction again
+      - Show an error page and stop
+      - Save what was done so far
+    answer: 0
+    explanation: The stopped transaction was reverted, so nothing was changed. If you run it again, it normally works, because the other one has finished.
 deck:
-- level: core
-  question: What is a deadlock and how does PostgreSQL handle it?
-  weak: Two queries stuck.
-  s15: "Two or more sessions wait for each other's locks in a cycle. After deadlock_timeout (1 s by default) PostgreSQL aborts one and lets the rest continue."
-  s45: |-
-    Session A holds row 1 and waits for row 2, while session B holds row 2 and waits for row 1. Nobody can progress. PostgreSQL does not check on every wait, because the check costs time. After `deadlock_timeout` it looks for a cycle, and if there is one it aborts one transaction with `deadlock detected`.
-  followup:
-    question: Does the aborted transaction keep any changes?
-    answer: No. It is rolled back, so the application can safely run it again from the start.
-- level: tradeoff
-  question: How do you prevent deadlocks?
-  weak: Be careful.
-  s15: "Lock rows in a consistent order, keep transactions short, and retry if one is chosen as the victim."
-  s45: |-
-    A cycle needs sessions that take the same locks in opposite orders. If every code path sorts the ids it will touch, or always updates tables in one order, cycles cannot form. Short transactions hold locks briefly, so clashes are rarer. Even then, keep a retry, because rare deadlocks can still happen.
-  followup:
-    question: Should I raise deadlock_timeout?
-    answer: Rarely. The default of one second is a balance, and a higher value only makes deadlocked sessions wait longer before one is aborted.
-
+  - level: core
+    question: What is a deadlock and how does PostgreSQL handle it?
+    weak: Two queries stuck.
+    s15: Two or more sessions wait for each other's locks in a cycle. After deadlock_timeout (1 s by default) PostgreSQL aborts one and lets the rest continue.
+    s45: Session A holds row 1 and waits for row 2, while session B holds row 2 and waits for row 1. Nobody can progress. PostgreSQL does not check on every wait, because the check costs time. After `deadlock_timeout` it looks for a cycle, and if there is one it aborts one transaction with `deadlock detected`.
+    followup:
+      question: Does the aborted transaction keep any changes?
+      answer: No. It is rolled back, so the application can safely run it again from the start.
+  - level: tradeoff
+    question: How do you prevent deadlocks?
+    weak: Be careful.
+    s15: Lock rows in a consistent order, keep transactions short, and retry if one is chosen as the victim.
+    s45: A cycle needs sessions that take the same locks in opposite orders. If every code path sorts the ids it will touch, or always updates tables in one order, cycles cannot form. Short transactions hold locks briefly, so clashes are rarer. Even then, keep a retry, because rare deadlocks can still happen.
+    followup:
+      question: Should I raise deadlock_timeout?
+      answer: Rarely. The default of one second is a balance, and a higher value only makes deadlocked sessions wait longer before one is aborted.
 resources:
-- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/explicit-locking.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'PostgreSQL docs, "Lock Management" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-locks.html
-  kind: docs
-  level: advanced
-  minutes: 8
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/explicit-locking.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: PostgreSQL docs, "Lock Management" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-locks.html
+    kind: docs
+    level: advanced
+    minutes: 8
 format: v3.1
 worked_scenario:
   domain: money transfers
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. Transfer 1 moves money from account 1 to account 2, and transfer 2 moves it from account 2 to account 1, at the same moment.
+      The example from above: T1 sends money from account 1 to 2, and T2 from 2 to 1, at the same moment.
 
-      The program lets each transfer take its first lock, then asks for its second, and builds a wait-for graph: who waits for whom. A cycle in that graph is a deadlock. It does this for the locks as written and for lowest id first.
-  goal: "Build the wait-for graph for both lock orders and check it for a cycle."
+      Each transfer locks its first account and then needs the second one. The program writes down who waits for whom, and checks if there is a circle. It does this for both orders.
+  goal: Find out who waits for whom with both orders, and check if there is a circle.
   code: |-
     def step(plans):
         """Take each first lock if free, then ask for the next."""
@@ -200,33 +242,34 @@ worked_scenario:
         return [as_written, has_cycle(as_written),
                 ordered, has_cycle(ordered)]
   walkthrough:
-  - line: 6
-    note: "The first lock is free, so the session takes it and goes on to ask for its second row."
-  - line: 9
-    note: "The first row is already locked, so the session waits for it without holding anything."
-  - line: 10
-    note: "The wait-for graph: each waiting session points at the session that holds the row it wants."
-  - line: 18
-    note: "Following the arrows led back to where it started: a cycle, so these sessions can never move on their own."
-  - line: 23
-    note: "As written, T1 holds 1 and waits for 2 while T2 holds 2 and waits for 1. That cycle is the deadlock PostgreSQL would break by aborting one."
-  - line: 24
-    note: "Lowest id first, T2 asks for 1 first and just waits for T1. There is no cycle, so T1 finishes and then T2 runs."
+    - line: 6
+      note: The first row is free, so the transaction locks it. Then it needs the second one.
+    - line: 9
+      note: The first row is already locked. So the transaction waits and has no lock itself.
+    - line: 10
+      note: The result shows for each waiting transaction who has the row that it needs.
+    - line: 18
+      note: 'If you follow the arrows and come back to the start, there is a circle: a deadlock.'
+    - line: 23
+      note: T1 has 1 and waits for 2. T2 has 2 and waits for 1. PostgreSQL would stop one of them.
+    - line: 24
+      note: With the smallest id first, T2 only waits for T1. There is no circle, and both can finish.
 practice_scenario:
   domain: warehouse robots
   story:
     label: illustrative
     text: |-
-      Warehouse robots reserve aisles, and a robot that needs a reserved aisle waits for the robot holding it. The control system keeps a map of who waits for whom.
+      In a warehouse, robots reserve the way between the shelves. If a way is already reserved, a robot waits for the other one.
 
-      The first deadlock check only looked for two robots waiting on each other. A ring of three robots froze the floor for an hour.
+      The first check for deadlocks only looked for two robots that wait for each other. Then three robots formed a circle, and everything stood still for an hour.
   task: |-
-    Write `find_cycle(waits)`. `waits` maps each waiting robot to the robot it waits for. Each robot waits for at most one other.
+    Write `find_cycle(waits)`. `waits` tells for each waiting robot which other robot it waits for. Each robot waits for at most one other.
 
-    Return the robots that are part of any cycle, sorted. A robot that only waits on a cycle, without being in it, is not part of it.
+    Return the sorted names of all robots that are part of a circle. A robot that waits for a robot in the circle, but isn't in the circle itself, doesn't belong to it.
   function:
     name: find_cycle
-    params: [waits]
+    params:
+      - waits
   starter: |-
     def find_cycle(waits):
         stuck = set()
@@ -235,24 +278,42 @@ practice_scenario:
                 stuck.update([a, b])
         return sorted(stuck)
   tests:
-  - name: "two robots"
-    args: [{"r1": "r2", "r2": "r1"}]
-    expected: ["r1", "r2"]
-  - name: "a ring of three"
-    args: [{"r1": "r2", "r2": "r3", "r3": "r1"}]
-    expected: ["r1", "r2", "r3"]
-  - name: "a chain is not a cycle"
-    args: [{"r1": "r2", "r2": "r3"}]
-    expected: []
-  - name: "waiting on a cycle is not being in it"
-    args: [{"r4": "r1", "r1": "r2", "r2": "r1"}]
-    expected: ["r1", "r2"]
-  - name: "nobody waits"
-    args: [{}]
-    expected: []
+    - name: two robots
+      args:
+        - r1: r2
+          r2: r1
+      expected:
+        - r1
+        - r2
+    - name: a ring of three
+      args:
+        - r1: r2
+          r2: r3
+          r3: r1
+      expected:
+        - r1
+        - r2
+        - r3
+    - name: a chain is not a cycle
+      args:
+        - r1: r2
+          r2: r3
+      expected: []
+    - name: waiting on a cycle is not being in it
+      args:
+        - r4: r1
+          r1: r2
+          r2: r1
+      expected:
+        - r1
+        - r2
+    - name: nobody waits
+      args:
+        - {}
+      expected: []
   hints:
-  - "Follow the arrows from each robot until you reach a robot that waits for nobody, or one you have already passed."
-  - "If you come back to a robot on your path, the cycle is the part of the path from that robot on."
+    - Start at each robot and follow who waits for whom. Stop at a robot that doesn't wait, or that you have already visited.
+    - If you come to a robot that is already on your way, the circle starts there. Everything before it doesn't belong to the circle.
   solution: |-
     def find_cycle(waits):
         stuck = set()

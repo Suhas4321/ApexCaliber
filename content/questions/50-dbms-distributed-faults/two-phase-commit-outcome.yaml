@@ -4,26 +4,30 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: Several databases must commit one order together. After a coordinator crash an operator
-    needs to know which participants are stuck waiting.
-  brute_force: Assume the crash always leaves everyone aborted. A participant that voted yes cannot know
-    that.
+  problem_it_solves: "Several databases must save an order together: all of them or none. A **coordinator** asks everybody and then decides. If it crashes at the wrong moment, some databases are blocked. You want to find out which ones."
+  brute_force: "Assume that everything is reverted after a crash. But a database that has said yes doesn't know the decision and must not decide alone."
   brute_force_complexity: O(N), and wrong about who is blocked.
-  key_insight: A yes vote is a promise to follow the decision. If the coordinator dies before it records
-    a decision, every participant that voted yes must wait. A participant that voted no has already aborted.
+  key_insight: |-
+    - Whoever has said yes has promised to follow the decision. Without a decision, they must wait.
+    - Whoever has said no knows that the result can only be `abort`, so they don't have to wait.
+    - If the decision was already stored, the coordinator can send it again after the restart.
   real_world: Prepared transactions in PostgreSQL and why they should not be left open.
 statement:
   clean: |
-    Model one round of two-phase commit: `commit_outcome(votes: list, crash: str) -> dict`.
+    Simulate one round of two-phase commit. Write `commit_outcome(votes, crash)`.
 
-    `votes` holds one `"yes"` or `"no"` per participant. `crash` is one of:
-    - `"none"`: the coordinator works normally;
-    - `"before_decision"`: the coordinator crashes after collecting the votes and before recording any decision;
-    - `"after_decision"`: it crashes after recording the decision, and then recovers and resends it.
+    `votes` contains `"yes"` or `"no"` for each participant. `crash` tells you when the coordinator crashes:
 
-    The decision is `"commit"` if every vote is `"yes"`, otherwise `"abort"`. If the coordinator crashes before it records a decision, there is no decision.
+    - `"none"`: it doesn't crash.
+    - `"before_decision"`: it has all answers but crashes before it stores a decision.
+    - `"after_decision"`: it has already stored the decision. After the restart, it sends it again.
 
-    Return `{"decision": ..., "blocked": [...]}`: the decision (`None` if there is none) and the indices of participants that are blocked, waiting for a decision they cannot learn. A participant that voted `"no"` is never blocked.
+    The decision is `"commit"` if all have said yes, and else `"abort"`. If the coordinator crashes before the decision, there is none.
+
+    Return a dictionary with:
+
+    - `decision`: `"commit"`, `"abort"` or `None`.
+    - `blocked`: the positions of all participants that must wait. These are the ones with `"yes"` if there is no decision. A participant with `"no"` never has to wait.
   oa_story: |
     **Incident review: stuck prepared transactions**
 
@@ -35,10 +39,10 @@ statement:
   examples:
   - input: votes = ['yes','yes','yes'], crash = 'before_decision'
     output: '{''decision'': None, ''blocked'': [0, 1, 2]}'
-    explanation: Nobody knows the outcome.
+    explanation: "All have said yes, but there is no decision. So all three must wait."
   - input: votes = ['yes','no','yes'], crash = 'none'
     output: '{''decision'': ''abort'', ''blocked'': []}'
-    explanation: One no vote aborts the transaction.
+    explanation: "One no is enough: the decision is abort. The coordinator sends it to everybody, so nobody has to wait."
   constraints:
   - 0 <= len(votes) <= 50
   - crash is one of the three strings above
@@ -129,9 +133,9 @@ tests:
     blocked: []
 visualize_test: 0
 hints:
-- The decision depends on every vote, but only when the coordinator records one.
-- A crash before the decision leaves no decision at all.
-- Blocked participants are exactly the ones that voted yes, and only when there is no decision.
+  - "In which of the three cases is there no decision?"
+  - "Without a decision, look for all positions with `\"yes\"`. In the other two cases, nobody is blocked."
+  - "`[i for i, vote in enumerate(votes) if vote == \"yes\"]` returns the positions. `all(vote == \"yes\" for vote in votes)` tells you if everybody has said yes."
 solution:
   code: |
     class Solution:
@@ -141,9 +145,13 @@ solution:
                 return {"decision": None, "blocked": blocked}
             decision = "commit" if all(vote == "yes" for vote in votes) else "abort"
             return {"decision": decision, "blocked": []}
-  explanation: If the coordinator crashes before deciding, there is no decision and every yes-voter is
-    blocked. Otherwise the decision is commit only when all votes are yes, and nobody is blocked because
-    a recorded decision can be resent.
+  explanation: |
+    There are only two cases:
+
+    - **Crash before the decision:** the decision is `None`. Everybody with `"yes"` must wait and keeps the locks. For yes, no, yes, these are the positions 0 and 2.
+    - **All other cases:** the decision is known, or it is sent again after the restart. So nobody is blocked in the end.
+
+    One `"no"` is enough for `"abort"`. For an empty list, `all(...)` returns `True`, so the decision is `"commit"`.
   time: O(N)
   space: O(N)
 pitch_script: |

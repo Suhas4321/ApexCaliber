@@ -1,182 +1,220 @@
 id: dbms-m7-wal-recovery
 track: dbms
 module: dbms-m7
-title: "The write-ahead log: how a commit survives a power cut"
-summary: The database writes each change to a log before it changes the data pages. After a crash it replays the log from the last checkpoint, so every committed change comes back and unfinished ones are ignored.
+title: 'Write-ahead log: why a saved change survives a power cut'
+summary: The database first writes each change into a log file and changes the table files later. After a crash, it reads the log and repeats the missing changes.
 tier: B
 level: builder
 position: 2
 minutes: 7
-prereqs: [dbms-m7-acid]
+prereqs:
+  - dbms-m7-acid
 sources:
-- title: 'PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-intro.html
-- title: 'PostgreSQL docs, "WAL Configuration" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-configuration.html
-- title: 'PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery (PITR)" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/continuous-archiving.html
-- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby.html
-- title: 'PostgreSQL docs, "Asynchronous Commit" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-async-commit.html
-- title: 'PostgreSQL docs, "Reliability" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-reliability.html
-
-question: "A commit returns 'success', and a second later the power fails. The data files were never fully updated, yet the change is still there when the server restarts. Where was it stored?"
-
+  - title: PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-intro.html
+  - title: PostgreSQL docs, "WAL Configuration" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-configuration.html
+  - title: PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery (PITR)" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/continuous-archiving.html
+  - title: PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby.html
+  - title: PostgreSQL docs, "Asynchronous Commit" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-async-commit.html
+  - title: PostgreSQL docs, "Reliability" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-reliability.html
+question: Your `COMMIT` was successful, and one second later there is a power cut. The new value was not yet in the file of the table. After the restart, it is there, so where did the database get it from?
 idea:
   text: |-
-    Updating many scattered data pages on every commit would be slow. So PostgreSQL first appends a short description of the change to the **write-ahead log (WAL)**, a file that is only ever added to. A commit is durable once its log record reaches disk.
+    A transaction can change many pages in different places. Writing all of them to the disk at every `COMMIT` would be slow.
 
-    The data pages are changed in memory and written to disk later. If the server crashes first, it **replays** the log on startup and redoes the changes that were not yet in the data files.
+    So PostgreSQL first writes a short description of each change into a log file, the **write-ahead log (WAL)**. New entries are only added at the end, which is fast. As soon as they are safely on the disk, the `COMMIT` is successful.
 
-    A **checkpoint** forces all changed pages to disk and marks a point in the log. Recovery only needs to replay from the last checkpoint.
+    The pages of the table are changed in memory and written to the disk later. After a crash, PostgreSQL reads the log and repeats the changes that are missing in the table files.
+
+    From time to time, there is a **checkpoint**: all changed pages are written to the disk. So after a crash, only the log after the last checkpoint is needed.
   figure:
     kind: flow
-    alt: "A commit writes a log record to the WAL on disk first. Data pages are written later. After a crash, recovery replays the log from the last checkpoint."
-    caption: "Illustrative: log first, data pages later, replay after a crash."
+    alt: A commit writes a log record to the WAL on disk first. Data pages are written later. After a crash, recovery replays the log from the last checkpoint.
+    caption: First the log, and later the pages. After a crash, the log is read again.
     motion: dot
     nodes:
-    - {id: tx, label: Commit, sub: change made}
-    - {id: wal, label: WAL on disk, sub: append record, accent: true}
-    - {id: pg, label: Data pages, sub: written later}
-    - {id: rec, label: Crash recovery, sub: replay the log}
+      - id: tx
+        label: Commit
+        sub: change made
+      - id: wal
+        label: WAL on disk
+        sub: add an entry
+        accent: true
+      - id: pg
+        label: Data pages
+        sub: written later
+      - id: rec
+        label: Crash recovery
+        sub: read the log again
     edges:
-    - {from: tx, to: wal}
-    - {from: wal, to: pg, label: later}
-    - {from: wal, to: rec, label: after crash}
-
+      - from: tx
+        to: wal
+      - from: wal
+        to: pg
+        label: later
+      - from: wal
+        to: rec
+        label: after crash
 analogy:
   text: |-
-    A librarian keeps a logbook. Before moving any book, they write "move book 12 to shelf C" in the book, in ink, in order.
+    Before a librarian moves a book, they write it into a notebook: "Move book 12 to shelf C".
 
-    If the lights go out mid-move, they read the logbook and finish every move that was written. Shelving can wait, but the log cannot.
-  breaks: A logbook is read by a person. The WAL is replayed automatically on startup, and it is also the stream that replicas use to copy changes, which a later lesson covers.
-
+    If there is a power cut, they read the notebook afterwards and do everything that isn't done yet.
+  breaks: A person decides when to read the notebook. A database reads its log automatically at the start. The log is also used to send changes to copies of the database (module 8).
 example:
   text: |-
-    Say the log holds three records: set A to 5 (committed), set B to 9 (committed), set C to 7 (no commit record). The server crashes after the last checkpoint.
+    After the last checkpoint, the log contains three changes:
 
-    Recovery replays A and B, because they committed. It does not keep C, because that transaction never committed.
+    - A = 5, with `COMMIT`
+    - B = 9, with `COMMIT`
+    - C = 7, without `COMMIT`
+
+    Now the server crashes. After the restart, A is 5 and B is 9. The change of C isn't kept, because its transaction was never finished.
   figure:
     kind: table
-    alt: "Recovery after a crash: records for A and B were committed so they are replayed and kept; the record for C had no commit so it is not kept."
-    caption: "Illustrative log. Recovery redoes committed work and ignores the rest."
+    alt: 'Recovery after a crash: records for A and B were committed so they are replayed and kept; the record for C had no commit so it is not kept.'
+    caption: Only changes with a COMMIT are kept.
     tables:
-    - title: "WAL records after the last checkpoint"
-      columns: [record, committed, after recovery]
-      highlight: [after recovery]
-      rows:
-      - cells: ["set A = 5", "yes", "kept"]
-      - cells: ["set B = 9", "yes", "kept"]
-      - cells: ["set C = 7", "no", "not kept"]
-
+      - title: log entries after the last checkpoint
+        columns:
+          - entry
+          - committed
+          - after recovery
+        highlight:
+          - after recovery
+        rows:
+          - cells:
+              - set A = 5
+              - 'yes'
+              - kept
+          - cells:
+              - set B = 9
+              - 'yes'
+              - kept
+          - cells:
+              - set C = 7
+              - 'no'
+              - not kept
 visual:
-  intro: "The same story as a table. The point is the order: log first, data later, and only committed work survives."
+  intro: Follow one COMMIT step by step. From which step on is the change safe?
   figure:
     kind: table
-    alt: "Order of events for a commit: write log record, flush log to disk, report success, write data pages later, checkpoint."
-    caption: "Why the order matters: success is reported only after the log is on disk."
+    alt: 'Order of events for a commit: write log record, flush log to disk, report success, write data pages later, checkpoint.'
+    caption: The database reports success only after the log is on the disk.
     tables:
-    - title: "life of a commit"
-      columns: [step, event, power loss safe]
-      highlight: [power loss safe]
-      rows:
-      - cells: ["1", "write change to the log", "no"]
-      - cells: ["2", "flush the log to disk", "now yes"]
-      - cells: ["3", "report COMMIT success", "yes"]
-      - cells: ["4", "write data pages later", "yes"]
-      - cells: ["5", "checkpoint", "yes"]
+      - title: the steps of a COMMIT
+        columns:
+          - step
+          - what happens
+          - safe if the power fails?
+        highlight:
+          - safe if the power fails?
+        rows:
+          - cells:
+              - '1'
+              - the change is added to the log
+              - 'no'
+          - cells:
+              - '2'
+              - the log is stored on the disk
+              - yes, from now on
+          - cells:
+              - '3'
+              - the database reports success
+              - 'yes'
+          - cells:
+              - '4'
+              - the pages are written later
+              - 'yes'
+          - cells:
+              - '5'
+              - 'checkpoint: all pages are on the disk'
+              - 'yes'
   predict:
-  - prompt: "The server reported COMMIT success, then lost power before the data pages were written. Is the change lost?"
-    choices:
-    - "No, the log record was already on disk, so recovery replays it"
-    - "Yes, only data pages count"
-    - "It depends on the table size"
-    answer: 0
-    reveal: "Success is reported only after the log is flushed to disk. On restart, recovery replays the log and redoes the change."
-  - prompt: "What does a checkpoint give you?"
-    choices:
-    - "A shorter recovery, because replay can start from the checkpoint"
-    - "A backup of the whole database"
-    - "Faster commits"
-    answer: 0
-    reveal: "At a checkpoint all changed pages are on disk, so older log is no longer needed for recovery. A checkpoint is not a backup, and it costs I/O rather than saving it."
-
+    - prompt: The database has reported a successful COMMIT. Then there is a power cut, and the pages of the table were not yet written. Is the change lost?
+      choices:
+        - No, the entry in the log is on the disk, and the change is repeated
+        - Yes, only the pages of the table count
+        - It depends on the size of the table
+      answer: 0
+      reveal: Success is reported only when the log entry is on the disk. After the restart, the database reads the log and repeats the change.
+    - prompt: What is the advantage of a checkpoint?
+      choices:
+        - Starting after a crash is faster, because less of the log must be read
+        - It is a backup of the whole database
+        - Each COMMIT is faster
+      answer: 0
+      reveal: At a checkpoint, all changed pages are on the disk. So after a crash, the older part of the log isn't needed. A checkpoint isn't a backup, and it means additional work for the disk.
 real_life:
   use: |-
-    This is why commits are fast and safe together: one append to the log, not many random page writes. It is also why disks with a **fast, honest flush** matter for databases.
+    Because of the log, a `COMMIT` is both fast and safe. This works only if the disk really stores the data when it says so. Some cheap disks keep it in a temporary memory and lose it in a power cut.
 
-    The same log feeds **replicas** and **point-in-time recovery**, which later lessons cover.
+    The same log is also used for two other things that you will learn later: copies of the database (**replicas**), and restoring the database to a certain time (**point-in-time recovery**).
   story:
     label: illustrative
     text: |-
-      A small team's server rebooted after a power cut. They braced for lost orders.
+      After a power cut, a small team was afraid that it had lost orders.
 
-      The database started, replayed its log for a few seconds, and every order that had returned success was still there.
-
-engineer_note: Say "the WAL records each change before the data pages change, so a commit is durable once the log is flushed, and recovery replays the log from the last checkpoint."
-
-# VERIFY: PostgreSQL docs, wal-intro: changes to data files must be written only after they have been logged; checkpoints guarantee the data files contain all information written before the checkpoint (wal-configuration)
+      The database started and read its log for a few seconds. Every order with a successful `COMMIT` was there.
+engineer_note: The database writes a change into the log before it changes the table files. So a `COMMIT` is safe as soon as the log is on the disk, and after a crash only the log since the last checkpoint is needed.
 checks:
-- prompt: "Why does a database write to the log before the data pages?"
-  choices:
-  - "A log append is one cheap sequential write, and it is enough to rebuild the pages after a crash"
-  - "Data pages are always larger than the log"
-  - "To make queries faster"
-  answer: 0
-  explanation: Writing the data pages first feels more direct. But many scattered page writes are slow, and a crash in the middle would leave them half done. The log is the safe, quick record.
-- prompt: "After a crash, which transactions does recovery keep?"
-  choices:
-  - "Those with a commit record in the log"
-  - "All transactions that started"
-  - "Only the last one"
-  answer: 0
-  explanation: Keeping everything that started sounds safest, but unfinished work would be half applied. Only committed transactions are redone.
-
+  - prompt: Why does the database write the log first and not the pages of the table?
+    choices:
+      - Adding entries at the end of a file is fast, and it is enough to repeat the changes after a crash
+      - The pages of the table are always larger than the log
+      - So that queries are faster
+    answer: 0
+    explanation: The entries are added at the end of one file, which is fast. The pages are in many different places. With the log, the database can repeat the changes after a crash.
+  - prompt: Which transactions are kept after a crash?
+    choices:
+      - The ones with a COMMIT in the log
+      - All transactions that were started
+      - Only the last one
+    answer: 0
+    explanation: Only if there is a COMMIT in the log was the transaction finished. The changes of the others aren't kept, because maybe only half of them were done.
 deck:
-- level: core
-  question: What is the write-ahead log and why does it exist?
-  weak: A log of changes.
-  s15: "Changes are appended to the log before the data pages change. A commit is durable when its log record is on disk, and recovery replays the log."
-  s45: |-
-    The write-ahead log is an append-only record of every change. The rule is log first, data second. Because a log append is sequential and cheap, commits are fast, and the data pages can be written later in the background. After a crash the database replays the log from the last checkpoint, redoing committed work.
-  followup:
-    question: What does a checkpoint do?
-    answer: It flushes all changed pages to disk and records a point in the log, so recovery only has to replay from there.
-- level: tradeoff
-  question: What other jobs does the WAL do?
-  weak: Nothing.
-  s15: "It feeds replicas, which replay the same log, and it enables point-in-time recovery from a base backup plus the archived log."
-  s45: |-
-    Because the log describes every change in order, a replica can follow the primary by replaying it. A base backup plus the archived log can rebuild the database to any moment. The cost is extra disk writes, and old log files must be kept or archived until they are no longer needed. A busy database can produce a lot of WAL.
-  followup:
-    question: Does synchronous commit change durability?
-    answer: Turning it off lets the server report success before the log is flushed. It is faster, but a crash can lose the last few commits.
-
+  - level: core
+    question: What is the write-ahead log and why does it exist?
+    weak: A log of changes.
+    s15: Changes are appended to the log before the data pages change. A commit is durable when its log record is on disk, and recovery replays the log.
+    s45: The write-ahead log is an append-only record of every change. The rule is log first, data second. Because a log append is sequential and cheap, commits are fast, and the data pages can be written later in the background. After a crash the database replays the log from the last checkpoint, redoing committed work.
+    followup:
+      question: What does a checkpoint do?
+      answer: It flushes all changed pages to disk and records a point in the log, so recovery only has to replay from there.
+  - level: tradeoff
+    question: What other jobs does the WAL do?
+    weak: Nothing.
+    s15: It feeds replicas, which replay the same log, and it enables point-in-time recovery from a base backup plus the archived log.
+    s45: Because the log describes every change in order, a replica can follow the primary by replaying it. A base backup plus the archived log can rebuild the database to any moment. The cost is extra disk writes, and old log files must be kept or archived until they are no longer needed. A busy database can produce a lot of WAL.
+    followup:
+      question: Does synchronous commit change durability?
+      answer: Turning it off lets the server report success before the log is flushed. It is faster, but a crash can lose the last few commits.
 resources:
-- title: 'PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-intro.html
-  kind: docs
-  level: builder
-  minutes: 8
-- title: 'PostgreSQL docs, "WAL Configuration" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-configuration.html
-  kind: docs
-  level: advanced
-  minutes: 12
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-intro.html
+    kind: docs
+    level: builder
+    minutes: 8
+  - title: PostgreSQL docs, "WAL Configuration" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-configuration.html
+    kind: docs
+    level: advanced
+    minutes: 12
 format: v3.1
 worked_scenario:
   domain: key-value store
   story:
     label: illustrative
     text: |-
-      This is the lesson's own log. Transactions that set A to 5 and B to 9 committed, and the one that set C to 7 never did. The server crashed after the last checkpoint, before any of these reached the data pages.
+      The log from the example: A = 5 and B = 9 with a `COMMIT`, and C = 7 without one. The server crashed before the new values were in the table files.
 
-      The program is a small model of the idea, not PostgreSQL's code. It replays the log after the checkpoint the way the lesson describes.
-  goal: "Replay a write-ahead log after a crash, keeping committed changes and leaving out the one that never committed."
+      This is a small model and not the real code of PostgreSQL. It reads the log and repeats the finished changes.
+  goal: Read a log after a crash, and keep only the changes of finished transactions.
   code: |-
     LOG = [                          # records after the checkpoint
         ["t1", "set", "A", 5],
@@ -203,31 +241,36 @@ worked_scenario:
         return [sorted(committed(LOG)),
                 [[key, after[key]] for key in sorted(after)]]
   walkthrough:
-  - line: 6
-    note: "t3 wrote a log record for C, but the crash came before its commit record, so t3 never committed."
-  - line: 10
-    note: "A transaction counts as committed only if its commit record is in the log."
-  - line: 16
-    note: "In this model, replay redoes committed changes only, in log order. PostgreSQL's REDO is more involved, and this model shows only the idea."
-  - line: 21
-    note: "Made-up data pages as of the checkpoint. The changes after it were only in the log when the power failed."
-  - line: 23
-    note: "t1 and t2 committed, so A becomes 5 and B becomes 9. C is not kept, as in the lesson's table."
+    - line: 6
+      note: Transaction t3 has written a change of C into the log. But then came the crash, so it has no commit.
+    - line: 10
+      note: A transaction is finished only if there is a commit for it in the log.
+    - line: 16
+      note: Only the changes of finished transactions are repeated, in the order of the log. The real PostgreSQL is more complex.
+    - line: 21
+      note: 'The table files at the last checkpoint: A = 1 and B = 2. The new values were only in the log.'
+    - line: 23
+      note: t1 and t2 were finished, so A is now 5, and B is 9. C isn't kept.
 practice_scenario:
   domain: smart thermostat settings
   story:
     label: illustrative
     text: |-
-      A thermostat app logs each settings change before it saves it, and a transaction can end with a commit or an abort. After a power cut, the app rebuilds its settings from the log.
+      An app for heating writes each change of a setting into a log first. A transaction can end with `commit` or with `abort` (cancelled). After a power cut, the app calculates the settings again from the log.
 
-      The first version replayed everything that wasn't aborted. A change whose transaction was still running at the power cut came back after the restart.
+      The first version left out only the cancelled transactions. So it also used changes that were not finished at the time of the power cut.
   task: |-
-    Write `rebuild(settings, log)`. `settings` maps each setting to its saved value. Each log record is `[txn, "set", name, value]`, `[txn, "commit"]` or `[txn, "abort"]`.
+    Write `rebuild(settings, log)`. `settings` contains the saved values. Each entry of the log is `[txn, "set", name, value]`, `[txn, "commit"]` or `[txn, "abort"]`.
 
-    Apply the `set` records of committed transactions in log order, on top of `settings`. A transaction with no commit record, aborted or not, changes nothing. Return the settings.
+    - Use the `set` entries of all transactions with a `commit`, in the order of the log.
+    - All other transactions change nothing.
+
+    Return the settings.
   function:
     name: rebuild
-    params: [settings, log]
+    params:
+      - settings
+      - log
   starter: |-
     def rebuild(settings, log):
         aborted = {rec[0] for rec in log if rec[1] == "abort"}
@@ -237,24 +280,63 @@ practice_scenario:
                 data[rec[2]] = rec[3]
         return data
   tests:
-  - name: "a committed change"
-    args: [{"temp": 20}, [["t1", "set", "temp", 22], ["t1", "commit"]]]
-    expected: {"temp": 22}
-  - name: "an aborted change"
-    args: [{"temp": 20}, [["t1", "set", "temp", 30], ["t1", "abort"]]]
-    expected: {"temp": 20}
-  - name: "still running at the power cut"
-    args: [{"temp": 20}, [["t1", "set", "temp", 18]]]
-    expected: {"temp": 20}
-  - name: "later commits win"
-    args: [{"mode": "eco"}, [["t1", "set", "mode", "heat"], ["t1", "commit"], ["t2", "set", "mode", "cool"], ["t2", "commit"]]]
-    expected: {"mode": "cool"}
-  - name: "an empty log"
-    args: [{"fan": "auto"}, []]
-    expected: {"fan": "auto"}
+    - name: a committed change
+      args:
+        - temp: 20
+        - - - t1
+            - set
+            - temp
+            - 22
+          - - t1
+            - commit
+      expected:
+        temp: 22
+    - name: an aborted change
+      args:
+        - temp: 20
+        - - - t1
+            - set
+            - temp
+            - 30
+          - - t1
+            - abort
+      expected:
+        temp: 20
+    - name: still running at the power cut
+      args:
+        - temp: 20
+        - - - t1
+            - set
+            - temp
+            - 18
+      expected:
+        temp: 20
+    - name: later commits win
+      args:
+        - mode: eco
+        - - - t1
+            - set
+            - mode
+            - heat
+          - - t1
+            - commit
+          - - t2
+            - set
+            - mode
+            - cool
+          - - t2
+            - commit
+      expected:
+        mode: cool
+    - name: an empty log
+      args:
+        - fan: auto
+        - []
+      expected:
+        fan: auto
   hints:
-  - "First find the transactions that have a commit record. Only their changes count."
-  - "A transaction that neither committed nor aborted was cut off by the crash, which is the case the lesson's C shows."
+    - First find all transactions with a `commit`. Only their changes count.
+    - A transaction without `commit` and without `abort` was interrupted by the crash. It doesn't count, like C in the example.
   solution: |-
     def rebuild(settings, log):
         done = {rec[0] for rec in log if rec[1] == "commit"}

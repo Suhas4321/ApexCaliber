@@ -4,32 +4,36 @@ citadel_id: sql_dbms
 brick_layer: 4
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: How do banking database systems guarantee that a money transfer
-    between two accounts never debits the sender without crediting the receiver? Under
-    ACID Atomicity ('all-or-nothing'), a transaction must either complete all operations
-    or abort completely. If the sender's account has insufficient funds, the transaction
-    rolls back, leaving all balances unchanged.
-  brute_force: Executing two separate un-fenced UPDATE statements across network calls
-    without transaction boundaries, risking balance loss if the network crashes between
-    queries.
+  problem_it_solves: |-
+    For a transfer, two balances must change: one goes down, and the other one goes up. If only the first change is saved, the money is gone.
+
+    With **atomicity** (the A in ACID), either both changes are saved or none of them.
+  brute_force: "Send two separate `UPDATE` commands without a transaction. If the connection is lost after the first one, the money is missing in one account and never arrives in the other."
   brute_force_complexity: Severe data corruption and phantom money loss.
-  key_insight: 'A transaction evaluates preconditions atomically: if the sender balance
-    check passes, both balances adjust; otherwise, neither balance changes and the
-    transaction reports a rollback.'
+  key_insight: |-
+    First check if there is enough money. If yes, change both balances (COMMIT). If no, change nothing (ROLLBACK).
+
+    In this task, you only calculate the result with a `SELECT`. So both rows must use the same condition: does account 1 have at least 200?
   real_world: UPI peer-to-peer transfers, Stripe wallet payouts, and banking ledger
     debits.
 statement:
-  clean: "Write a SQL query to simulate an atomic money transfer transaction between\
-    \ accounts:\nTransfer `200` units from Account `1` (`Aarav`) to Account `2` (`Priya`).\n\
-    \nTable schema:\n```sql\nCREATE TABLE Accounts (\n    id INTEGER PRIMARY KEY,\n\
-    \    owner TEXT,\n    balance INTEGER\n);\n```\n\nTransaction Rules:\n1. Verify\
-    \ whether Account `1` has at least `200` units: `(SELECT balance FROM Accounts\
-    \ WHERE id = 1) >= 200`.\n2. If sufficient funds exist, the transaction COMMITS:\n\
-    \   - Account `1` balance decreases by `200`.\n   - Account `2` balance increases\
-    \ by `200`.\n   - Status column is `'COMMITTED'`.\n3. If insufficient funds exist,\
-    \ the transaction ROLLS BACK:\n   - All account balances remain unchanged.\n \
-    \  - Status column is `'ROLLEDBACK'`.\n\nReturn columns: `id`, `owner`, `balance`,\
-    \ `status` ordered by `id` ascending."
+  clean: |
+    Simulate an atomic money transfer transaction: 200 go from account 1 (Aarav) to account 2 (Priya).
+
+    ```sql
+    CREATE TABLE Accounts (
+        id INTEGER PRIMARY KEY,
+        owner TEXT,
+        balance INTEGER
+    );
+    ```
+
+    Don't change the table. Write a `SELECT` that shows how the accounts look after the transfer:
+
+    - **Account 1 has at least 200:** its balance is 200 lower, and the balance of account 2 is 200 higher. All other accounts stay the same. `status` is `'COMMITTED'` in every row.
+    - **Account 1 has less than 200:** all balances stay the same. `status` is `'ROLLEDBACK'` in every row.
+
+    Return the columns `id`, `owner`, `balance` and `status`, sorted by `id`.
   oa_story: '**PayLoop Core Banking Engine — Uncommitted Ledger Recovery**
 
 
@@ -49,8 +53,7 @@ statement:
   - input: 'Accounts: [(1, ''Aarav'', 1000), (2, ''Priya'', 500)], transfer 200 from
       1 to 2'
     output: '[(1, ''Aarav'', 800, ''COMMITTED''), (2, ''Priya'', 700, ''COMMITTED'')]'
-    explanation: 'Aarav has 1000 >= 200, so transfer commits: Aarav becomes 800, Priya
-      becomes 700.'
+    explanation: "Aarav has 1000, which is enough. So 1000 - 200 = 800 and 500 + 200 = 700."
   constraints:
   - Accounts table contains between 2 and 1000 rows
   - balance >= 0
@@ -179,28 +182,9 @@ drills:
     '
   hint: Return COMMITTED or ROLLEDBACK.
 hints:
-- Use `(SELECT balance FROM Accounts WHERE id = 1) >= 200` to test if Account 1 has
-  sufficient funds.
-- In the `balance` expression, wrap the id checks inside a condition that tests the
-  sender balance.
-- '| # Pseudocode Blueprint
-
-  | SELECT id, owner,
-
-  |   CASE WHEN sender_balance >= 200 THEN
-
-  |       CASE WHEN id = 1 THEN balance - 200
-
-  |            WHEN id = 2 THEN balance + 200
-
-  |            ELSE balance END
-
-  |   ELSE balance END AS balance,
-
-  |   CASE WHEN sender_balance >= 200 THEN ''COMMITTED'' ELSE ''ROLLEDBACK'' END AS
-  status
-
-  | FROM Accounts ORDER BY id;'
+  - "Every row needs to know if account 1 has enough money. Use a subquery for this: `(SELECT balance FROM Accounts WHERE id = 1) >= 200`."
+  - "Use `CASE` for the balance. If there is enough money, id 1 gets `balance - 200`, id 2 gets `balance + 200`, and all others keep their balance. If not, everybody keeps it."
+  - "Use a second `CASE` with the same condition for `status`: `'COMMITTED'` or `'ROLLEDBACK'`."
 solution:
   code: "SELECT\n    id,\n    owner,\n    CASE\n        WHEN (SELECT balance FROM\
     \ Accounts WHERE id = 1) >= 200 THEN\n            CASE\n                WHEN id\
@@ -209,11 +193,17 @@ solution:
     \ balance,\n    CASE\n        WHEN (SELECT balance FROM Accounts WHERE id = 1)\
     \ >= 200 THEN 'COMMITTED'\n        ELSE 'ROLLEDBACK'\n    END AS status\nFROM\
     \ Accounts\nORDER BY id;\n"
-  explanation: 'The query checks the precondition: Account 1 must have at least 200
-    units. If true, Account 1 is decremented by 200 and Account 2 is incremented by
-    200, outputting ''COMMITTED''. If Account 1 has less than 200, balances remain
-    untouched and status reports ''ROLLEDBACK'', simulating atomic all-or-nothing
-    execution.'
+  explanation: |
+    The subquery returns the balance of account 1. Because it is the same for every row, all rows make the same decision: either all changes are made or none.
+
+    With 1000 and 500, the condition is true:
+
+    - Aarav: 1000 - 200 = 800
+    - Priya: 500 + 200 = 700
+
+    With only 150 in account 1, 150 >= 200 is false. So no balance changes, and the status is `'ROLLEDBACK'`.
+
+    In a real program, you would use `BEGIN`, two `UPDATE` commands and `COMMIT` or `ROLLBACK`.
   time: O(N) single scan of Accounts table
   space: O(1) memory overhead
 pitch_script: '**(Clarify)** "We need to simulate an atomic bank transfer of 200 units

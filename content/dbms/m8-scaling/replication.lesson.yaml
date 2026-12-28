@@ -1,192 +1,237 @@
 id: dbms-m8-replication
 track: dbms
 module: dbms-m8
-title: "Primary and replicas: streaming WAL and lag"
-summary: A primary handles writes and streams its WAL to read replicas. Async replicas stay fast but can lag behind by a fraction of a second, while sync replication waits for a replica before confirming commit.
+title: 'Replication: copies of the database on other servers'
+summary: One server takes all writes and sends its changes to copies. The copies help with reading, but they can be a moment behind.
 tier: B
 level: builder
 fast_track: true
 position: 1
 minutes: 7
-prereqs: [dbms-m7-wal-recovery]
-see_also: [backend-m5-replication-read-your-writes, dbms-m10-replication-lag-guarantees]
+prereqs:
+  - dbms-m7-wal-recovery
+see_also:
+  - backend-m5-replication-read-your-writes
+  - dbms-m10-replication-lag-guarantees
 as_of: 2026-12
 sources:
-- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/high-availability.html
-- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby.html
-- title: 'PostgreSQL docs, "Write Ahead Log" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/runtime-config-wal.html
-- title: 'PostgreSQL docs, "Hot Standby" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/hot-standby.html
-- title: 'PostgreSQL docs, "WAL Internals" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/wal-internals.html
-
-question: "A user updates their profile, hits refresh, and sees their old name for half a second. The update committed cleanly. How can a database lose a write it just confirmed?"
-
+  - title: PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/high-availability.html
+  - title: PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby.html
+  - title: PostgreSQL docs, "Write Ahead Log" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/runtime-config-wal.html
+  - title: PostgreSQL docs, "Hot Standby" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/hot-standby.html
+  - title: PostgreSQL docs, "WAL Internals" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/wal-internals.html
+question: A user changes their name and reloads the page. For half a second, they see the old name, although the `COMMIT` was successful. How is this possible?
 idea:
   text: |-
-    One server has a limit on how many reads it can serve. To scale reads and survive hardware failure, you add **replicas** (called **standby servers** in PostgreSQL).
+    One server can handle only a certain number of queries. So you can add copies of the database on other servers. This is called **replication**.
 
-    One server is the **primary**. It takes every write and records it in the **WAL** (write-ahead log). In **streaming replication**, replicas stay connected and replay those WAL records in order.
+    - The **primary** takes all writes.
+    - A **replica** (in PostgreSQL also **standby**) is a copy. It answers only queries that read.
 
-    A **hot standby** answers read-only queries while replaying WAL. Writes still go only to the primary.
+    You already know the write-ahead log (WAL): every change is written there first. The primary sends this log to the replicas, and they repeat each change in the same order. In PostgreSQL, this is called **streaming replication**.
+
+    The log needs a moment to arrive. This delay is called **replication lag**. During this time, a replica still shows the old value.
   figure:
     kind: flow
-    alt: "App sends writes to the Primary, which streams WAL records to Replica 1 and Replica 2. Read queries go to the replicas."
-    caption: "Streaming replication: one primary takes writes and ships WAL to read replicas."
+    alt: App sends writes to the Primary, which streams WAL records to Replica 1 and Replica 2. Read queries go to the replicas.
+    caption: All writes go to the primary. The replicas get the log and answer queries.
     motion: dot
     nodes:
-    - {id: app, label: App servers, sub: writes + reads}
-    - {id: pri, label: Primary, sub: writes + WAL, accent: true}
-    - {id: r1, label: Replica 1, sub: replays WAL}
-    - {id: r2, label: Replica 2, sub: hot standby reads}
+      - id: app
+        label: Your app
+        sub: writes and reads
+      - id: pri
+        label: Primary
+        sub: takes all writes
+        accent: true
+      - id: r1
+        label: Replica 1
+        sub: repeats the log
+      - id: r2
+        label: Replica 2
+        sub: answers queries
     edges:
-    - {from: app, to: pri, label: writes}
-    - {from: pri, to: r1, label: WAL stream}
-    - {from: pri, to: r2, label: WAL stream}
-    - {from: app, to: r2, label: reads}
-
+      - from: app
+        to: pri
+        label: writes
+      - from: pri
+        to: r1
+        label: log
+      - from: pri
+        to: r2
+        label: log
+      - from: app
+        to: r2
+        label: reads
 analogy:
   text: |-
-    A head library keeps the master card catalogue and writes every change in its logbook. Branch libraries get copies of each logbook page and update their own catalogues.
+    A main library writes every change of its catalogue into a notebook. The other libraries of the city get a copy of each page and change their own catalogues.
 
-    Visitors at a branch can look up books locally. New titles take a moment to arrive, so a brand-new book may not show up at a branch right away.
-  breaks: A branch courier brings pages in batches. Streaming replication sends WAL records continuously over the network, so the delay is typically under one second unless the network or replica falls behind.
-
+    You can look for books in every library. But a new book appears in the other ones a little later.
+  breaks: The pages of the notebook arrive once per day. A replica gets the log all the time, so it is normally less than a second behind.
 example:
   text: |-
-    By default, PostgreSQL streams WAL **asynchronously**. The primary commits as soon as its own WAL is on disk, then ships the record.
+    When does the primary report that a `COMMIT` was successful? There are two ways:
 
-    If you set `synchronous_standby_names` on the primary, commits wait for a standby too. The `synchronous_commit` level decides how far that standby must get before `COMMIT` returns.
+    - **Asynchronous** (default): as soon as its own log is on the disk. It doesn't wait for a replica. This is fast, but if the primary is destroyed, the last changes can be lost.
+    - **Synchronous:** it also waits for a replica. This is slower, but the changes are safe on two servers.
+
+    In PostgreSQL, `synchronous_standby_names` contains the replicas that the primary waits for. `synchronous_commit` decides what they must have done.
   figure:
     kind: table
-    alt: "PostgreSQL commit modes: off does not wait for disk; local waits for primary disk; remote_write waits for standby OS receive; on waits for standby disk flush; remote_apply waits for standby replay."
-    caption: "From the PostgreSQL docs, setting synchronous_commit. Not run here."
+    alt: 'PostgreSQL commit modes: off does not wait for disk; local waits for primary disk; remote_write waits for standby OS receive; on waits for standby disk flush; remote_apply waits for standby replay.'
+    caption: The values of synchronous_commit from the PostgreSQL documentation, if a synchronous replica is set.
     tables:
-    - title: "synchronous_commit modes"
-      columns: [mode, waits for, read lag]
-      highlight: [waits for]
-      rows:
-      - cells: [off, "nothing: may lose recent commits on a crash", "async: can lag"]
-      - cells: [local, "primary WAL flush only", "async: can lag"]
-      - cells: [remote_write, "standby OS receive", "can lag"]
-      - cells: [on, "standby WAL flush to disk", "replay can still lag"]
-      - cells: [remote_apply, "standby replays change", "visible on that standby"]
-
+      - title: values of synchronous_commit
+        columns:
+          - value
+          - COMMIT waits until
+          - new value on the replica
+        highlight:
+          - COMMIT waits until
+        rows:
+          - cells:
+              - 'off'
+              - 'it waits for nothing: a crash can lose the last changes'
+              - later
+          - cells:
+              - local
+              - the log is on the disk of the primary
+              - later
+          - cells:
+              - remote_write
+              - the replica has received the log
+              - later
+          - cells:
+              - 'on'
+              - the log is on the disk of the replica
+              - maybe a little later
+          - cells:
+              - remote_apply
+              - the replica has repeated the change
+              - immediately
 visual:
-  intro: Async replication is fast, so a read right after a write can hit a replica before the WAL arrives. That gap is replication lag.
+  intro: This is what happens if a user saves something and reloads the page immediately.
   figure:
     kind: table
-    alt: "Replication lag timeline: t=0 primary commits new name; t=1 ms user refreshes and hits replica seeing old name; t=5 ms WAL record arrives and replays on replica."
-    caption: "Illustrative timeline of stale reads from replication lag."
+    alt: 'Replication lag timeline: t=0 primary commits new name; t=1 ms user refreshes and hits replica seeing old name; t=5 ms WAL record arrives and replays on replica.'
+    caption: The times are an example. The read comes before the log has arrived.
     tables:
-    - title: "read-your-writes race"
-      columns: [time, server, what happens]
-      highlight: [what happens]
-      rows:
-      - cells: ["0 ms", "Primary", "updates name, returns COMMIT"]
-      - cells: ["1 ms", "Replica", "reads old name (lagging)"]
-      - cells: ["5 ms", "Replica", "replays WAL, now has new name"]
+      - title: save and reload
+        columns:
+          - time
+          - server
+          - what happens
+        highlight:
+          - what happens
+        rows:
+          - cells:
+              - 0 ms
+              - Primary
+              - saves the new name, COMMIT is successful
+          - cells:
+              - 1 ms
+              - Replica
+              - answers the query with the old name
+          - cells:
+              - 5 ms
+              - Replica
+              - gets the log and now has the new name
   predict:
-  - prompt: "With `synchronous_commit = on` and one sync standby named, the standby server crashes. What happens to new writes on the primary?"
-    choices:
-    - "They wait until a synchronous standby confirms, unless another fallback standby is listed"
-    - "They automatically drop to async and return at once"
-    - "The primary deletes the table"
-    answer: 0
-    reveal: "The primary waits for confirmation from a listed synchronous standby. That is why production setups list multiple candidate standbys in `synchronous_standby_names`, so another takes over if one fails."
-  - prompt: "A user saves a comment and reloads the page 2 ms later. Your app sends all reads to an async replica. Why might their comment be missing?"
-    choices:
-    - "The primary dropped the commit"
-    - "SQLite deleted it"
-    - "Replication lag: the replica has not received and replayed that WAL record yet"
-    answer: 2
-    reveal: "The write succeeded on the primary, but the async replica is a few milliseconds behind. Route that user's immediate reads to the primary, or wait for the commit's WAL position."
-
+    - prompt: '`synchronous_commit = on`, and there is exactly one synchronous replica. This replica crashes. What happens to new writes on the primary?'
+      choices:
+        - They wait until a synchronous replica confirms them
+        - The primary doesn't wait anymore and continues normally
+        - The primary deletes the table
+      answer: 0
+      reveal: The primary waits until the replica confirms the change, and this never happens. So you should list more than one replica in `synchronous_standby_names`.
+    - prompt: A user saves a comment and reloads the page 2 ms later. Your app reads from an asynchronous replica. Why can the comment be missing?
+      choices:
+        - The primary has lost the COMMIT
+        - SQLite has deleted it
+        - 'Replication lag: the replica hasn''t received and repeated this change yet'
+      answer: 2
+      reveal: The comment is saved on the primary, but the log has not arrived at the replica yet. For a short time after a write, this user should read from the primary.
 real_life:
   use: |-
-    Most read-heavy apps use **async replicas** for dashboards, feeds and search, and send writes plus **read-your-writes** queries to the primary. One simple trick is to pin a user to the primary for a few seconds after they write.
+    Most apps use asynchronous replicas for pages that only read, for example lists and statistics.
 
-    PostgreSQL also tracks each WAL position as an **LSN** (log sequence number). You can wait for a standby to reach that LSN (`WAIT FOR LSN`), or use `remote_apply` when strict freshness beats write speed.
+    But a user should always see their own changes. This is called **read your own writes**. A simple solution: after a write, the queries of this user go to the primary for a few seconds.
+
+    A more exact way is the **LSN**, the position in the log. The app remembers the LSN of its write and only uses a replica that has already reached it.
   story:
     label: illustrative
     text: |-
-      A SaaS app moved profile reads to an async replica. Users edited their bio, saw the old text after redirecting, and clicked Save three more times.
+      An app read all profiles from a replica. Users changed their text, saw the old one and clicked on Save again and again.
 
-      Routing reads to the primary for five seconds after any profile write stopped the stale refreshes without slowing down every write with sync mode.
-
-engineer_note: Say "the primary writes WAL and streams it to replicas; async is fast but has replication lag, so I route read-your-writes to the primary and reserve sync replication for zero-data-loss writes."
-
+      Now all queries of a user go to the primary for five seconds after a change. So everybody sees their own changes, and saving is still fast.
+engineer_note: The primary takes all writes and sends its log to the replicas. They can be a moment behind, so users should read their own new changes from the primary.
 checks:
-- prompt: "You set `synchronous_commit = on` with one synchronous standby. Does a read on that standby immediately after `COMMIT` guarantee seeing the row?"
-  choices:
-  - "No: `on` only writes on the primary"
-  - "No: `on` waits for the standby to flush the WAL to disk, while `remote_apply` waits until it is replayed"
-  - "Yes: `on` waits for all queries on the standby"
-  answer: 1
-  explanation: Flushing WAL to disk protects durability on crash, so `on` feels like it covers reads too. Replaying that WAL so queries see the row takes another step, which only `remote_apply` waits for.
-- prompt: "A primary server crashes while using asynchronous replication. What is the main risk?"
-  choices:
-  - "The last few committed transactions might not have reached the replica yet"
-  - "All past backups are erased"
-  - "Read queries run twice"
-  answer: 0
-  explanation: Async commits return once the primary flushes its own WAL. Any WAL records not yet shipped before the crash can be lost on failover.
-
+  - prompt: You use `synchronous_commit = on` with one synchronous replica. Do you always see the new row there directly after the `COMMIT`?
+    choices:
+      - No, `on` writes only on the primary
+      - No, `on` waits until the log is on the disk of the replica, and only `remote_apply` waits until the change is repeated
+      - Yes, `on` waits for all queries on the replica
+    answer: 1
+    explanation: With `on`, the log is safe on the disk of the replica, but the change may not be repeated in the table yet. Only `remote_apply` waits for this.
+  - prompt: The replication is asynchronous, and the primary is destroyed. What is the main risk?
+    choices:
+      - The last saved changes have maybe not arrived at the replica
+      - All old backups are deleted
+      - Queries run twice
+    answer: 0
+    explanation: The primary reports success before the log has arrived at the replica. So the last changes can be missing there.
 deck:
-- level: core
-  question: How does PostgreSQL replication work, and what is replication lag?
-  weak: It copies the database to another server.
-  s15: "The primary handles writes and streams WAL records to replicas, which replay them in order. Replication lag is the short delay before a replica catches up."
-  s45: |-
-    In PostgreSQL streaming replication, one primary server accepts writes and writes every change to its WAL. Standby servers connect over TCP, receive the WAL stream, and replay each record to stay in sync. A hot standby also serves read-only queries while replaying. Because shipping and replaying over the network takes time, an async replica briefly trails the primary.
-  followup:
-    question: Can replicas accept writes directly?
-    answer: Not in physical WAL streaming replication. A replica only replays WAL from the primary until it is promoted during failover.
-- level: why
-  question: How do you avoid stale reads after a write with async replicas?
-  weak: Tell users to wait and refresh.
-  s15: "Route the user's immediate reads to the primary, wait on the write's WAL position, or use synchronous commit with remote apply."
-  s45: |-
-    Replication lag causes read-your-writes bugs when a user saves data on the primary and immediately reads from a lagging replica. The cheapest fix is routing that user's reads to the primary for a short window after a write, or keeping critical flows on the primary. PostgreSQL also exposes WAL positions via LSN so a standby can wait until it reaches the write, or you can use `remote_apply`.
-  followup:
-    question: Why not route every read to the primary?
-    answer: That loses the reason you added replicas. Only reads that follow a user's own write need primary freshness; feeds and reports tolerate milliseconds of lag.
-- level: tradeoff
-  question: When should you choose synchronous vs asynchronous replication?
-  weak: Sync is always safer so use sync.
-  s15: "Async keeps writes fast and survives replica outages, at the risk of losing recent commits on crash. Sync guarantees zero data loss, at the cost of network latency."
-  s45: |-
-    With async replication, the primary confirms a commit as soon as its local WAL is flushed. Writes stay fast even if a replica is across a slow link or offline, though a sudden primary failure can lose unshipped commits. With sync replication, the primary waits for confirmation from a listed standby before returning. That protects against data loss, but adds network round-trip time to every commit and stalls writes if no listed sync standby is reachable.
-  followup:
-    question: How do you prevent a single dead standby from stalling sync writes?
-    answer: List multiple candidate standbys in `synchronous_standby_names` using priority or quorum rules so another takes over automatically.
-
+  - level: core
+    question: How does PostgreSQL replication work, and what is replication lag?
+    weak: It copies the database to another server.
+    s15: The primary handles writes and streams WAL records to replicas, which replay them in order. Replication lag is the short delay before a replica catches up.
+    s45: In PostgreSQL streaming replication, one primary server accepts writes and writes every change to its WAL. Standby servers connect over TCP, receive the WAL stream, and replay each record to stay in sync. A hot standby also serves read-only queries while replaying. Because shipping and replaying over the network takes time, an async replica briefly trails the primary.
+    followup:
+      question: Can replicas accept writes directly?
+      answer: Not in physical WAL streaming replication. A replica only replays WAL from the primary until it is promoted during failover.
+  - level: why
+    question: How do you avoid stale reads after a write with async replicas?
+    weak: Tell users to wait and refresh.
+    s15: Route the user's immediate reads to the primary, wait on the write's WAL position, or use synchronous commit with remote apply.
+    s45: Replication lag causes read-your-writes bugs when a user saves data on the primary and immediately reads from a lagging replica. The cheapest fix is routing that user's reads to the primary for a short window after a write, or keeping critical flows on the primary. PostgreSQL also exposes WAL positions via LSN so a standby can wait until it reaches the write, or you can use `remote_apply`.
+    followup:
+      question: Why not route every read to the primary?
+      answer: That loses the reason you added replicas. Only reads that follow a user's own write need primary freshness; feeds and reports tolerate milliseconds of lag.
+  - level: tradeoff
+    question: When should you choose synchronous vs asynchronous replication?
+    weak: Sync is always safer so use sync.
+    s15: Async keeps writes fast and survives replica outages, at the risk of losing recent commits on crash. Sync guarantees zero data loss, at the cost of network latency.
+    s45: With async replication, the primary confirms a commit as soon as its local WAL is flushed. Writes stay fast even if a replica is across a slow link or offline, though a sudden primary failure can lose unshipped commits. With sync replication, the primary waits for confirmation from a listed standby before returning. That protects against data loss, but adds network round-trip time to every commit and stalls writes if no listed sync standby is reachable.
+    followup:
+      question: How do you prevent a single dead standby from stalling sync writes?
+      answer: List multiple candidate standbys in `synchronous_standby_names` using priority or quorum rules so another takes over automatically.
 resources:
-- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/high-availability.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/warm-standby.html
-  kind: docs
-  level: advanced
-  minutes: 20
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/high-availability.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/warm-standby.html
+    kind: docs
+    level: advanced
+    minutes: 20
 format: v3.1
 worked_scenario:
   domain: user profiles
   story:
     label: illustrative
     text: |-
-      This is the lesson's own race. A user renames themselves on the primary and refreshes 1 ms later. The read lands on an async replica that hasn't replayed the WAL record yet.
+      The example from above: a user changes their name and reloads the page 1 ms later. The query goes to a replica that doesn't have the change yet.
 
-      The program is a small model, not PostgreSQL's code. A list stands in for the WAL, and each record carries an LSN (its position in the log). The names and times are made up.
-  goal: "Show the stale read, then two fixes: pin the user to the primary, or wait for the standby with remote_apply."
+      This is a small model. A list is used as the log, and each entry has a position, the LSN. The names and times are invented.
+  goal: Show the old name on the replica, and then two solutions. Read from the primary, or wait for the replica.
   code: |-
     def commit(primary, wal, key, value):
         primary[key] = value
@@ -219,33 +264,35 @@ worked_scenario:
         return [at_1ms, pinned, at_5ms, replica["name"],
                 route(6000, 0, 5000)]
   walkthrough:
-  - line: 3
-    note: "The primary commits and adds a WAL record. With async replication, COMMIT returns without waiting for any replica."
-  - line: 8
-    note: "The replica replays records in log order, up to the position it has received."
-  - line: 13
-    note: "Read-your-writes: for 5 seconds after a write, as in the lesson's story, this user's reads go to the primary."
-  - line: 23
-    note: "At 1 ms the replica hasn't replayed the record, so it still says Asha K. The write wasn't lost; the replica is behind."
-  - line: 24
-    note: "The same read through the router goes to the primary and sees Asha Kumar."
-  - line: 28
-    note: "With synchronous_commit set to remote_apply and a synchronous standby, COMMIT returns only after the standby has replayed it, so a read there sees A. Kumar."
+    - line: 3
+      note: The primary saves the change and adds an entry to the log. It doesn't wait for a replica.
+    - line: 8
+      note: The replica repeats the entries in the order of the log, up to the position that it has received.
+    - line: 13
+      note: For 5 seconds after a write, the queries of this user go to the primary.
+    - line: 23
+      note: After 1 ms, the replica doesn't have the change yet, so the name is still Asha K. The new name isn't lost.
+    - line: 24
+      note: The same query on the primary returns the new name, Asha Kumar.
+    - line: 28
+      note: With remote_apply, COMMIT waits until the replica has repeated the change. So here you see A. Kumar immediately.
 practice_scenario:
   domain: notes app
   story:
     label: illustrative
     text: |-
-      A notes app remembers the LSN of each user's last write. Before reading from a replica, it checks that the replica has replayed at least that far.
+      An app for notes remembers the LSN of the last write of each user. Before it reads from a replica, it checks if the replica has already reached this position.
 
-      The first version sent a read to the primary whenever a replica was exactly at the needed LSN, which put needless load on the primary.
+      If a replica was exactly at this position, the first version still used the primary. So the primary had unnecessary work.
   task: |-
-    Write `pick_server(replicas, needed_lsn)`. `replicas` is a list of `[name, replayed_lsn]` in order of preference.
+    Write `pick_server(replicas, needed_lsn)`. `replicas` is a list of `[name, replayed_lsn]`. Prefer the ones at the front.
 
-    Return the name of the first replica whose replayed LSN is at least `needed_lsn`. If none has caught up, return `"primary"`.
+    Return the name of the first replica with a `replayed_lsn` of at least `needed_lsn`. If there is none, return `"primary"`.
   function:
     name: pick_server
-    params: [replicas, needed_lsn]
+    params:
+      - replicas
+      - needed_lsn
   starter: |-
     def pick_server(replicas, needed_lsn):
         for name, replayed in replicas:
@@ -253,27 +300,48 @@ practice_scenario:
                 return name
         return "primary"
   tests:
-  - name: "a replica that caught up"
-    args: [[["r1", 120], ["r2", 90]], 100]
-    expected: "r1"
-  - name: "the first replica is behind"
-    args: [[["r1", 80], ["r2", 130]], 100]
-    expected: "r2"
-  - name: "exactly at the needed position"
-    args: [[["r1", 100]], 100]
-    expected: "r1"
-  - name: "every replica is behind"
-    args: [[["r1", 10]], 100]
-    expected: "primary"
-  - name: "no replicas"
-    args: [[], 5]
-    expected: "primary"
-  - name: "no write yet"
-    args: [[["r1", 0]], 0]
-    expected: "r1"
+    - name: a replica that caught up
+      args:
+        - - - r1
+            - 120
+          - - r2
+            - 90
+        - 100
+      expected: r1
+    - name: the first replica is behind
+      args:
+        - - - r1
+            - 80
+          - - r2
+            - 130
+        - 100
+      expected: r2
+    - name: exactly at the needed position
+      args:
+        - - - r1
+            - 100
+        - 100
+      expected: r1
+    - name: every replica is behind
+      args:
+        - - - r1
+            - 10
+        - 100
+      expected: primary
+    - name: no replicas
+      args:
+        - []
+        - 5
+      expected: primary
+    - name: no write yet
+      args:
+        - - - r1
+            - 0
+        - 0
+      expected: r1
   hints:
-  - "A replica that has replayed up to the write's own LSN already has that write."
-  - "Compare with `>=`, and fall back to the primary only when no replica qualifies."
+    - If a replica has reached exactly the position of the write, it already has this change.
+    - Compare with `>=`. Use the primary only if no replica fits.
   solution: |-
     def pick_server(replicas, needed_lsn):
         for name, replayed in replicas:
