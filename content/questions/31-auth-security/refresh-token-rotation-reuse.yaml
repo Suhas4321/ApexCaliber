@@ -4,43 +4,33 @@ citadel_id: backend_apis
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: "If an attacker steals a client's long-lived refresh token from\
-    \ browser localStorage, how does the auth server prevent ongoing unauthorized\
-    \ access? In OAuth 2.0 Refresh Token Rotation (RTR), every time a refresh token\
-    \ is used to issue a new access token, the old refresh token is invalidated and\
-    \ a single-use replacement is returned. If an attacker attempts to replay a previously\
-    \ used refresh token, the server immediately detects Token Reuse \u2014 revoking\
-    \ the entire user session."
-  brute_force: Reusing static refresh tokens for 30 days without rotation, allowing
-    compromised tokens to access accounts undetected.
+  problem_it_solves: "A refresh token can be valid for weeks. If an attacker copies it, the server can't see a difference between the attacker and the user. But if each token works only once, the same token appears a second time sooner or later. This shows the server that something is wrong."
+  brute_force: "Use the same refresh token for 30 days. If somebody steals it, they can get new access tokens for 30 days, and nobody notices it."
   brute_force_complexity: Indefinite account compromise until manual password reset.
-  key_insight: 'Maintain an active token and a history of used tokens in the session
-    record. If a presented token appears in `used_tokens`, a replay attack is underway:
-    mark the entire session revoked immediately.'
+  key_insight: "Store the active token and all used ones. A token that was already used is a sign of theft. The server doesn't know who the thief is, so it ends the login for both. The real user then has to log in again."
   real_world: Auth0 Refresh Token Rotation, Supabase auth token rotation, and Google
     OAuth 2.0 token revocation.
 statement:
-  clean: "Implement an OAuth 2.0 refresh token rotation engine with replay attack\
-    \ detection:\n`rotate_refresh_token(presented_token: str, sessions_db: dict) ->\
-    \ dict`.\n\nInput:\n- `presented_token`: refresh token string submitted by client.\n\
-    - `sessions_db`: mutable dictionary representing the user's session record:\n\
-    \  `{\"session_id\": str, \"active_token\": str, \"used_tokens\": list[str], \"\
-    revoked\": bool}`.\n\nRotation Protocol:\n1. Revocation Check:\n   - If `sessions_db.get(\"\
-    revoked\")` is True:\n     return `{\"success\": False, \"error\": \"session_revoked\"\
-    , \"status_code\": 401}`.\n2. Replay Attack Detection (Token Reuse):\n   - If\
-    \ `presented_token` in `sessions_db[\"used_tokens\"]`:\n     A previously spent\
-    \ token was re-submitted!\n     Set `sessions_db[\"revoked\"] = True` immediately\
-    \ to protect the user.\n     return `{\"success\": False, \"error\": \"token_reuse_detected\"\
-    , \"session_revoked\": True, \"status_code\": 401}`.\n3. Token Validation:\n \
-    \  - If `presented_token != sessions_db.get(\"active_token\")`:\n     return `{\"\
-    success\": False, \"error\": \"token_not_found\", \"status_code\": 404}`.\n4.\
-    \ Token Rotation (Success):\n   - Move `presented_token` into `used_tokens`: `sessions_db[\"\
-    used_tokens\"].append(presented_token)`.\n   - Issue new single-use refresh token:\
-    \ `new_active = f\"rt_rot_{len(sessions_db['used_tokens'])}_{presented_token[-4:]}\"\
-    `.\n   - Update active token: `sessions_db[\"active_token\"] = new_active`.\n\
-    \   - Issue new access token: `new_access = f\"at_user_gen_{len(sessions_db['used_tokens'])}\"\
-    `.\n   - Return `{\"success\": True, \"new_access_token\": new_access, \"new_refresh_token\"\
-    : new_active, \"status_code\": 200}`."
+  clean: |
+    After the login, an app gets two tokens. The **access token** is sent with each request and is valid for only a few minutes. The **refresh token** is valid for longer, and its only purpose is to get a new access token.
+
+    If somebody steals the refresh token, they could use the account for weeks. So each refresh token can be used only **once**. With every use, the server gives out a new one. This is called **rotation**. If an old token appears again, two people have the same token, so one of them probably stole it. The server then ends the whole login.
+
+    Build this **refresh token rotation engine**: `rotate_refresh_token(presented_token: str, sessions_db: dict) -> dict`.
+
+    - `presented_token`: the token that the client sends
+    - `sessions_db`: the data of this login, a dict that your function changes: `{"session_id": str, "active_token": str, "used_tokens": list[str], "revoked": bool}`. `revoked` means that the login was ended.
+
+    Check in this order:
+
+    1. `revoked` is True: return `{"success": False, "error": "session_revoked", "status_code": 401}`.
+    2. The token is in `used_tokens`, so it was used before. Set `sessions_db["revoked"] = True`. Return `{"success": False, "error": "token_reuse_detected", "session_revoked": True, "status_code": 401}`.
+    3. The token is not the `active_token`: return `{"success": False, "error": "token_not_found", "status_code": 404}`.
+    4. The token is correct:
+       - Add it to `used_tokens`.
+       - Create the new refresh token: `new_active = f"rt_rot_{len(sessions_db['used_tokens'])}_{presented_token[-4:]}"`. Save it as `active_token`.
+       - Create the new access token: `new_access = f"at_user_gen_{len(sessions_db['used_tokens'])}"`.
+       - Return `{"success": True, "new_access_token": new_access, "new_refresh_token": new_active, "status_code": 200}`.
   oa_story: "**BharatPay Merchant Portal \u2014 Token Hijacking Incident**\n\nA merchant's\
     \ laptop was infected with malware that extracted cached refresh tokens from Chrome\
     \ application storage. Days later, the attacker presented a spent refresh token\
@@ -56,14 +46,13 @@ statement:
       "active_token": "rt_init_1001", "used_tokens": [], "revoked": False}'
     output: '{"success": True, "new_access_token": "at_user_gen_1", "new_refresh_token":
       "rt_rot_1_1001", "status_code": 200}'
-    explanation: 'Valid token exchange: issues new access and refresh tokens, archiving
-      old token.'
+    explanation: "The token is the active one. It is added to `used_tokens`, so the list has 1 entry. The new refresh token is `rt_rot_1_1001`: number 1, and the last four characters of the old token."
   - input: 'presented_token = "rt_init_1001", sessions_db = {"session_id": "s_1",
       "active_token": "rt_rot_1_1001", "used_tokens": ["rt_init_1001"], "revoked":
       False}'
     output: '{"success": False, "error": "token_reuse_detected", "session_revoked":
       True, "status_code": 401}'
-    explanation: Token reuse detected! The session is immediately revoked.
+    explanation: "`rt_init_1001` was already used. Somebody has a copy, so the server ends the whole login."
   constraints:
   - presented_token is non-empty string
   - sessions_db contains session_id, active_token, used_tokens, revoked
@@ -224,30 +213,20 @@ drills:
     ]\n"
   hint: Format strings using count and suffix.
 hints:
-- Check `sessions_db['revoked']` first; if True, return 401.
-- Check if `presented_token in sessions_db['used_tokens']`. If so, set `sessions_db['revoked']
-  = True` and return 401 token_reuse_detected.
-- '| # Pseudocode Blueprint
-
-  | if sessions_db.revoked: return 401 session_revoked
-
-  | if presented_token in sessions_db.used_tokens:
-
-  |     sessions_db.revoked = True
-
-  |     return 401 token_reuse_detected
-
-  | if presented_token != sessions_db.active_token:
-
-  |     return 404 token_not_found
-
-  | sessions_db.used_tokens.append(presented_token)
-
-  | new_active = f"rt_rot_{len(used)}_{presented_token[-4:]}"
-
-  | sessions_db.active_token = new_active
-
-  | return 200, new_access, new_active'
+  - "First check `sessions_db[\"revoked\"]`. If it is True, no token works anymore."
+  - "Then check if the token is in `used_tokens`. If it is, set `revoked` to True before you return the error."
+  - |-
+    ```text
+    if revoked: return 401, "session_revoked"
+    if token in used_tokens:
+        revoked = True
+        return 401, "token_reuse_detected"
+    if token != active_token: return 404, "token_not_found"
+    add token to used_tokens
+    create the new refresh token and save it as active_token
+    create the new access token
+    return 200 with both new tokens
+    ```
 solution:
   code: "class Solution:\n    def rotate_refresh_token(self, presented_token: str,\
     \ sessions_db: dict) -> dict:\n        if sessions_db.get(\"revoked\", False):\n\
@@ -263,10 +242,10 @@ solution:
     at_user_gen_{len(used)}\"\n\n        return {\n            \"success\": True,\n\
     \            \"new_access_token\": new_access,\n            \"new_refresh_token\"\
     : new_active,\n            \"status_code\": 200,\n        }\n"
-  explanation: Refresh Token Rotation guarantees that each refresh token can only
-    be exchanged once. If a token in the `used_tokens` history is presented again,
-    a replay attack has occurred. Setting `revoked = True` invalidates the entire
-    session immediately, protecting the account.
+  explanation: |
+    The function checks four cases from top to bottom. The second one is the most important: a token from `used_tokens` appears again. The function sets `revoked = True`, so from now on, even the newest token of this login is refused.
+
+    The new tokens contain the number of used tokens. So first add the old token to `used_tokens`, and then create the new ones. The number is then 1 after the first exchange.
   time: O(U) where U is the count of used tokens in the session
   space: O(1) updates to session dictionary
 pitch_script: '**(Clarify)** "We need to simulate OAuth 2.0 Refresh Token Rotation,

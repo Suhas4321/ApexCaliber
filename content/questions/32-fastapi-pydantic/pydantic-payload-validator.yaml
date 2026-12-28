@@ -4,42 +4,39 @@ citadel_id: backend_apis
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: How does FastAPI prevent corrupt or malformed client payloads
-    from crashing backend services? FastAPI uses Pydantic to validate request bodies
-    against Python type annotations and field constraints before business logic runs.
-    When a payload is missing required fields, has invalid types, or violates constraints,
-    the framework rejects it with HTTP 422 Unprocessable Entity and detailed error
-    locators.
-  brute_force: 'Writing manual `if not data.get(''x''): return 400` checks in every
-    route handler, leading to inconsistent error responses and runtime bugs.'
+  problem_it_solves: "If wrong data reaches your code, it can cause an error in the middle of the work, or it is even saved. So the data is checked at the entrance. The client gets status 422 and sees which field is wrong and why."
+  brute_force: "Write `if` lines such as `if not data.get(\"x\"): return 400` in every route. Each route then checks a little differently, and it is easy to forget one."
   brute_force_complexity: High developer toil and brittle validation logic.
-  key_insight: A declarative schema definition validates field presence, data type,
-    and boundary constraints in a single pass, returning structured 422 error objects.
+  key_insight: "Describe the rules as data (the schema), and write the check only once. For each field, ask three questions: Is it there? Is the type right? Is the number in the allowed range? Collect all errors, so that the client can correct everything at once."
   real_world: FastAPI request body validation, Stripe API parameter verification,
     and JSON schema gateway filters.
 statement:
-  clean: "Implement a Pydantic-style schema validation engine for incoming API request\
-    \ bodies:\n`validate_payload(schema: dict, payload: dict) -> dict`.\n\nInput:\n\
-    - `schema`: dictionary mapping field names to rules:\n  `{\"type\": \"str\" |\
-    \ \"int\" | \"float\" | \"bool\", \"required\": bool, \"min\": optional_num, \"\
-    max\": optional_num}`.\n- `payload`: dictionary of client-submitted JSON data.\n\
-    \nValidation Rules:\n1. Missing Fields:\n   - If a field is `required: True` in\
-    \ `schema` but not in `payload`:\n     error: `{\"loc\": [\"body\", field], \"\
-    msg\": \"Field required\", \"type\": \"missing\"}`.\n2. Type Mismatch:\n   - If\
-    \ present, verify data types:\n     - `\"bool\"`: must be `isinstance(val, bool)`.\n\
-    \     - `\"int\"`: must be `isinstance(val, int)` and `not isinstance(val, bool)`\
-    \ (in Python bool is an int subclass).\n     - `\"float\"`: must be `isinstance(val,\
-    \ (int, float))` and `not isinstance(val, bool)`.\n     - `\"str\"`: must be `isinstance(val,\
-    \ str)`.\n   - On type failure:\n     error: `{\"loc\": [\"body\", field], \"\
-    msg\": f\"Input should be a valid {expected_type}\", \"type\": f\"{expected_type}_type\"\
-    }`.\n3. Constraint Bounds:\n   - If `min` is specified and `val < min`:\n    \
-    \ error: `{\"loc\": [\"body\", field], \"msg\": f\"Input should be greater than\
-    \ or equal to {min}\", \"type\": \"greater_than_equal\"}`.\n   - If `max` is specified\
-    \ and `val > max`:\n     error: `{\"loc\": [\"body\", field], \"msg\": f\"Input\
-    \ should be less than or equal to {max}\", \"type\": \"less_than_equal\"}`.\n\n\
-    Output Format:\n- If errors exist:\n  return `{\"status_code\": 422, \"detail\"\
-    : errors, \"valid\": False}`.\n- If no errors:\n  return `{\"status_code\": 200,\
-    \ \"data\": payload, \"valid\": True}`."
+  clean: |
+    A server must not trust the data that a client sends. A field can be missing, or an age can be a text. In FastAPI, the library **Pydantic** checks the data before your code runs. If something is wrong, the client gets status 422 and a list of all errors.
+
+    Build a small version of this **Pydantic-style schema validation**: `validate_payload(schema: dict, payload: dict) -> dict`.
+
+    - `schema`: the rules for each field: `{"type": "str" | "int" | "float" | "bool", "required": bool, "min": optional_num, "max": optional_num}`
+    - `payload`: the data from the client
+
+    Check each field of the schema:
+
+    1. **The field is missing.** If `required` is True, add this error: `{"loc": ["body", field], "msg": "Field required", "type": "missing"}`. If the field isn't required, there is nothing to check.
+    2. **The type is wrong.** Add this error: `{"loc": ["body", field], "msg": f"Input should be a valid {expected_type}", "type": f"{expected_type}_type"}`. The allowed values are:
+       - `"bool"`: only `True` and `False`
+       - `"int"`: whole numbers, but not `True` or `False`
+       - `"float"`: whole numbers and decimal numbers, but not `True` or `False`
+       - `"str"`: strings
+    3. **The number is too small or too large.** Check this only if the type is right.
+       - Smaller than `min`: `{"loc": ["body", field], "msg": f"Input should be greater than or equal to {min}", "type": "greater_than_equal"}`
+       - Larger than `max`: `{"loc": ["body", field], "msg": f"Input should be less than or equal to {max}", "type": "less_than_equal"}`
+
+    `loc` shows where the error is.
+
+    Result:
+
+    - With errors: `{"status_code": 422, "detail": errors, "valid": False}`
+    - Without errors: `{"status_code": 200, "data": payload, "valid": True}`
   oa_story: "**UrbanFix Service Booking \u2014 Request Validation Failure**\n\nUrbanFix\
     \ customers booking home maintenance entered string values for technician counts\
     \ and negative quantities for spare parts. The legacy Flask API crashed with unhandled\
@@ -57,11 +54,11 @@ statement:
     output: '{"status_code": 422, "detail": [{"loc": ["body", "age"], "msg": "Input
       should be greater than or equal to 18", "type": "greater_than_equal"}], "valid":
       False}'
-    explanation: Age 16 violates the min constraint of 18, returning HTTP 422.
+    explanation: "`name` is a string, so it is fine. `age` is a whole number, but 16 is smaller than the minimum of 18. So there is one error, and the status is 422."
   - input: 'schema = {"name": {"type": "str", "required": True}}, payload = {"name":
       "Priya"}'
     output: '{"status_code": 200, "data": {"name": "Priya"}, "valid": True}'
-    explanation: Payload passes all schema rules, returning HTTP 200.
+    explanation: "`name` is there and is a string. There are no errors, so the status is 200."
   constraints:
   - 0 <= len(schema) <= 50
   - 0 <= len(payload) <= 50
@@ -241,33 +238,20 @@ drills:
     type\": err_type}\n"
   hint: Construct the dictionary with loc, msg, and type.
 hints:
-- Iterate through `schema.items()`. First check if required fields are present in
-  payload.
-- Verify type matching strictly, taking special care that booleans are not treated
-  as ints.
-- '| # Pseudocode Blueprint
-
-  | errors = []
-
-  | for field, rules in schema.items():
-
-  |     if field not in payload:
-
-  |         if rules.required: errors.append(missing_error)
-
-  |     else:
-
-  |         val = payload[field]
-
-  |         if not valid_type(val, rules.type): errors.append(type_error)
-
-  |         if min and val < min: errors.append(min_error)
-
-  |         if max and val > max: errors.append(max_error)
-
-  | if errors: return 422, errors, False
-
-  | return 200, payload, True'
+  - "Loop over `schema.items()`. First check if the field is in `payload`. If it isn't, add an error only for required fields."
+  - "In Python, `isinstance(True, int)` is True, because `bool` is a kind of `int`. So for `\"int\"` and `\"float\"`, also check `not isinstance(val, bool)`."
+  - |-
+    ```text
+    errors = []
+    for each field with its rules:
+        field is not in payload: required -> add "missing"
+        the type is wrong: add the type error
+        otherwise:
+            min is set and val < min: add "greater_than_equal"
+            max is set and val > max: add "less_than_equal"
+    errors is not empty: return 422 with the errors
+    otherwise: return 200 with the payload
+    ```
 solution:
   code: "class Solution:\n    def validate_payload(self, schema: dict, payload: dict)\
     \ -> dict:\n        errors = []\n        type_map = {\"str\": str, \"int\": int,\
@@ -295,10 +279,12 @@ solution:
     , \"type\": \"less_than_equal\"})\n\n        if errors:\n            return {\"\
     status_code\": 422, \"detail\": errors, \"valid\": False}\n        return {\"\
     status_code\": 200, \"data\": payload, \"valid\": True}\n"
-  explanation: Iterating through the schema rules validates field presence, enforces
-    strict type checking (guarding against Python's bool-is-int inheritance), and
-    checks numeric boundaries. Accumulating all errors into an HTTP 422 payload provides
-    granular client feedback in a single round-trip.
+  explanation: |
+    The function goes through all fields of the schema and collects the errors in a list. It doesn't stop at the first one, so the client sees all problems in one answer.
+
+    The special case is `bool`: in Python, `True` is also an `int` with the value 1. Without the extra check, `{"age": True}` would be accepted as a number.
+
+    `min` and `max` can be 0, so check them with `is not None`. With `if min:`, a limit of 0 would be ignored.
   time: O(S) where S is the number of schema fields
   space: O(E) for the accumulated errors list
 pitch_script: '**(Clarify)** "We need to build a schema validation engine that checks

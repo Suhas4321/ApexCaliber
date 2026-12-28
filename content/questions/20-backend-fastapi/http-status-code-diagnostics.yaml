@@ -8,46 +8,45 @@ archived:
   redirect_lesson: backend-m1-status-codes
   since: "2026-12-13"
 concept:
-  problem_it_solves: '"When an API call fails in production, how do clients know whether
-    to retry immediately, retry with backoff, or abort?" Standardizing error responses
-    using RFC 9110 status codes allows client SDKs and upstream API gateways (Envoy,
-    Kong) to automatically distinguish transient network/rate-limiting faults (429,
-    502, 504) from permanent client bugs (400, 401, 403, 422).'
-  brute_force: Catching all Python exceptions in a top-level `except Exception:` block
-    and returning `HTTP 500 Internal Server Error` with a generic JSON payload. This
-    blinds downstream microservices and breaks automated retry pipelines.
+  problem_it_solves: "A client that gets an error must decide: try again now, try again later, or stop. It can only decide correctly if the server sends the right status code. For example, 429, 502 and 504 are often temporary, but 401, 403 and 422 stay the same until the client changes something."
+  brute_force: "Catch every error and always answer with 500. Then the client can't see if its own data was wrong or if the server had a problem, so it repeats requests that can never work."
   brute_force_complexity: O(1) error classification that destroys system observability.
-  key_insight: 'HTTP status codes fall into deterministic semantic tiers: - 401 Unauthorized:
-    Client did not provide valid authentication credentials (e.g., missing or expired
-    JWT Bearer token). - 403 Forbidden: Client is authenticated, but lacks the RBAC
-    permission scope for the requested resource. - 422 Unprocessable Entity: Request
-    format is valid JSON, but payload violates Pydantic schema constraints. - 429
-    Too Many Requests: Rate limit exceeded (transient, retryable with exponential
-    backoff). - 502 Bad Gateway: Upstream dependency crashed or dropped socket connection.
-    - 504 Gateway Timeout: Upstream worker exceeded reverse-proxy timeout window.'
+  key_insight: |-
+    Learn the codes in two groups.
+
+    Temporary, so a second attempt can work:
+
+    - 429: too many requests
+    - 502: the server behind can't be reached
+    - 504: the server behind is too slow
+
+    Not temporary, so the client must change something first:
+
+    - 401: not logged in
+    - 403: logged in, but not allowed
+    - 404: doesn't exist
+    - 409: conflict with the stored data
+    - 422: wrong data
   real_world: FastAPI global exception handlers, AWS API Gateway response mapping,
     and Drizz automated test runner retry engines.
 statement:
-  clean: "Implement an HTTP status diagnostics classifier for API failures:\n`def\
-    \ classify_http_error(self, scenario: dict) -> dict`.\n\nGiven a `scenario` dictionary\
-    \ describing an API failure scenario:\n1. If `scenario.get(\"rate_limit_exceeded\"\
-    )` is True:\n   return `{\"status_code\": 429, \"reason\": \"Too Many Requests\"\
-    , \"retryable\": True}`\n2. If `scenario.get(\"upstream_timeout\")` is True:\n\
-    \   return `{\"status_code\": 504, \"reason\": \"Gateway Timeout\", \"retryable\"\
-    : True}`\n3. If `scenario.get(\"downstream_offline\")` is True:\n   return `{\"\
-    status_code\": 502, \"reason\": \"Bad Gateway\", \"retryable\": True}`\n4. If\
-    \ `scenario.get(\"validation_errors\")`:\n   return `{\"status_code\": 422, \"\
-    reason\": \"Unprocessable Entity\", \"retryable\": False}`\n5. If `scenario.get(\"\
-    error_type\") == \"auth\"`:\n   - If not `scenario.get(\"authenticated\", False)`:\n\
-    \     return `{\"status_code\": 401, \"reason\": \"Unauthorized\", \"retryable\"\
-    : False}`\n   - If `scenario.get(\"authenticated\", False)` and not `scenario.get(\"\
-    has_role\", False)`:\n     return `{\"status_code\": 403, \"reason\": \"Forbidden\"\
-    , \"retryable\": False}`\n6. If `scenario.get(\"error_type\") == \"conflict\"\
-    `:\n   return `{\"status_code\": 409, \"reason\": \"Conflict\", \"retryable\"\
-    : False}`\n7. If `scenario.get(\"error_type\") == \"not_found\"`:\n   return `{\"\
-    status_code\": 404, \"reason\": \"Not Found\", \"retryable\": False}`\n8. Otherwise\
-    \ (unhandled runtime crash):\n   return `{\"status_code\": 500, \"reason\": \"\
-    Internal Server Error\", \"retryable\": False}`\n"
+  clean: |
+    When a request to an API fails, the **status code** tells the client the reason. It also helps the client to decide if it makes sense to try again. A lost connection may work the next time, but a wrong password won't.
+
+    Write a small tool for **HTTP status diagnostics**: `def classify_http_error(self, scenario: dict) -> dict`. The dict `scenario` describes what went wrong. Return the status code, its name (`reason`), and `retryable` (does a second attempt make sense?).
+
+    Check in this order:
+
+    1. `rate_limit_exceeded` is True: the client sent too many requests. Return `{"status_code": 429, "reason": "Too Many Requests", "retryable": True}`.
+    2. `upstream_timeout` is True: a server behind this one was too slow. Return `{"status_code": 504, "reason": "Gateway Timeout", "retryable": True}`.
+    3. `downstream_offline` is True: a server that is needed can't be reached. Return `{"status_code": 502, "reason": "Bad Gateway", "retryable": True}`.
+    4. `validation_errors` is not empty: the data is wrong, for example a field is missing. Return `{"status_code": 422, "reason": "Unprocessable Entity", "retryable": False}`.
+    5. `error_type` is `"auth"`:
+       - `authenticated` is False or missing: the server doesn't know who the client is. Return `{"status_code": 401, "reason": "Unauthorized", "retryable": False}`.
+       - `authenticated` is True, but `has_role` is False or missing: the user is known, but doesn't have the permission. Return `{"status_code": 403, "reason": "Forbidden", "retryable": False}`.
+    6. `error_type` is `"conflict"`: the request doesn't fit the stored data, for example the email already exists. Return `{"status_code": 409, "reason": "Conflict", "retryable": False}`.
+    7. `error_type` is `"not_found"`: return `{"status_code": 404, "reason": "Not Found", "retryable": False}`.
+    8. Everything else is an error in the server itself. Return `{"status_code": 500, "reason": "Internal Server Error", "retryable": False}`.
   oa_story: '**Drizz Egress Gateway Diagnostics — Automated Test Runner**
 
 
@@ -71,13 +70,13 @@ statement:
   examples:
   - input: 'scenario = {"rate_limit_exceeded": True}'
     output: '{"status_code": 429, "reason": "Too Many Requests", "retryable": True}'
-    explanation: 'Rate limits are transient: client can retry after backoff.'
+    explanation: "The client sent too many requests. This is temporary, so it may try again later."
   - input: 'scenario = {"error_type": "auth", "authenticated": True, "has_role": False}'
     output: '{"status_code": 403, "reason": "Forbidden", "retryable": False}'
-    explanation: Caller has valid token but lacks role permissions (Forbidden).
+    explanation: "The user is logged in (`authenticated` is True), but doesn't have the right role. So the answer is 403 and not 401."
   - input: 'scenario = {"validation_errors": ["missing email field"]}'
     output: '{"status_code": 422, "reason": "Unprocessable Entity", "retryable": False}'
-    explanation: Pydantic validation failure returns HTTP 422.
+    explanation: "The field for the email is missing. The client must correct its data, so a second attempt with the same data doesn't help."
   constraints:
   - scenario is a valid dictionary
   - Keys in scenario may be missing or None
@@ -236,12 +235,19 @@ drills:
     \        return bool(d.get(k, False))\n"
   hint: Return bool(d.get(k, False)).
 hints:
-- 'Check transient network and rate limit flags first: `rate_limit_exceeded` (429),
-  `upstream_timeout` (504), and `downstream_offline` (502) all set `retryable: True`.'
-- 'Check client payload errors: `validation_errors` returns 422, `conflict` returns
-  409, `not_found` returns 404, all with `retryable: False`.'
-- 'For auth errors, check `authenticated`: if False return 401 Unauthorized; if True
-  but `has_role` is False return 403 Forbidden. Default to 500.'
+  - "Read values with `scenario.get(...)`, because most keys are missing. Check the three temporary problems first: `rate_limit_exceeded`, `upstream_timeout` and `downstream_offline`."
+  - "For `\"auth\"`, first look at `authenticated`. If it is False, the answer is 401. If it is True and `has_role` is False, the answer is 403."
+  - |-
+    ```text
+    rate_limit_exceeded -> 429, retryable
+    upstream_timeout    -> 504, retryable
+    downstream_offline  -> 502, retryable
+    validation_errors   -> 422
+    error_type "auth": not authenticated -> 401, no role -> 403
+    error_type "conflict"  -> 409
+    error_type "not_found" -> 404
+    everything else        -> 500
+    ```
 solution:
   code: "class Solution:\n    def classify_http_error(self, scenario: dict) -> dict:\n\
     \        if scenario.get(\"rate_limit_exceeded\"):\n            return {\"status_code\"\
@@ -261,18 +267,10 @@ solution:
     \ == \"not_found\":\n            return {\"status_code\": 404, \"reason\": \"\
     Not Found\", \"retryable\": False}\n\n        return {\"status_code\": 500, \"\
     reason\": \"Internal Server Error\", \"retryable\": False}\n"
-  explanation: 'Evaluating error scenarios in priority order guarantees accurate RFC
-    status codes.
+  explanation: |
+    The function checks the rules from top to bottom and returns the first one that fits. `scenario.get(...)` returns `None` if a key is missing, so there is no error.
 
-    Transient rate-limiting and gateway connection timeouts are tagged `retryable:
-    True`, allowing
-
-    downstream proxies or clients to execute exponential-backoff retries.
-
-    Client-side syntax, validation, and authorization errors are strictly `retryable:
-    False`.
-
-    '
+    Only 429, 502 and 504 get `retryable: True`. In these cases, the request itself was fine, and only the moment was wrong. For the client errors, the same request would fail again. If no rule fits, the server has an unexpected error, so the answer is 500.
   time: O(1) dictionary key lookups
   space: O(1) returned dictionary
 pitch_script: '**(Clarify)** "We need to classify API execution scenarios into exact

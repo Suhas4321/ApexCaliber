@@ -5,44 +5,38 @@ brick_layer: 2
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do microservices verify caller identity and enforce authorization without querying a database on every request?"
-    Querying a central session database on every incoming API request creates a massive bottleneck under 10,000+ RPS.
-    Stateless JSON Web Tokens (JWT) encode the subject (`sub`), expiration timestamp (`exp`), and permissions (`role`)
-    inside cryptographically verifiable payloads, allowing backend services to authorize requests in-memory.
-  brute_force: >-
-    Stateful session tokens stored in PostgreSQL or Redis. Every HTTP request requires a round-trip network lookup
-    to fetch user privileges, creating connection pool contention and database latency spikes.
+  problem_it_solves: "A server must know for each request who the user is and what this user may do. If it asks the database each time, the database gets one more query for every request. A signed token already contains the user, the role and the time when it expires, so the server can decide without a query."
+  brute_force: "Store all logins in a database and look up the user for each request. This works, and it has an advantage: you can end a login immediately. But each request needs one more query."
   brute_force_complexity: O(1) network lookup per request, but scales to thousands of blocking database calls per second.
-  key_insight: >-
-    A stateless JWT contains claims verified mathematically using HMAC-SHA256 or asymmetric public keys.
-    Once decoded, the Role-Based Access Control (RBAC) middleware checks:
-    1. Token expiration: `current_time < exp`.
-    2. Subject identity: `sub` must be present.
-    3. Role hierarchy: `admin` can access developer/viewer endpoints; `developer` can access viewer endpoints; `viewer` only viewer endpoints.
-    If identity or expiration fails, return HTTP 401 Unauthorized. If identity is valid but permissions are insufficient, return HTTP 403 Forbidden.
+  key_insight: |-
+    Ask three questions in this order.
+
+    1. Is the data complete? If `sub` or `exp` is missing: 401.
+    2. Is the token still valid? If `current_time >= exp`: 401.
+    3. Is the role high enough? If its level is too low: 403.
+
+    401 means "I don't know who you are", and 403 means "I know you, but you may not do this".
   real_world: >-
     FastAPI `Depends(get_current_active_user)` dependency injection, AWS Cognito, Auth0, and Kubernetes service account tokens.
 
 statement:
   clean: |
-    Implement a stateless JWT verification and role-based access filter using a jwt auth role guard:
-    `def verify_jwt_rbac(self, token_payload: dict, required_role: str, current_time: int) -> dict`.
-    
-    Given `token_payload` (simulating decoded claims), `required_role` (`"admin"`, `"developer"`, or `"viewer"`), and `current_time` (Unix timestamp integer):
-    1. Verify claims presence:
-       - If `"sub"` is not present or `"exp"` is not present in `token_payload`, return:
-         `{"authorized": False, "status_code": 401, "error": "Invalid token claims"}`
-    2. Verify expiration:
-       - If `current_time >= token_payload["exp"]`, return:
-         `{"authorized": False, "status_code": 401, "error": "Token has expired"}`
-    3. Verify RBAC role hierarchy:
-       - Role levels: `ROLE_HIERARCHY = {"admin": 3, "developer": 2, "viewer": 1}`
-       - Get token role level: `user_role = token_payload.get("role", "viewer")`
-       - If `user_role` not in `ROLE_HIERARCHY` or `ROLE_HIERARCHY[user_role] < ROLE_HIERARCHY.get(required_role, 1)`:
-         return `{"authorized": False, "status_code": 403, "error": "Insufficient role permissions"}`
-    4. On successful verification:
-       return `{"authorized": True, "status_code": 200, "user_id": token_payload["sub"], "role": user_role}`
+    After the login, a server can give the client a **JWT** (JSON Web Token). This is a signed text with data about the user, such as the ID and the role. The client sends it with every request. A server can check it without asking a database.
+
+    Write the **JWT auth role guard** that decides if a request is allowed: `def verify_jwt_rbac(self, token_payload: dict, required_role: str, current_time: int) -> dict`.
+
+    - `token_payload`: the data from the token. Here, the signature was already checked.
+    - `required_role`: the role that the route needs: `"admin"`, `"developer"` or `"viewer"`
+    - `current_time`: the time now, in seconds
+
+    The token contains `sub` (the ID of the user), `exp` (the time when the token expires) and `role`.
+
+    Check in this order:
+
+    1. `sub` or `exp` is missing: return `{"authorized": False, "status_code": 401, "error": "Invalid token claims"}`. (The fields of a token are called **claims**.)
+    2. `current_time >= token_payload["exp"]`: the token is too old. Return `{"authorized": False, "status_code": 401, "error": "Token has expired"}`.
+    3. Compare the roles. Each role has a level: `ROLE_HIERARCHY = {"admin": 3, "developer": 2, "viewer": 1}`. Read the role with `user_role = token_payload.get("role", "viewer")`. If `user_role` is unknown, or if its level is lower than the level of `required_role` (level 1 if `required_role` is unknown), return `{"authorized": False, "status_code": 403, "error": "Insufficient role permissions"}`.
+    4. If every check passes, return `{"authorized": True, "status_code": 200, "user_id": token_payload["sub"], "role": user_role}`.
   oa_story: |
     **Drizz Microservices — Multi-Tenant JWT Guard**
     
@@ -54,13 +48,13 @@ statement:
   examples:
     - input: 'token_payload = {"sub": "usr_99", "exp": 1700000000, "role": "admin"}, required_role = "developer", current_time = 1690000000'
       output: '{"authorized": True, "status_code": 200, "user_id": "usr_99", "role": "admin"}'
-      explanation: "Admin has higher hierarchy than developer; token is unexpired."
+      explanation: "The token expires at 1700000000, and now it is 1690000000, so it is valid. `admin` has level 3 and `developer` level 2. 3 ≥ 2, so the user is allowed."
     - input: 'token_payload = {"sub": "usr_42", "exp": 1600000000, "role": "admin"}, required_role = "viewer", current_time = 1700000000'
       output: '{"authorized": False, "status_code": 401, "error": "Token has expired"}'
-      explanation: "Current time exceeds exp, returning 401 Unauthorized."
+      explanation: "It is 1700000000 now, but the token expired at 1600000000. So the answer is 401, although the role is `admin`."
     - input: 'token_payload = {"sub": "usr_10", "exp": 1700000000, "role": "viewer"}, required_role = "developer", current_time = 1690000000'
       output: '{"authorized": False, "status_code": 403, "error": "Insufficient role permissions"}'
-      explanation: "Viewer role has level 1, developer requires level 2, returning 403 Forbidden."
+      explanation: "The token is valid, but `viewer` has level 1 and `developer` needs level 2. 1 < 2, so the answer is 403."
   constraints:
     - "current_time > 0"
     - "required_role is one of 'admin', 'developer', 'viewer'"
@@ -211,9 +205,17 @@ drills:
     hint: "Map roles to numbers and compare."
 
 hints:
-  - "First check `if 'sub' not in token_payload or 'exp' not in token_payload:` and return 401."
-  - "Second check `if current_time >= token_payload['exp']:` and return 401 with 'Token has expired'."
-  - "Third compare role ranks: define `hierarchy = {'admin': 3, 'developer': 2, 'viewer': 1}`. If user rank < required rank, return 403 Forbidden."
+  - "First check with `\"sub\" not in token_payload` and `\"exp\" not in token_payload`. If one of them is missing, return 401."
+  - "Then compare the time. The token is already expired if `current_time` is equal to `exp`, so use `>=`."
+  - |-
+    ```text
+    levels = admin 3, developer 2, viewer 1
+    if sub or exp is missing: return 401, "Invalid token claims"
+    if current_time >= exp: return 401, "Token has expired"
+    role = role from the token, or "viewer"
+    if role is unknown or levels[role] < level of required_role: return 403
+    return 200 with user_id and role
+    ```
 
 solution:
   code: |
@@ -253,12 +255,9 @@ solution:
                 "role": user_role,
             }
   explanation: |
-    The guard executes three fast in-memory assertions:
-    1. Structure assertion: `sub` and `exp` must exist.
-    2. Time validity: `current_time < exp` guarantees token freshness.
-    3. Hierarchy assertion: maps roles to hierarchical integer levels to verify permission scope.
-    
-    This enforces stateless authentication and authorization with zero database latency.
+    The function makes three checks, and the order is important. An expired token gets 401, even if its role is high enough.
+
+    The roles become numbers, so they can be compared: `admin` (3) may do everything that `developer` (2) may do, because 3 ≥ 2. If the token has no role, the lowest one is used, `viewer`. All data is in the token, so no database query is needed.
   time: O(1) in-memory checks
   space: O(1)
 
