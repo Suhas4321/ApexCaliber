@@ -75,6 +75,16 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.81 Networking lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/networking-beginner` (folder `.claude/worktrees/networking-beginner`, cut from `content/backend-beginner` at `b9ba3aa4`, so it also contains Backend and the work of PR #139). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [networking-lesson-audit.md](./networking-lesson-audit.md).
+
+- **Done:** all 45 lessons and 8 module summaries. Average sentence in the main texts: 12.5 words before, 9.7 now. Code, tests, answers, decks, ids and links are unchanged (script compared 46 files).
+- **Tested here:** see the audit, § 5. All 45 lesson pages opened at 375 px with a scratch database: no sideways scroll, no cut-off text.
+- **Not reviewed:** interview decks, cue cards, practice signals, and the line under the track name on the track page.
+- **Next:** merge in this order, only after the owner's yes: PR #139, then `content/backend-beginner`, then this branch. Tracks still to rewrite for the 18+ reader: see the status lines in `docs/work-orders/QUEUE.md`.
+- **Study site:** ports 8010 and 5173 have not been running since the reboot on 28 Dec. Nothing was started here.
+
 ### 4.80 Backend lessons and questions for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, cut from `content/genai-beginner` at `3d3cfc65`, so it also contains the work of PR #139). **Pushed to GitHub on the owner's word ("just complete fix and push"). Not merged, not live.** Audit: [backend-lesson-audit.md](./backend-lesson-audit.md).
@@ -1555,3 +1565,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Second DSA round and GenAI put live on the study site after the owner said "Put both live": branches joined locally (`997656f5`), dry run on a copy, backup, backend restarted, data compared (only module, lesson and question text changed). Not pushed (§4.79).
 - 28 Dec 2026 · Claude · PR #139 opened for the second DSA round and GenAI. Backend track started: module 1 (7 lessons) rewritten for a fresher of 18+, branch `content/backend-beginner`, local only (§4.80).
 - 28 Dec 2026 · Claude · Backend track finished for a fresher of 18+: 54 lessons, 11 module summaries, 88 questions; `docs/backend-lesson-audit.md`; branch `content/backend-beginner` pushed, not merged, not live (§4.80).
+- 28 Dec 2026 · Claude · Networking track finished for a fresher of 18+: 45 lessons, 8 module summaries; `docs/networking-lesson-audit.md`; branch `content/networking-beginner` pushed, not merged, not live (§4.81).
