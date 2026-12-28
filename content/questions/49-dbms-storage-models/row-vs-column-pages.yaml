@@ -4,26 +4,28 @@ citadel_id: sql_dbms
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: A report adds up a few columns of a very wide table. The team wants to compare how
-    many pages a scan reads when the table is stored by rows and when it is stored by columns.
-  brute_force: Build both layouts as lists of pages and count them. It gives the right answer, but it
-    allocates the whole table to answer a question about counts.
+  problem_it_solves: "A table has very many columns, but a report needs only a few of them. A database reads whole **pages** from the disk. How many pages must it read if the table is stored row by row, and how many if it is stored column by column?"
+  brute_force: "Build both ways in memory and count the pages. The result is correct, but for a billion rows, this needs far too much memory."
   brute_force_complexity: O(rows x columns) time and memory.
-  key_insight: The page count is arithmetic. A row layout is one run of rows x columns values, and any
-    scan reads all of it. A column layout is one run of rows values per column, and a scan reads only
-    the columns it needs. Round up each run to whole pages.
+  key_insight: |-
+    You can calculate the result:
+
+    - **Row by row:** all values are mixed on the pages, so the database must read everything: rows × columns values.
+    - **Column by column:** each column has its own pages, so only the needed columns are read.
+
+    Divide the number of values by the values per page and round up, because a page that is only partly full is also read completely.
   real_world: This is why reports on wide tables run faster on column stores such as Parquet files, and
     why point lookups stay on row stores.
 statement:
   clean: |
-    Compare two storage layouts: `pages_read(layout: str, n_rows: int, n_cols: int, cols_needed: int, values_per_page: int) -> int`.
+    Calculate how many pages a report must read. Write `pages_read(layout, n_rows, n_cols, cols_needed, values_per_page)`.
 
-    A table has `n_rows` rows and `n_cols` columns. Every value takes one slot, and a page holds `values_per_page` slots. A report scans the whole table but needs only `cols_needed` of the columns.
+    A table has `n_rows` rows and `n_cols` columns. `values_per_page` values fit on one page. The report reads all rows but needs only `cols_needed` of the columns.
 
-    - `layout == "row"`: values are stored row by row in one run. Return the number of pages in that run.
-    - `layout == "column"`: each column is stored as its own run. Return the number of pages needed to read the `cols_needed` columns the report uses.
+    - **`layout == "row"`:** the table is stored row by row, without gaps. The report must read all pages of the table.
+    - **`layout == "column"`:** each column is stored alone and starts on a new page. The report reads only the pages of the columns that it needs.
 
-    A run that does not fill its last page still takes a whole page. A column with 0 rows takes 0 pages.
+    If the last page isn't full, it still counts as one page. Without any rows, the result is 0.
   oa_story: |
     **Analytics ticket: should we copy to a column store?**
 
@@ -35,10 +37,10 @@ statement:
   examples:
   - input: layout = 'row', n_rows = 1000000, n_cols = 10, cols_needed = 3, values_per_page = 1000
     output: '10000'
-    explanation: 10,000,000 values at 1,000 per page.
+    explanation: "1,000,000 × 10 = 10,000,000 values, and 10,000,000 / 1,000 = 10,000 pages."
   - input: layout = 'column', same table
     output: '3000'
-    explanation: Each column is 1,000 pages, and the report reads 3 columns.
+    explanation: "One column needs 1,000,000 / 1,000 = 1,000 pages, so three columns need 3,000."
   constraints:
   - 0 <= n_rows <= 10**9
   - 1 <= cols_needed <= n_cols <= 1000
@@ -119,9 +121,9 @@ tests:
   expected: 3
 visualize_test: 0
 hints:
-- The row layout does not depend on which columns the report needs.
-- Round up each run to whole pages. Integer division rounds down.
-- Round up with `(a + b - 1) // b`.
+  - "For `row`, it isn't important how many columns the report needs. Why?"
+  - "For `column`, first calculate the pages of one column, rounded up, and then multiply by `cols_needed`."
+  - "To round up with whole numbers, use `(a + b - 1) // b`. For example, (5 + 2 - 1) // 2 = 3."
 solution:
   code: |
     class Solution:
@@ -130,9 +132,11 @@ solution:
                 return (n_rows * n_cols + values_per_page - 1) // values_per_page
             per_column = (n_rows + values_per_page - 1) // values_per_page
             return cols_needed * per_column
-  explanation: A row layout is a single run of `n_rows * n_cols` values, so every scan reads `ceil(n_rows
-    * n_cols / values_per_page)` pages. A column layout is one run of `n_rows` values per column, so the
-    scan reads `cols_needed` of them, each rounded up to whole pages.
+  explanation: |
+    - **Row:** all `n_rows * n_cols` values are stored one after the other. Divide by `values_per_page` and round up.
+    - **Column:** round up for each column, and then multiply by the number of needed columns. The order is important: with 5 rows, 2 values per page and 3 columns, each column needs 3 pages, so 3 × 3 = 9. If you calculate 15 / 2 and round up, you get 8, which is wrong.
+
+    Use whole numbers and `//`. For very large numbers, a calculation with decimal numbers can be inexact.
   time: O(1)
   space: O(1)
 pitch_script: |

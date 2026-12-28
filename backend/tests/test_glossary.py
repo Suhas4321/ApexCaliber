@@ -32,7 +32,7 @@ def test_api_gives_the_words_with_lesson_titles(client):
     rows = client.get("/api/glossary").json()
     assert len(rows) == len(WORDS)
     mutex = next(r for r in rows if r["word"] == "mutex")
-    assert mutex["lesson"] == {"id": "os-m3-mutex", "title": "Mutex: one at a time"}
+    assert mutex["lesson"] == {"id": "os-m3-mutex", "title": "Mutex: only one thread at a time"}
 
 
 def test_a_missing_file_gives_no_words(tmp_path):

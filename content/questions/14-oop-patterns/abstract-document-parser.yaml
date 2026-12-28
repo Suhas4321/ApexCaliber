@@ -5,41 +5,26 @@ brick_layer: 2
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we guarantee that every document parser in our pipeline implements the exact same interface?"
-    Without contract enforcement, one engineer writes `def extract()`, another writes `def parse()`, and a third
-    returns a generator instead of a list. Abstract Base Classes (ABCs) enforce strict method signatures at instantiation time.
-  brute_force: >-
-    Writing ad-hoc classes and waiting until runtime in production for an `AttributeError: 'PDFParser' object has no attribute 'parse'`
-    to blow up an ETL pipeline.
+  problem_it_solves: "Several people write classes that read documents, and each one uses another method name. An abstract base class (a parent class that lists the methods every child class must have) prevents this. Python checks it when an object is created."
+  brute_force: "Write the classes without a common parent. If one of them has no method `parse`, you notice it only when the program calls it: `AttributeError: ... has no attribute 'parse'`."
   brute_force_complexity: O(1) runtime, but high probability of runtime crashes due to broken class contracts.
-  key_insight: >-
-    Subclassing `abc.ABC` and decorating abstract methods with `@abstractmethod` prevents instantiation of any subclass
-    that fails to implement required methods. This enables true polymorphism: the calling pipeline can invoke `.parse()`
-    without knowing the concrete parser type.
+  key_insight: "`@abc.abstractmethod` in the parent class makes sure that every child class has the method `parse`. Python refuses to create an object if it is missing. So the loop can call `parse` on every object and doesn't have to know its class."
   real_world: >-
     WisdomBot multi-modal document ingestion, LangChain document loaders (`BaseLoader`), and LlamaIndex data connectors.
 
 statement:
   clean: |
-    Implement an extensible document ingestion pipeline using an abstract base class:
-    `process_corpus(documents: list[dict]) -> list[list[str]]`.
-    
-    Each item in `documents` is a dictionary:
-    `{"type": "markdown" | "csv", "content": str}`.
-    
-    Requirements:
-    1. Define `BaseParser(abc.ABC)` with an abstract method `@abc.abstractmethod def parse(self, raw: str) -> list[str]`.
-    2. Implement concrete subclass `MarkdownParser(BaseParser)`:
-       - Splits `content` by lines.
-       - Returns only lines that start with `#` (after stripping leading/trailing whitespace), with whitespace trimmed.
-    3. Implement concrete subclass `CSVParser(BaseParser)`:
-       - Splits `content` by commas `,`.
-       - Strips whitespace from each token and ignores empty tokens.
-    4. In `process_corpus`:
-       - Route each document to its corresponding parser subclass.
-       - If a document's `type` is neither `"markdown"` nor `"csv"`, return `["UNSUPPORTED"]` for that document.
-       - Return the list of parsed string lists.
+    Write `process_corpus(documents: list[dict]) -> list[list[str]]`. It reads documents of different types with one **abstract base class** (a parent class that lists the methods that every child class must have).
+
+    Each document is a dictionary: `{"type": "markdown" | "csv", "content": str}`.
+
+    - Write the class `BaseParser(abc.ABC)`. Its method `parse(self, raw: str) -> list[str]` is marked with `@abc.abstractmethod`.
+    - Write the child class `MarkdownParser`. It splits the text into lines and removes spaces at both ends. It returns only the lines that start with `#`, the headings.
+    - Write the child class `CSVParser`. It splits the text at each comma, removes spaces at both ends, and skips empty values.
+    - For each document, use the class that fits its type, and call `parse`.
+    - If the type is neither `"markdown"` nor `"csv"`, the result for this document is `["UNSUPPORTED"]`.
+
+    Return a list with one result per document, in the same order.
   oa_story: |
     **WisdomBot RAG Ingestion Pipeline — Polymorphic Parser Contract**
     
@@ -52,10 +37,10 @@ statement:
   examples:
     - input: "documents = [{'type': 'markdown', 'content': '# Title\nBody text\n## Subheading'}]"
       output: "[['# Title', '## Subheading']]"
-      explanation: "MarkdownParser filters only lines starting with '#' heading markers."
+      explanation: "Two of the three lines start with #, so only these two are in the result."
     - input: "documents = [{'type': 'csv', 'content': 'alpha, beta, , gamma'}]"
       output: "[['alpha', 'beta', 'gamma']]"
-      explanation: "CSVParser splits by comma, trims whitespace, and skips empty tokens."
+      explanation: "Splitting at the commas gives 4 values. One of them is empty after removing the spaces, so 3 are left."
   constraints:
     - "documents contains between 0 and 100 items"
     - "content is a string of length up to 10^4 characters"
@@ -206,9 +191,9 @@ drills:
     hint: "Use [t.strip() for t in raw.split(',')] and filter truthy tokens."
 
 hints:
-  - "Import `abc` and subclass `abc.ABC`."
-  - "Decorate `parse` in `BaseParser` with `@abc.abstractmethod`."
-  - "In `MarkdownParser`, filter lines starting with `#`; in `CSVParser`, split by `,` and discard empty pieces."
+  - "What do both classes have in common, and what is different? The common part is the method name `parse`."
+  - "The parent class inherits from `abc.ABC`, and `@abc.abstractmethod` is above `parse`. Each child class writes its own `parse`."
+  - "Store one object per type in a dictionary, `{\"markdown\": MarkdownParser(), \"csv\": CSVParser()}`. If the type is in it, call `parse(content)`. If not, add `[\"UNSUPPORTED\"]`."
 
 solution:
   code: |
@@ -249,10 +234,11 @@ solution:
                     output.append(["UNSUPPORTED"])
             return output
   explanation: |
-    `BaseParser` establishes the formal interface contract using `abc.ABC`.
-    `MarkdownParser` and `CSVParser` each supply their specialized extraction logic.
-    In `process_corpus`, polymorphism allows callers to dispatch `.parse(content)` uniformly
-    without caring about the internal tokenization mechanics.
+    `BaseParser` says that every parser needs the method `parse`. `MarkdownParser` and `CSVParser` each write their own version of it.
+
+    The dictionary `parsers` leads from the type to an object. So `parsers[doc_type].parse(content)` always calls the right version, without an `if` for each type.
+
+    A new type needs only a new child class and one more entry in the dictionary.
   time: O(N * L) where N is number of documents and L is average length
   space: O(N * L) for storing parsed string chunks
 

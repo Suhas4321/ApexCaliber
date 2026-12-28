@@ -75,6 +75,76 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.86 Infra lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/infra-beginner` (folder `.claude/worktrees/infra-beginner`, cut from `content/sysdesign-beginner` at `cab1d917`, so it contains **all** rewritten tracks since PR #139). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [infra-lesson-audit.md](./infra-lesson-audit.md).
+
+- **Done:** all 13 lessons and the summary of module 4. This was the last track: every track has now had its round. Code, tests of the tasks, terminal output, answers, ids and links are unchanged (script compared all files). The track has no practice questions.
+- **Tested here:** see the audit, § 5. All 13 lesson pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions, the texts inside the two simulators.
+- **Small problem found, not fixed:** `tests/test_stats.py:62` saves `drills_passed=["drill_1"]`, but the app expects numbers. If `test_problem_lessons.py` runs after it, one test fails. GitHub runs them in the other order.
+- **Open in all tracks:** titles, stories, "real world" texts, quizzes, twists, drills and interview scripts of the questions, and the interview cards (Step 9) of the lessons, still use the old wording. The owner was asked on 28 Dec 2026 if they should be rewritten too.
+- **Next:** waits for the owner's yes: merge the seven branches (this one contains the other six) into `main`, then put them live.
+
+### 4.85 System Design lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/sysdesign-beginner` (folder `.claude/worktrees/sysdesign-beginner`, cut from `content/dbms-beginner` at `2e48b6a2`, so it also contains Backend, Networking, Python, Operating Systems and DBMS). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [sysdesign-lesson-audit.md](./sysdesign-lesson-audit.md).
+
+- **Done:** all 55 lessons, 8 module summaries and the drawing question "Search box ideas". Code, tests of the tasks, answers, ids and links are unchanged (script compared all files). The track has no separate practice questions.
+- **Tested here:** see the audit, § 5. All 55 lesson pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions. The app shows raw backticks in the notes next to code lines (all tracks).
+- **Next:** Infra (13 lessons), the last track. Only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner`, `content/python-beginner`, `content/os-beginner`, `content/dbms-beginner` and this branch, in this order.
+
+### 4.84 DBMS lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/dbms-beginner` (folder `.claude/worktrees/dbms-beginner`, cut from `content/os-beginner` at `634e22bf`, so it also contains Backend, Networking, Python and Operating Systems). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [dbms-lesson-audit.md](./dbms-lesson-audit.md).
+
+- **Done:** all 75 lessons, 13 module summaries and all 56 visible questions. Code, tests of the questions, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 75 lesson pages and 56 question pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions; titles, stories, quizzes and drills of the questions.
+- **Next:** System Design (55 lessons), then Infra (13). Only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner`, `content/python-beginner`, `content/os-beginner` and this branch, in this order.
+
+### 4.83 Operating Systems lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/os-beginner` (folder `.claude/worktrees/os-beginner`, cut from `content/python-beginner` at `06994ca5`, so it also contains Backend, Networking and Python). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [os-lesson-audit.md](./os-lesson-audit.md).
+
+- **Done:** all 54 lessons, 10 module titles and summaries, and three Python labs of world 28 that the Python round had missed. Code, tests of the questions, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 54 lesson pages and the 3 lab pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions for screen readers. The 11 archived OS questions stay as they are.
+- **Next:** DBMS (75 lessons, 56 visible questions), then System Design (55), Infra (13). Only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner`, `content/python-beginner` and this branch, in this order.
+
+### 4.82 Python lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/python-beginner` (folder `.claude/worktrees/python-beginner`, cut from `content/networking-beginner` at `e1ac22e4`, so it also contains Backend and Networking). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [python-lesson-audit.md](./python-lesson-audit.md).
+
+- **Done:** all 30 lessons, 5 module titles and summaries, and the 29 practice questions of the worlds 13 to 16. Code of solutions, starter code, tests, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 30 lesson pages and 29 question pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards and practice signals of the lessons; titles, stories, "real world" texts, quizzes, twists, drills and pitch scripts of the questions.
+- **Order of tests:** `test_coach_cheatsheet.py` needs `test_api.py` before it in the same run. Alone, 2 of its tests fail (also without this branch).
+- **Next:** only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner` and this branch, in this order. Then Operating Systems (54 lessons), DBMS (75), System Design (55), Infra (13).
+
+### 4.81 Networking lessons for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/networking-beginner` (folder `.claude/worktrees/networking-beginner`, cut from `content/backend-beginner` at `b9ba3aa4`, so it also contains Backend and the work of PR #139). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [networking-lesson-audit.md](./networking-lesson-audit.md).
+
+- **Done:** all 45 lessons and 8 module summaries. Average sentence in the main texts: 12.5 words before, 9.7 now. Code, tests, answers, decks, ids and links are unchanged (script compared 46 files).
+- **Tested here:** see the audit, § 5. All 45 lesson pages opened at 375 px with a scratch database: no sideways scroll, no cut-off text.
+- **Not reviewed:** interview decks, cue cards, practice signals, and the line under the track name on the track page.
+- **Next:** PR #139 is merged into `main` (28 Dec, `52957b6e`). Next, only after the owner's yes: `content/backend-beginner`, then this branch. Both merge without conflicts (checked 28 Dec). Tracks still to rewrite for the 18+ reader: see the status lines in `docs/work-orders/QUEUE.md`.
+- **Study site:** ports 8010 and 5173 have not been running since the reboot on 28 Dec. Nothing was started here.
+
+### 4.80 Backend lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, cut from `content/genai-beginner` at `3d3cfc65`, so it also contains the work of PR #139). **Pushed to GitHub on the owner's word ("just complete fix and push"). Not merged, not live.** Audit: [backend-lesson-audit.md](./backend-lesson-audit.md).
+
+- **Done:** all 54 lessons, 11 module summaries and the 88 questions (12 larger ones, 76 FastAPI labs). Average sentence in the main texts: 19.3 words before, 11.5 now. Code, tests, answers, decks, ids and links are unchanged (script compared 143 files).
+- **Tested here:** 1,082 backend tests passed, 0 failed; the 76 labs and the larger questions pass `validate_content.py`. Details in the audit, § 5.
+- **Looked at in the browser:** all 54 lesson pages at 375 px with a scratch database (no sideways scroll, no cut-off text), the track page and 2 labs.
+- **Known mistake, not fixed:** the interview card `s15` of `threadpool-limits` still says that `asyncio.to_thread` uses AnyIO's 40 threads. It uses Python's own pool.
+- **App, not fixed:** code notes (`la-note`), the "Which stage" box (`LifecycleStrip.tsx`) and the closed "Go deeper" line show backticks as plain characters. In Backend, the notes have no backticks anymore, but up to 16 questions in the "Which stage" box still do. GenAI (36 notes), DBMS (33) and DSA (3) have the same problem. One fix: use `InlineCodeText` in these three places.
+- **Not reviewed:** interview decks, cue cards, practice signals, question titles, stories, quizzes, twists, drills and the labels of the errors in review labs.
+- **Next:** PR #139 is merged (`52957b6e`). Merge this branch only after the owner's yes. The owner also asked to go on with the next track in the same way without asking.
+
 ### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/genai-beginner` (folder `.claude/worktrees/genai-beginner`, cut from `8587aa17`). **Live on the study site since 28 Dec 2026, together with the second DSA round** (owner: "Put both live"). **Not pushed to GitHub, not in `main`.** All 63 GenAI lessons, the 14 module summaries and the 11 live GenAI questions are rewritten to the owner's standard: technical words stay with the meaning in brackets, the calculation is shown, nothing childish. Findings, checks and gaps: `docs/genai-lesson-audit.md`.
@@ -1541,3 +1611,12 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · PR #138 merged into `main` (`03255e95`) after the owner said "Check and merge". Then all 49 DSA lessons and 197 DSA questions edited again to the owner's new standard: technical words with the meaning in brackets, the calculation shown, nothing childish. Same branch, local only, not live (§4.78).
 - 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).
 - 28 Dec 2026 · Claude · Second DSA round and GenAI put live on the study site after the owner said "Put both live": branches joined locally (`997656f5`), dry run on a copy, backup, backend restarted, data compared (only module, lesson and question text changed). Not pushed (§4.79).
+- 28 Dec 2026 · Claude · PR #139 opened for the second DSA round and GenAI. Backend track started: module 1 (7 lessons) rewritten for a fresher of 18+, branch `content/backend-beginner`, local only (§4.80).
+- 28 Dec 2026 · Claude · Backend track finished for a fresher of 18+: 54 lessons, 11 module summaries, 88 questions; `docs/backend-lesson-audit.md`; branch `content/backend-beginner` pushed, not merged, not live (§4.80).
+- 28 Dec 2026 · Claude · Networking track finished for a fresher of 18+: 45 lessons, 8 module summaries; `docs/networking-lesson-audit.md`; branch `content/networking-beginner` pushed, not merged, not live (§4.81).
+- 28 Dec 2026 · Claude · PR #139 (second DSA round and GenAI) merged into `main` on the owner's word (`52957b6e`). Nothing new put live (§4.81).
+- 28 Dec 2026 · Claude · Python track finished for a fresher of 18+: 30 lessons, 5 module summaries, 29 questions; `docs/python-lesson-audit.md`; branch `content/python-beginner` pushed, not merged, not live (§4.82). GitHub tests of `content/backend-beginner` passed.
+- 28 Dec 2026 · Claude · Operating Systems track finished for a fresher of 18+: 54 lessons, 10 module summaries, plus 3 Python labs that the Python round had missed; `docs/os-lesson-audit.md`; branch `content/os-beginner` pushed, not merged, not live (§4.83).
+- 28 Dec 2026 · Claude · DBMS track finished for a fresher of 18+: 75 lessons, 13 module summaries, 56 questions; `docs/dbms-lesson-audit.md`; branch `content/dbms-beginner` pushed, not merged, not live (§4.84). GitHub tests of the Python and Operating Systems branches passed.
+- 28 Dec 2026 · Claude · System Design track finished for a fresher of 18+: 55 lessons, 8 module summaries, the drawing question; `docs/sysdesign-lesson-audit.md`; branch `content/sysdesign-beginner` pushed, not merged, not live (§4.85). GitHub tests of the DBMS branch passed.
+- 28 Dec 2026 · Claude · Infra track finished for a fresher of 18+: 13 lessons, 1 module summary; `docs/infra-lesson-audit.md`; branch `content/infra-beginner` pushed, not merged, not live (§4.86). System Design branch pushed (`cab1d917`), its GitHub tests passed. All tracks are now reworded.

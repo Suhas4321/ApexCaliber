@@ -5,36 +5,32 @@ brick_layer: 5
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we detect consecutive runs or streaks of events in SQL (e.g. 2+ consecutive available cinema seats, or 3+ login days in a row)?"
-    Without window functions, solving this requires cumbersome three-way self-joins on `a.seat_id = b.seat_id - 1`.
-    Analytical window functions `LAG()` (look at the preceding row) and `LEAD()` (look at the succeeding row)
-    inspect adjacent rows in a single sorted pass.
-  brute_force: >-
-    Joining `Cinema c1` with `Cinema c2 ON ABS(c1.seat_id - c2.seat_id) = 1 AND c1.free = 1 AND c2.free = 1`
-    and applying `DISTINCT`. While working, it generates quadratic intermediate join Cartesian products.
+  problem_it_solves: "Some questions ask for several things next to each other or one after the other: two free seats next to each other, or three days in a row. For this, a row must be compared with the row before it and the row after it."
+  brute_force: "Join the table with itself, so that each seat meets its neighbors, and remove duplicates with `DISTINCT`. This works, but the query is longer, and the database must create additional pairs of rows."
   brute_force_complexity: O(N^2) unindexed self-join comparison.
-  key_insight: >-
-    Using `LAG(free, 1) OVER (ORDER BY seat_id)` and `LEAD(free, 1) OVER (ORDER BY seat_id)`,
-    each row inspects whether its left or right neighbor is also available (`free = 1`).
-    A seat is part of a consecutive pair if `free = 1 AND (prev_free = 1 OR next_free = 1)`.
+  key_insight: |-
+    The window function `LAG(free)` returns the value of the row before, and `LEAD(free)` returns the value of the row after.
+
+    A seat is in the result if it is free and at least one of its two neighbors is free: `free = 1 AND (prev_free = 1 OR next_free = 1)`.
   real_world: >-
     LeetCode 603 (Consecutive Available Seats), detecting user activity streaks (Duolingo daily streaks), and identifying hardware sensor anomalies.
 
 statement:
   clean: |
-    Write a SQL query to find all consecutive seats available in cinema that have two or more seats available in a row.
-    
-    Table schema:
+    The table `Cinema` contains the seats of one row in a cinema:
+
     ```sql
     CREATE TABLE Cinema (
       seat_id INTEGER PRIMARY KEY,
       free INTEGER
     );
     ```
-    `free` is 1 if the seat is available and 0 if it is occupied.
-    
-    Return the result table ordered by `seat_id` ascending.
+
+    `free` is 1 if the seat is free, and 0 if it is taken.
+
+    Two people want to sit together. Find all free consecutive seats: a seat is in the result if it is free and at least one seat directly next to it is also free.
+
+    Return the column `seat_id`, sorted from small to large.
   oa_story: |
     **TicketDhaba Cinema Booking — Adjacent Seat Allocator**
     
@@ -47,7 +43,7 @@ statement:
   examples:
     - input: "Cinema table: (1, 1), (2, 0), (3, 1), (4, 1), (5, 1)"
       output: "seat_id: [3, 4, 5]"
-      explanation: "Seat 1 is isolated (adjacent to occupied seat 2). Seats 3, 4, and 5 form a consecutive run of 3 free seats."
+      explanation: "Seat 1 is free, but its neighbor, seat 2, is taken. The seats 3, 4 and 5 are free and next to each other."
   constraints:
     - "Cinema table contains between 0 and 10^5 rows"
     - "seat_id increments by 1"
@@ -213,9 +209,9 @@ drills:
     hint: "Add `ORDER BY seat_id ASC`."
 
 hints:
-  - "Use a CTE to calculate `LAG(free, 1) OVER (ORDER BY seat_id)` and `LEAD(free, 1) OVER (ORDER BY seat_id)`."
-  - "In the outer query, filter where `free = 1 AND (prev_free = 1 OR next_free = 1)`."
-  - "Order by `seat_id ASC`."
+  - "For each seat, you need the value `free` of the seat before it and the seat after it. Which two window functions do this?"
+  - "Calculate `LAG(free) OVER (ORDER BY seat_id)` and `LEAD(free) OVER (ORDER BY seat_id)` in a query with `WITH`. You can't use window functions directly in `WHERE`."
+  - "In the main query: `WHERE free = 1 AND (prev_free = 1 OR next_free = 1) ORDER BY seat_id`."
 
 solution:
   code: |
@@ -232,10 +228,13 @@ solution:
     WHERE free = 1 AND (prev_free = 1 OR next_free = 1)
     ORDER BY seat_id;
   explanation: |
-    1. The CTE `Windowed` projects each seat alongside its immediate predecessor (`LAG`) and successor (`LEAD`).
-    2. A seat is part of a consecutive run if it is available (`free = 1`) and at least one adjacent neighbor
-       (preceding or succeeding) is also available.
-    3. `ORDER BY seat_id`: ensures the output displays in sequential physical hall order.
+    The query in `WITH` gives each seat two more columns: `prev_free` (the seat before) and `next_free` (the seat after).
+
+    - Seat 1: free, before it nothing (`NULL`), after it 0. No free neighbor, so it isn't in the result.
+    - Seat 3: free, before it 0, after it 1. It is in the result.
+    - Seat 5: free, before it 1, after it nothing. It is in the result.
+
+    A comparison with `NULL` is never true, so the first and the last seat need no special case.
   time: O(N log N) for sorting window order
   space: O(N) for window buffer
 

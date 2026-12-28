@@ -4,32 +4,34 @@ citadel_id: backend_apis
 brick_layer: 1
 runner_type: python_practical
 concept:
-  problem_it_solves: When a network drop occurs right after a customer clicks 'Pay Rs 5,000', the client retries the request.
-    How does a payment gateway ensure the customer is charged exactly once? In HTTP RFC 9110, GET, PUT, and DELETE are idempotent
-    by definition. Non-idempotent methods (POST, PATCH) use an `Idempotency-Key` header. If a key is presented again with
-    the exact same payload, the server returns the cached response with HTTP 200 without re-executing the charge.
-  brute_force: Processing every incoming POST request unconditionally, causing duplicate financial debits and double-ordered
-    inventory.
+  problem_it_solves: "If the connection breaks right after \"Pay Rs 5,000\", the client can't know if the server received the request. It has to send it again. The server must then recognise the second request, so that the customer isn't charged twice."
+  brute_force: "Handle every `POST` as a new request. If the client repeats a payment, the money is taken twice."
   brute_force_complexity: Critical data corruption and revenue loss.
-  key_insight: Map idempotency keys to their original request payload and response. Identical retries return cached responses,
-    payload mismatches trigger 422 conflicts, and first-time keys execute and return 201 Created.
+  key_insight: "Save two things for each key: the data of the first request and its answer. If the key comes again with the same data, it is a second attempt, so return the stored answer. If the data is different, the client used the key by mistake, so return 422."
   real_world: Stripe `Idempotency-Key` header, Razorpay order deduplication, and AWS API Gateway request caching.
 statement:
-  clean: "Implement an HTTP request handler with an idempotency key store:\n`handle_idempotent_request(method: str, idempotency_key:\
-    \ str | None, payload: dict, store: dict) -> dict`.\n\nInputs:\n- `method`: HTTP method string (e.g. `\"GET\"`, `\"POST\"\
-    `, `\"PUT\"`).\n- `idempotency_key`: optional string header value, or `None`.\n- `payload`: client request payload dictionary.\n\
-    - `store`: in-memory storage dictionary tracking processed keys.\n\nProtocol Rules:\n1. Idempotent Methods (`GET`, `HEAD`,\
-    \ `PUT`, `DELETE`):\n   - Inherently idempotent: return `{\"status_code\": 200, \"cached\": False, \"idempotent\": True,\
-    \ \"response\": {\"action\": f\"{method}_success\"}}`.\n2. Non-Idempotent Methods (`POST`, `PATCH`):\n   - Missing Header:\
-    \ if `not idempotency_key`, return `{\"status_code\": 400, \"cached\": False, \"idempotent\": False, \"error\": \"Missing\
-    \ Idempotency-Key header\"}`.\n   - Key Exists in Store:\n     - If `store[key][\"payload\"] == payload`: return `{\"\
-    status_code\": 200, \"cached\": True, \"idempotent\": True, \"response\": store[key][\"response\"]}`.\n     - If `store[key][\"\
-    payload\"] != payload`: return `{\"status_code\": 422, \"cached\": False, \"idempotent\": False, \"error\": \"Idempotency\
-    \ key payload mismatch conflict\"}`.\n   - New Key:\n     - Generate response: `{\"order_id\": f\"ORD_{idempotency_key[:6]}\"\
-    , \"status\": \"CONFIRMED\"}`.\n     - Save to store: `store[idempotency_key] = {\"payload\": payload, \"response\": response}`.\n\
-    \     - Return `{\"status_code\": 201, \"cached\": False, \"idempotent\": True, \"response\": response}`.\n3. Unsupported\
-    \ Methods: return `{\"status_code\": 405, \"cached\": False, \"idempotent\": False, \"error\": \"Method Not Allowed\"\
-    }`."
+  clean: |
+    A customer clicks "Pay", and the connection breaks. The app doesn't know if the payment worked, so it sends the request again. The customer must still pay only once.
+
+    The solution is an **idempotency key**: the client creates a unique ID and sends the same ID with every attempt. The server stores the ID together with its answer. If the ID comes again, the server returns the stored answer and doesn't do the work again.
+
+    Build this **idempotency key store**:
+    `handle_idempotent_request(method: str, idempotency_key: str | None, payload: dict, store: dict) -> dict`.
+
+    - `method`: the HTTP method, for example `"POST"`
+    - `idempotency_key`: the ID from the client, or `None`
+    - `payload`: the data of the request
+    - `store`: a dict with all keys that were already used
+
+    Rules:
+
+    1. `GET`, `HEAD`, `PUT` and `DELETE` are **idempotent**: doing them twice has the same result as doing them once. So no key is needed. Return `{"status_code": 200, "cached": False, "idempotent": True, "response": {"action": f"{method}_success"}}`.
+    2. `POST` and `PATCH` need a key:
+       - The key is missing: return `{"status_code": 400, "cached": False, "idempotent": False, "error": "Missing Idempotency-Key header"}`.
+       - The key is in `store`, and the stored payload is the same: return `{"status_code": 200, "cached": True, "idempotent": True, "response": store[key]["response"]}`.
+       - The key is in `store`, but the stored payload is different: return `{"status_code": 422, "cached": False, "idempotent": False, "error": "Idempotency key payload mismatch conflict"}`.
+       - The key is new: create the answer `response = {"order_id": f"ORD_{idempotency_key[:6]}", "status": "CONFIRMED"}`. Save it with `store[idempotency_key] = {"payload": payload, "response": response}`. Return `{"status_code": 201, "cached": False, "idempotent": True, "response": response}`.
+    3. Every other method: return `{"status_code": 405, "cached": False, "idempotent": False, "error": "Method Not Allowed"}`.
   oa_story: '**PayLoop Merchant Checkout — Double Charge Disaster**
 
 
@@ -47,11 +49,11 @@ statement:
   examples:
   - input: 'method = "POST", idempotency_key = "key_abc_123", payload = {"amount": 500}, store = {}'
     output: '{"status_code": 201, "cached": False, "idempotent": True, "response": {"order_id": "ORD_key_ab", "status": "CONFIRMED"}}'
-    explanation: First request creates the order and caches the response under the key.
+    explanation: "The key is new. The order is created, and the answer is stored under `key_abc_123`. The order ID uses the first six characters: `key_ab`."
   - input: 'method = "POST", idempotency_key = "key_abc_123", payload = {"amount": 500}, store = {"key_abc_123": {"payload":
       {"amount": 500}, "response": {"order_id": "ORD_key_ab", "status": "CONFIRMED"}}}'
     output: '{"status_code": 200, "cached": True, "idempotent": True, "response": {"order_id": "ORD_key_ab", "status": "CONFIRMED"}}'
-    explanation: Repeated request with identical payload returns cached response with HTTP 200.
+    explanation: "The same key comes with the same data. So the function returns the stored answer with `cached: True` and creates no new order."
   constraints:
   - method is a valid HTTP verb
   - store is a mutable dictionary
@@ -229,25 +231,19 @@ drills:
     \      store[key] = {\"payload\": payload, \"response\": resp}\n        return store\n"
   hint: Assign to store[key].
 hints:
-- Check inherently idempotent methods (`GET`, `PUT`, `DELETE`) first.
-- For `POST`/`PATCH`, check for `None` key, then lookup in `store` to compare payloads.
-- '| # Pseudocode Blueprint
-
-  | if method in [GET, HEAD, PUT, DELETE]: return 200, idempotent = True
-
-  | if not key: return 400 missing header
-
-  | if key in store:
-
-  |     if store[key].payload == payload: return 200, cached = True
-
-  |     else: return 422 conflict
-
-  | resp = {"order_id": ...}
-
-  | store[key] = {payload, resp}
-
-  | return 201, cached = False'
+  - "First handle the four methods that don't need a key. Then check if the key is missing."
+  - "If the key is in `store`, compare `store[idempotency_key][\"payload\"]` with the new `payload`. They are either equal (return the stored answer) or different (422)."
+  - |-
+    ```text
+    if method is GET, HEAD, PUT or DELETE: return 200, idempotent True
+    if method is not POST or PATCH: return 405
+    if there is no key: return 400
+    if the key is in store:
+        same payload: return 200, cached True, the stored response
+        other payload: return 422
+    create the response and save payload + response under the key
+    return 201, cached False
+    ```
 solution:
   code: "class Solution:\n    def handle_idempotent_request(self, method: str, idempotency_key: str | None, payload: dict,\
     \ store: dict) -> dict:\n        method = method.upper()\n        if method in [\"GET\", \"HEAD\", \"PUT\", \"DELETE\"\
@@ -266,9 +262,14 @@ solution:
     \            return {\n                \"status_code\": 201,\n                \"cached\": False,\n                \"idempotent\"\
     : True,\n                \"response\": created_response,\n            }\n\n        return {\"status_code\": 405, \"cached\"\
     : False, \"idempotent\": False, \"error\": \"Method Not Allowed\"}\n"
-  explanation: 'Idempotent HTTP methods return immediately without side effects. For mutating requests, checking the idempotency
-    key in an atomic store enables safe deduplication: identical requests return the cached HTTP 200 response, conflicting
-    payloads are rejected with HTTP 422, and first-time requests commit with HTTP 201.'
+  explanation: |
+    The dict `store` remembers each key with its data and its answer. There are three cases for a `POST` with a key.
+
+    - New key: the order is created, and the answer is 201.
+    - Known key, same data: this is a second attempt. The stored answer is returned with 200, and no second order is created.
+    - Known key, other data: the answer is 422, because it isn't clear what the client wants.
+
+    In a real server, two attempts can arrive at the same moment. Then "check the key" and "save the key" must be one single step, for example `SET` with `NX` in Redis.
   time: O(1) dictionary key lookup and payload comparison
   space: O(K) where K is the number of stored idempotency keys
 pitch_script: '**(Clarify)** "We need to design an idempotency store that safely executes non-idempotent HTTP methods (POST,

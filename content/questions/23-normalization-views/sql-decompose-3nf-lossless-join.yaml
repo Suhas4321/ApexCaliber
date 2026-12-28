@@ -4,26 +4,51 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: Why does storing customer addresses and product prices repeatedly inside an order item row cause data
-    corruption? In an unnormalized flat table, updating a product price requires updating thousands of historical rows, risking
-    inconsistent data. Decomposing into Third Normal Form (3NF) isolates distinct entities (Customers, Products, OrderItems),
-    removing transitive dependencies and guaranteeing the Lossless Join property.
-  brute_force: Keeping a single wide table with 40 columns, leading to update anomalies, deletion anomalies, and severe storage
-    bloat.
+  problem_it_solves: |-
+    In one large table, the name of a customer and the price of a product are repeated in every order. If a price changes, many rows must be changed. If one is forgotten, the data is wrong.
+
+    So you divide the table into three: customers, products and order items. But is any information lost? You can check this with a join.
+  brute_force: "Keep one large table with 40 columns. Then the same data is stored many times, and a change can easily miss some rows."
   brute_force_complexity: O(N) redundant data storage and prone to data inconsistency.
-  key_insight: A 3NF decomposition is validated by performing an INNER JOIN across the normalized tables. If the joined output
-    reconstructs the exact original line items without spurious tuples, the decomposition is mathematically lossless.
+  key_insight: "Join the three tables again by their ids. If the result is exactly the original table, with no missing and no additional rows, nothing was lost. This is called a **lossless join**."
   real_world: Relational schema design for ERPs, e-commerce order databases, and microservice domain entities.
 statement:
-  clean: "Write a SQL query to verify a 3NF database decomposition by reconstructing order line items through a lossless join.\n\
-    \nNormalized Table Schemas:\n```sql\nCREATE TABLE Customers (\n    customer_id INTEGER PRIMARY KEY,\n    customer_name\
-    \ TEXT,\n    customer_email TEXT\n);\n\nCREATE TABLE Products (\n    product_id INTEGER PRIMARY KEY,\n    product_name\
-    \ TEXT,\n    category TEXT,\n    price INTEGER\n);\n\nCREATE TABLE OrderItems (\n    order_id INTEGER,\n    customer_id\
-    \ INTEGER,\n    product_id INTEGER,\n    quantity INTEGER,\n    PRIMARY KEY(order_id, product_id)\n);\n```\n\nTask:\n\
-    Reconstruct the complete order item records by joining `OrderItems`, `Customers`, and `Products`.\n\nReturn columns:\n\
-    - `order_id`: from `OrderItems`\n- `customer_name`: from `Customers`\n- `product_name`: from `Products`\n- `price`: unit\
-    \ price from `Products`\n- `quantity`: order quantity from `OrderItems`\n- `item_total`: computed as `price * quantity`\n\
-    \nOrder by `order_id` ascending, then `product_name` ascending."
+  clean: |
+    This is a 3NF database decomposition: a large table was divided into three smaller ones, so that each fact is stored only once.
+
+    ```sql
+    CREATE TABLE Customers (
+        customer_id INTEGER PRIMARY KEY,
+        customer_name TEXT,
+        customer_email TEXT
+    );
+
+    CREATE TABLE Products (
+        product_id INTEGER PRIMARY KEY,
+        product_name TEXT,
+        category TEXT,
+        price INTEGER
+    );
+
+    CREATE TABLE OrderItems (
+        order_id INTEGER,
+        customer_id INTEGER,
+        product_id INTEGER,
+        quantity INTEGER,
+        PRIMARY KEY(order_id, product_id)
+    );
+    ```
+
+    Join the three tables again, so that you see the complete orders. If nothing is missing, this is called a lossless join.
+
+    Return these columns:
+
+    - `order_id` and `quantity` from `OrderItems`
+    - `customer_name` from `Customers`
+    - `product_name` and `price` from `Products`
+    - `item_total`: `price * quantity`
+
+    The order of the columns is `order_id`, `customer_name`, `product_name`, `price`, `quantity`, `item_total`. Sort by `order_id` and then by `product_name`.
   oa_story: '**BlinkFast Inventory Architecture — Normalization Migration**
 
 
@@ -41,7 +66,7 @@ statement:
   - input: 'OrderItems: [(1001, 1, 101, 1), (1001, 1, 102, 2)]; Customers: [(1, ''Aarav'')]; Products: [(101, ''Headphones'',
       4000), (102, ''Keyboard'', 3000)]'
     output: '[(1001, ''Aarav'', ''Headphones'', 4000, 1, 4000), (1001, ''Aarav'', ''Keyboard'', 3000, 2, 6000)]'
-    explanation: 3NF normalized tables join losslessly to reconstruct line item totals.
+    explanation: "Both items belong to order 1001 of Aarav. For the keyboard, the total is 3000 × 2 = 6000."
   constraints:
   - Primary keys are strictly enforced
   - Foreign keys match valid parent entity IDs
@@ -191,28 +216,19 @@ drills:
     '
   hint: Order by order_id, product_name.
 hints:
-- Join `OrderItems oi` with `Customers c` on `oi.customer_id = c.customer_id`.
-- Join with `Products p` on `oi.product_id = p.product_id` and compute `p.price * oi.quantity AS item_total`.
-- '| # Pseudocode Blueprint
-
-  | SELECT oi.order_id, c.customer_name, p.product_name, p.price, oi.quantity,
-
-  |        (p.price * oi.quantity) AS item_total
-
-  | FROM OrderItems oi
-
-  | JOIN Customers c ON oi.customer_id = c.customer_id
-
-  | JOIN Products p ON oi.product_id = p.product_id
-
-  | ORDER BY oi.order_id, p.product_name;'
+  - "`OrderItems` contains the ids of the customer and the product. So start there and join the other two tables."
+  - "`JOIN Customers c ON oi.customer_id = c.customer_id` and `JOIN Products p ON oi.product_id = p.product_id`."
+  - "Calculate `p.price * oi.quantity AS item_total` and add `ORDER BY oi.order_id, p.product_name`."
 solution:
   code: "SELECT\n    oi.order_id,\n    c.customer_name,\n    p.product_name,\n    p.price,\n    oi.quantity,\n    (p.price\
     \ * oi.quantity) AS item_total\nFROM OrderItems oi\nJOIN Customers c ON oi.customer_id = c.customer_id\nJOIN Products\
     \ p ON oi.product_id = p.product_id\nORDER BY oi.order_id, p.product_name;\n"
-  explanation: Joining the normalized entities across their foreign keys reconstructs the original order line items without
-    data loss or spurious combinations. This verifies the Lossless Join property of Third Normal Form (3NF) while ensuring
-    zero redundant customer or product data is stored in OrderItems.
+  explanation: |
+    Each row in `OrderItems` has exactly one customer and one product, because `customer_id` and `product_id` are primary keys in their tables. So each item becomes exactly one row, and no row is lost or added.
+
+    Example: order 1001 with product 102 and the quantity 2. The join finds Aarav, Keyboard and the price 3000. The total is 3000 × 2 = 6000.
+
+    In a real shop, you would also store the price at the time of the order in `OrderItems`. If not, old orders would change when the price of the product changes.
   time: O(O + C + P) linear hash join
   space: O(C + P) for in-memory entity lookup tables
 pitch_script: '**(Clarify)** "We need to verify that our 3NF decomposition of customer and product entities reconstructs the

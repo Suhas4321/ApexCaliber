@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Combine slow synchronous calls and async coroutines concurrently in one FastAPI route without blocking the event loop or hanging past a timeout budget."
-  brute_force: "Calling legacy_calendar.fetch(doctor_id) directly in async def and awaiting each downstream check one after another with no timeout."
+  problem_it_solves: "Call one blocking function and two async functions at the same time, don't stop the event loop, and give up after a fixed time."
+  brute_force: "Call legacy_calendar.fetch(doctor_id) directly in the async def route, and wait for one source after the other, without a time limit. Then one slow source makes everybody wait."
   brute_force_complexity: "Blocks the entire event loop under load, triples tail latency across the 3 sources, and hangs indefinitely if one source stalls."
-  key_insight: "Offload synchronous blocking functions with asyncio.to_thread, run all three awaitables concurrently with asyncio.gather, and enforce an outer budget using asyncio.timeout(0.3)."
+  key_insight: "Run the blocking function in another thread with asyncio.to_thread. Start all three calls together with asyncio.gather, so the total time is the time of the slowest one. Put everything inside asyncio.timeout(0.3), so the route stops waiting after 0.3 seconds."
   real_world: "Healthcare appointment aggregators that merge legacy sync EHR/calendar SDKs with async insurance and clinic-load services."
 statement:
-  clean: |-
-    A healthcare booking service (illustrative) shows a patient the open slots for a doctor. The answer needs three sources: a slow legacy calendar (a plain blocking function), an insurance check and a clinic load figure. Fill in the `core` slot so the route stays quick for everyone else and gives up cleanly when the clinic is too slow.
+  clean: |
+    A clinic (an invented example) shows its patients the free appointments of a doctor. For this, the route needs three things: the calendar, a check of the insurance, and how busy the clinic is. The calendar is an old library, a plain blocking function: it makes the thread wait and can't be used with `await`. Write the code in the `core` slot. Other users must not have to wait in the meantime, and if the clinic is too slow, the route must stop and answer with an error.
   oa_story: |-
     Illustrative incident: a clinic booking endpoint called a synchronous `legacy_calendar.fetch` inside an `async def` handler and awaited three downstream checks one by one. Under five concurrent requests the server stalled and missed health checks.
   trigger_keywords:
@@ -20,16 +20,16 @@ statement:
   examples:
   - input: 'GET /availability/7?patient_id=3'
     output: '200 OK {"doctor_id": 7, "slots": ["09:30", "11:00"], "insurance": "ok", "clinic": "open"}'
-    explanation: All three checks run together so /_stats records max_in_flight == 3 and the event loop stays responsive.
+    explanation: "All three calls run at the same time, so `/_stats` shows `max_in_flight == 3`. Other requests don't have to wait."
   - input: 'GET /availability/7?patient_id=3&clinic_delay=5'
     output: '504 Gateway Timeout {"detail": "clinic timed out"}'
-    explanation: asyncio.timeout(0.3) cancels the slow clinic check and maps TimeoutError to HTTP 504.
+    explanation: "The clinic would need 5 seconds. After 0.3 seconds, the route stops waiting and answers with 504, \"Gateway Timeout\"."
   constraints:
-  - "A doctor id of 0 or less answers 404"
-  - "The three sources run at the same time (the stats route shows 3 in flight at once)"
-  - "The blocking calendar call never runs directly on the event loop"
-  - "If the clinic takes longer than 0.3 seconds the route answers 504 with {\"detail\": \"clinic timed out\"}"
-  - "A good answer holds doctor_id, slots, insurance and clinic"
+  - "If the ID of the doctor is 0 or less, answer with 404"
+  - "The three sources run at the same time. The route /_stats shows that 3 calls were running together"
+  - "The blocking calendar call must not run directly in the event loop"
+  - "If the clinic needs longer than 0.3 seconds, answer with 504 and {\"detail\": \"clinic timed out\"}"
+  - "A normal answer contains doctor_id, slots, insurance and clinic"
 constraint_quiz:
   prompt: Why must `legacy_calendar.fetch(doctor_id)` be wrapped in `asyncio.to_thread(...)` inside an `async def` route?
   options:
@@ -111,9 +111,9 @@ starter_code: |
       pass
       # TODO-END core
 hints:
-- "Which of the three sources would freeze every other request if you awaited it directly? The Docs tab on asyncio helps."
-- "Start all three together instead of one after another, and move the blocking one onto a worker thread. The Docs tab lists the call for each."
-- "Put the whole fan-out under a timeout that raises on expiry, turn that error into the 504 the check wants, then build the result."
+  - "Which of the three sources would stop all other requests if you called it directly? Read about asyncio in the Docs tab."
+  - "Start all three at the same time and not one after the other. The blocking one has to run in another thread."
+  - "Put all three calls inside a time limit. When the time is over, Python raises an error. Catch it and answer with status 504. If everything worked, build the result."
 solution:
   code: |
     import asyncio
@@ -191,7 +191,8 @@ solution:
             "clinic": clinic,
         }
         # TODO-END core
-  explanation: "Offloading `legacy_calendar.fetch` with `asyncio.to_thread` keeps the event loop unblocked under concurrency, `asyncio.gather` fans out all three lookups together, and `asyncio.timeout(0.3)` translates slow dependencies into HTTP 504."
+  explanation: |
+    `asyncio.to_thread` runs the old calendar in another thread, so the event loop stays free for other requests. `asyncio.gather` starts all three calls together. `asyncio.timeout(0.3)` raises a `TimeoutError` after 0.3 seconds, and the code turns it into status 504.
   time: O(1)
   space: O(1)
 pitch_script: "Because `legacy_calendar.fetch` blocks synchronously, I moved it onto the threadpool with `asyncio.to_thread` and ran it in parallel with the two async checks using `asyncio.gather`. Wrapping the gather in `asyncio.timeout(0.3)` caps tail latency and turns slow downstream calls into a clean 504."

@@ -4,23 +4,31 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: An order runs in several services. When a later step fails, the earlier steps have
-    already committed, so someone has to undo them in the right order.
-  brute_force: Undo every step in the original order. It undoes the earliest step first, which can break
-    the steps that depended on it.
+  problem_it_solves: "An order needs several services: reserve the item, charge the card, ship the parcel. Each service saves its step immediately. If shipping fails, the first two steps must be undone."
+  brute_force: "Undo all steps in the same order in which they ran. But a later step can depend on an earlier one, so it must be undone first."
   brute_force_complexity: O(N), with the wrong order.
-  key_insight: Only completed steps need compensation, the failed step did not finish, and compensations
-    run newest first because later steps may depend on earlier ones.
+  key_insight: |-
+    Each step has an opposite step (**compensation**), such as a refund for a payment.
+
+    - Undo only the finished steps. The failed one was never finished.
+    - Start with the newest one.
   real_world: Order, booking and payment flows built from independent services.
 statement:
   clean: |
-    Run a saga: `saga_compensations(steps: list, fail_at) -> dict`.
+    Simulate a saga: several steps, and a compensation for each one if something fails. Write `saga_compensations(steps, fail_at)`.
 
-    `steps` lists step names in order. `fail_at` is the index of the step that fails, or `None` if none fails. Steps before `fail_at` complete. The failing step does not complete and is not compensated. Steps after it never run.
+    - `steps`: the names of the steps in their order.
+    - `fail_at`: the position of the step that fails (the first one is 0), or `None` if all succeed.
 
-    Each completed step has a compensation named `"undo_" + name`. If a step fails, the compensations of the completed steps run **newest first**.
+    All steps before `fail_at` are finished. The step at `fail_at` isn't, and the steps after it never run.
 
-    Return `{"status": ..., "completed": [...], "compensations": [...]}` where `status` is `"done"` if nothing failed and `"rolled_back"` otherwise.
+    The compensation of a step has the name `"undo_"` plus the name of the step. If a step fails, undo all finished steps, **newest first**.
+
+    Return a dictionary with:
+
+    - `status`: `"done"` if nothing has failed, else `"rolled_back"`.
+    - `completed`: the names of the finished steps.
+    - `compensations`: the names of the compensations in the correct order.
   oa_story: |
     **Checkout ticket: undo a half-finished order**
 
@@ -33,7 +41,7 @@ statement:
   - input: steps = ['reserve','charge','ship'], fail_at = 2
     output: '{''status'': ''rolled_back'', ''completed'': [''reserve'', ''charge''], ''compensations'':
       [''undo_charge'', ''undo_reserve'']}'
-    explanation: Ship failed, so charge and reserve are undone, newest first.
+    explanation: "ship fails. reserve and charge are finished, so they are undone, and the newest one, charge, comes first."
   constraints:
   - 0 <= len(steps) <= 50
   - fail_at is None or 0 <= fail_at < len(steps)
@@ -143,9 +151,9 @@ tests:
     - undo_a
 visualize_test: 0
 hints:
-- No failure means nothing to undo.
-- Take only the steps before the failing index.
-- Reverse that list before naming the compensations.
+  - "If `fail_at` is `None`, all steps are finished, and nothing must be undone."
+  - "The finished steps are `steps[:fail_at]`."
+  - "`[\"undo_\" + name for name in reversed(completed)]`. Check `fail_at is None` and not `if not fail_at`, because 0 is a valid position."
 solution:
   code: |
     class Solution:
@@ -155,8 +163,10 @@ solution:
             completed = steps[:fail_at]
             undo = ["undo_" + name for name in reversed(completed)]
             return {"status": "rolled_back", "completed": list(completed), "compensations": undo}
-  explanation: Steps before the failing index completed. Their compensations run in reverse order. If
-    nothing failed there is nothing to undo.
+  explanation: |
+    In the example, the step at position 2 fails. `steps[:2]` contains reserve and charge. In the opposite order, the compensations are undo_charge and undo_reserve.
+
+    If the first step fails, `fail_at` is 0. Then no step is finished, and there is nothing to undo, but the status is still `"rolled_back"`.
   time: O(N)
   space: O(N)
 pitch_script: |

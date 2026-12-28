@@ -30,23 +30,28 @@ hidden_seeds:
     (13, 'fay@example.com', '2026-02-03', 8, 'paid'), (14, 'gus@example.com', '2026-01-01', 3, 'paid'),
     (15, 'gus@example.com', '2025-12-31', 4, 'paid');
 concept:
-  problem_it_solves: You need exactly one row per customer, their first real purchase, even when two
-    orders share the first day and some orders were cancelled.
-  brute_force: Find each customer's earliest date with `MIN(ordered_on)`, then join back to the orders
-    on that date. Two orders on the first day both match, so the customer appears twice.
+  problem_it_solves: "For each customer, you need exactly one row: the first paid order. There are two difficulties: some orders were cancelled, and two orders can have the same date."
+  brute_force: "Find the earliest date of each customer with `MIN(ordered_on)`, and then all orders with this date. If a customer has two orders on this day, both are returned."
   brute_force_complexity: O(N) for the grouping plus the join, but ties on the first day give extra rows.
-  key_insight: Number each customer's paid orders with `ROW_NUMBER() OVER (PARTITION BY customer ORDER
-    BY ordered_on, id)` and keep number 1. The `id` breaks a tie on the day, so there is always exactly
-    one first order.
+  key_insight: |-
+    Number the paid orders of each customer with `ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id)` and keep the number 1.
+
+    If two orders have the same date, the `id` decides. So there is always exactly one order with the number 1.
   real_world: First purchase per customer, first error per device, latest price per product and
     "current row" lookups in history tables all keep one row per group by a ranked order.
 statement:
   clean: |
-    `orders(id, customer, ordered_on, amount, status)` lists the orders of an online shop. `customer` is the customer's email, `ordered_on` is the order date as ISO text (`YYYY-MM-DD`), and `status` is `'paid'` or `'cancelled'`. A cancelled order is not a purchase.
+    The table `orders(id, customer, ordered_on, amount, status)` contains the orders of an online shop:
 
-    For every customer with at least one paid order, return their first paid order: the one with the earliest `ordered_on`. When two paid orders share that date, the one with the smaller `id` is first. A customer whose orders were all cancelled does not appear.
+    - `customer`: the email of the customer.
+    - `ordered_on`: the date as text, such as `2026-01-15`.
+    - `status`: `'paid'` or `'cancelled'`.
 
-    Return the columns `customer`, `order_id`, `ordered_on` and `amount`, ordered by `customer`.
+    Return the first paid order of each customer, so the one with the earliest date. If two paid orders have the same date, the one with the smaller `id` is first.
+
+    Cancelled orders don't count. A customer with only cancelled orders isn't in the result.
+
+    Return the columns `customer`, `order_id`, `ordered_on` and `amount`, sorted by `customer`.
   oa_story: |
     **Pebble & Fern Plant Shop: welcome-back notes**
 
@@ -60,10 +65,10 @@ statement:
   examples:
   - input: 'orders of one customer: (3, 2026-01-15, paid), (4, 2026-01-15, paid)'
     output: order 3
-    explanation: Both orders share the first date, so the smaller id wins.
+    explanation: "Both orders have the same date, so the smaller id decides."
   - input: 'orders of one customer: (6, 2026-01-05, cancelled), (7, 2026-01-09, paid)'
     output: order 7
-    explanation: The cancelled order is not a purchase.
+    explanation: "Order 6 was cancelled, so order 7 is the first paid one."
   constraints:
   - orders holds between 0 and 10^5 rows
   - ordered_on is always a valid ISO date, so text order is date order
@@ -232,10 +237,9 @@ drills:
   hint: These are the customers a "number first, filter later" query would lose. cleo has a paid order
     and must still appear in the real answer.
 hints:
-- What decides which of two orders on the same day is first?
-- Number each customer's paid orders by date and id, then keep number 1.
-- '`ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id)` inside a subquery that already
-  has `WHERE status = ''paid''`.'
+  - "If two orders have the same date, which one is the first?"
+  - "Number the paid orders of each customer, sorted by date and then by id. Which number do you need?"
+  - "`ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id)` in a subquery with `WHERE status = 'paid'`. In the main query, keep only the number 1."
 solution:
   code: |
     SELECT customer, id AS order_id, ordered_on, amount
@@ -248,11 +252,11 @@ solution:
     WHERE rn = 1
     ORDER BY customer;
   explanation: |
-    The inner query keeps paid orders only, so a cancelled first order is never numbered. `ROW_NUMBER()` then numbers each customer's paid orders by date, and `id` breaks a tie on the same date, so exactly one order gets number 1.
+    The subquery first removes cancelled orders. Then it numbers the orders of each customer, sorted by date and id. The main query keeps the number 1.
 
-    Joining back on `MIN(ordered_on)` would return both of bram's orders from 2026-01-15. So would `RANK() OVER (PARTITION BY customer ORDER BY ordered_on)` with no tie-breaker, because the two orders share rank 1.
+    Bram has two orders on 2026-01-15. With `MIN(ordered_on)`, both would be returned. `RANK()` with only the date would also give both of them the number 1. With the `id` as the second column, there is only one first order.
 
-    `ordered_on` is ISO text, so text order is date order and no date function is needed. The query runs unchanged on PostgreSQL; there, `DISTINCT ON (customer) ... ORDER BY customer, ordered_on, id` is a shorter PostgreSQL-only form, not run here.
+    A date such as `2026-01-15` is written from the largest part to the smallest one. So sorting it as text gives the correct order.
   time: O(N log N) to sort each customer's orders
   space: O(N) for the numbered rows
 pitch_script: |

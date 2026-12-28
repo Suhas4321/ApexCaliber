@@ -5,39 +5,28 @@ brick_layer: 2
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we prepare raw telemetry with missing fields, repeated retries, and null values for production analytics?"
-    Raw ingestion logs frequently contain duplicate retry attempts, corrupted null identifiers, and missing metric measurements.
-    Pandas provides specialized vectorized operations (`.drop_duplicates()`, `.dropna()`, `.fillna()`) to normalize datasets cleanly.
-  brute_force: >-
-    Iterating with Python loops and dictionaries to track duplicate IDs, filtering None values manually,
-    and calculating medians with custom sort passes.
+  problem_it_solves: "Real data has rows that appear twice and values that are missing. If you calculate with it directly, the result is wrong. pandas removes and fills them in a few lines, but the order of the steps matters."
+  brute_force: "Use loops and dictionaries to find duplicates, remove rows and calculate the median yourself. This is correct, but it is much more code and slower for large tables."
   brute_force_complexity: O(N log N) sorting with high memory overhead and complex edge-case handling.
-  key_insight: >-
-    Chaining vectorized Pandas cleaning operations executes in compiled C code:
-    `df.drop_duplicates(subset=['test_id'], keep='last')` keeps the final attempt,
-    `df.dropna(subset=['device'])` eliminates records missing required foreign keys, and
-    `df['latency_ms'].fillna(median_val)` imputes missing readings without distorting the distribution.
+  key_insight: "pandas has one method per step: `drop_duplicates`, `dropna`, `median`, `fillna` and `sort_values`. Calculate the median after removing rows. If you do it before, rows that don't count change the result."
   real_world: >-
     Cleaning telemetry prior to feeding Grafana dashboards, preprocessing training sets for ML models, and ETL data quality gates.
 
 statement:
   clean: |
-    Implement an end-to-end telemetry cleaning pipeline using dropna fillna:
-    `clean_telemetry_df(records: list[dict]) -> list[dict]`.
-    
-    Given a list of test run dictionaries containing keys:
-    `test_id` (int), `device` (optional str), `status` (str), and `latency_ms` (optional float).
-    
-    Cleaning rules:
-    1. If `records` is empty, return `[]`.
-    2. Convert `records` into a `pandas.DataFrame`.
-    3. **Deduplicate**: Drop duplicate rows sharing the same `test_id`, retaining the **last** occurrence (`keep='last'`).
-    4. **Drop Missing Keys**: Drop any rows where `device` is `NaN` or `None`.
-    5. **Median Imputation**: If any row has a missing or null `latency_ms`, fill it with the **median** of all non-null
-       `latency_ms` values in the dataset. If all latencies are missing, fill with `0.0`.
-    6. **Sort**: Sort the cleaned DataFrame by `test_id` ascending.
-    7. Return the resulting records as a list of dictionaries via `.to_dict(orient='records')`.
+    Write `clean_telemetry_df(records: list[dict]) -> list[dict]`. It cleans the results of device tests with pandas.
+
+    Each record has the keys `test_id` (int), `device` (a string or missing), `status` (str) and `latency_ms` (a float or missing). The latency is the duration of the test in milliseconds.
+
+    Work in this order:
+
+    - If `records` is empty, return `[]`. Otherwise, create a `pandas.DataFrame`.
+    - **Duplicates:** if a `test_id` appears several times, keep only its **last** row.
+    - **Missing device:** remove the rows without a `device` (**dropna**).
+    - **Missing latency:** calculate the **median** (the middle value after sorting) of the latencies in the rows that are left. Fill the missing ones with it (**fillna**). If all of them are missing, use `0.0`.
+    - **Sort** by `test_id`, smallest first.
+
+    Return the rows as a list of dictionaries with `.to_dict(orient='records')`.
   oa_story: |
     **FitLabs Virtual Try-On — Telemetry Quality Gate**
     
@@ -46,14 +35,14 @@ statement:
     Before metrics could be ingested into our Snowflake data warehouse, the pipeline needed an automated data quality cleaner.
     
     Implement a standardized Pandas cleaning pipeline that purges duplicates, drops invalid device records, and imputes missing latencies.
-  trigger_keywords: ["dropna fillna", "clean_telemetry_df", "records"]
+  trigger_keywords: [dropna, "clean_telemetry_df", "records"]
   examples:
     - input: "records = [{'test_id': 1, 'device': 'Pixel 8', 'status': 'PASS', 'latency_ms': 200}, {'test_id': 1, 'device': 'Pixel 8', 'status': 'PASS', 'latency_ms': 250}]"
       output: "[{'test_id': 1, 'device': 'Pixel 8', 'status': 'PASS', 'latency_ms': 250.0}]"
-      explanation: "Duplicate test_id 1 is resolved by keeping the last record (latency 250.0)."
+      explanation: "Test 1 appears twice, so only the last row stays, with 250."
     - input: "records = [{'test_id': 2, 'device': None, 'status': 'FAIL', 'latency_ms': 100}]"
       output: "[]"
-      explanation: "Row with missing device is dropped."
+      explanation: "The only row has no device, so nothing is left."
   constraints:
     - "records contains between 0 and 10,000 items"
     - "test_id is a positive integer"
@@ -226,9 +215,9 @@ drills:
     hint: "Compute `med = df['val'].median()` then call `.fillna(med)`."
 
 hints:
-  - "If `records` is empty, return `[]`."
-  - "Call `df = df.drop_duplicates(subset=['test_id'], keep='last')` and `df = df.dropna(subset=['device'])`."
-  - "Compute `median_latency = df['latency_ms'].median()`. If NaN, use `0.0`. Fillna with `float(median_latency)` and sort by `test_id`."
+  - "Write down the steps of the task in order. Which pandas method fits each one?"
+  - "`drop_duplicates(subset=['test_id'], keep='last')`, then `dropna(subset=['device'])`. What is the median if all values are missing?"
+  - "`df['latency_ms'].median()` can be `NaN` (missing). Use `pd.notna(...)` to check this, and take `0.0` in this case. Then use `fillna(...)` and `sort_values(by='test_id')`."
 
 solution:
   code: |
@@ -261,12 +250,11 @@ solution:
 
             return df.to_dict(orient="records")
   explanation: |
-    The cleaning pipeline chains canonical Pandas operations.
-    `.drop_duplicates(subset=['test_id'], keep='last')` discards stale retry traces.
-    `.dropna(subset=['device'])` removes incomplete foreign key rows.
-    
-    The median of remaining valid latencies is calculated and applied via `.fillna(median_val)`.
-    Sorting by `test_id` guarantees deterministic output order.
+    `drop_duplicates` with `keep="last"` keeps the newest row of each test. `dropna(subset=["device"])` looks only at the column `device`, so a missing latency doesn't remove a row.
+
+    Then the code calculates the median of the rows that are left. If no row has a latency, the median is `NaN`, and the code uses `0.0`.
+
+    `fillna` writes this value into the empty cells, and `sort_values` sorts the rows by `test_id`.
   time: O(N log N) dominated by sorting
   space: O(N) for DataFrame memory
 

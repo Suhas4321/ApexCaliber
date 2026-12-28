@@ -1,65 +1,83 @@
 id: os-m3-atomics-cas
 track: os
 module: os-m3
-title: 'Atomics and compare-and-swap: updates without a lock'
-summary: The CPU can update one value in a single, uninterruptible step. Compare-and-swap is the trick behind lock-free counters, spinlocks, and the "update only if unchanged" pattern in databases.
+title: 'Compare-and-swap: change a value without a lock'
+summary: The CPU can change one value in a single step that nobody can interrupt. With compare-and-swap, it writes only if the value is still the old one.
 tier: B
 level: advanced
 position: 5
 minutes: 7
-prereqs: [os-m3-mutex]
+prereqs:
+  - os-m3-mutex
 sources:
-- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 28 (Locks, hardware support) (read 18 Dec 2026)'
-  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: 'Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=QAzuAn3nFGo
-
-question: Locks make threads sleep and wake, which costs time. For something as small as adding 1 to a counter, is there a way to be safe without a lock at all?
-
+  - title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 28 (Locks, hardware support) (read 18 Dec 2026)'
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  - title: Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=QAzuAn3nFGo
+question: With a lock, threads sleep and wake up again, and this takes time. Is there a safe way without a lock for a small change such as adding 1 to a counter?
 idea:
   text: |-
-    CPUs provide **atomic instructions**: operations on one memory value that no other core can interrupt or see half-done. "Atomic add" is one.
+    CPUs have **atomic instructions**. They change one value in memory, and no other core can interrupt them or see a half-finished result.
 
-    The most useful is **compare-and-swap (CAS)**: "if the value is still X, set it to Y; tell me whether it worked". If someone changed it in the meantime, nothing is written and you retry with the new value.
+    The most important one is **compare-and-swap (CAS)**: "If the value is still 5, change it to 6, and tell me if it worked." If another thread was faster, nothing is written. Then you read the new value and try again.
 
-    A **spinlock** is built from CAS: keep trying to swap "free" to "taken". It never sleeps, which is fast for very short waits and wasteful for long ones.
+    A **spinlock** is a lock that uses CAS. A thread tries again and again to change "free" to "taken" and never sleeps. This is fast for very short waiting times and wastes CPU time for long ones.
   figure:
     kind: flow
-    alt: "Compare-and-swap: read the current value, compute the new value, then try to swap. If the value is unchanged, the swap succeeds; if another thread changed it, retry from the read."
-    caption: Optimistic. Assume nobody else changed it, and check at the last moment.
+    alt: 'Compare-and-swap: read the current value, compute the new value, then try to swap. If the value is unchanged, the swap succeeds; if another thread changed it, retry from the read.'
+    caption: The thread assumes that nobody changes the value, and checks it when it writes.
     motion: dot
     nodes:
-    - {id: read, label: Read value, sub: say 5}
-    - {id: calc, label: Compute new, sub: "5 + 1 = 6"}
-    - {id: cas, label: CAS(5 → 6), accent: true}
-    - {id: ok, label: Done}
-    - {id: retry, label: Changed, sub: retry}
+      - id: read
+        label: Read the value
+        sub: for example 5
+      - id: calc
+        label: Calculate
+        sub: 5 + 1 = 6
+      - id: cas
+        label: CAS(5 → 6)
+        accent: true
+      - id: ok
+        label: Done
+      - id: retry
+        label: Not written
+        sub: try again
     edges:
-    - {from: read, to: calc}
-    - {from: calc, to: cas}
-    - {from: cas, to: ok, label: still 5}
-    - {from: cas, to: retry, label: not 5}
-
+      - from: read
+        to: calc
+      - from: calc
+        to: cas
+      - from: cas
+        to: ok
+        label: still 5
+      - from: cas
+        to: retry
+        label: not 5
 analogy:
   text: |-
-    A shopkeeper updates a price tag only if it still says ₹100: "change ₹100 to ₹120". If a colleague already changed it to ₹110, the update is refused, and the shopkeeper rethinks from ₹110.
+    In a shop, a worker is told: "If the price tag still says 100, change it to 120." Another worker has already changed it to 110. So the first worker changes nothing and asks again.
 
-    Nobody locks the shelf. Conflicts are rare, so checking at the last moment is cheaper than queuing every time.
+    Nobody had to close the shelf. This is quick if two workers rarely want to change the same tag.
   breaks: |-
-    The shopkeeper sees ₹110 and knows something changed. CAS only compares values, so if it went 100 → 110 → 100, the swap succeeds even though the value changed twice (the "ABA problem"). Most code doesn't care; some lock-free data structures must.
+    CAS compares only the value. If it changed from 100 to 110 and back to 100, CAS doesn't notice it.
 
+    This is the **ABA problem**. For a counter it doesn't matter, but for some data structures without locks it does.
 example:
   text: |-
-    Two threads increment a counter of 5 with CAS. Both read 5 and compute 6. Thread A's CAS(5 → 6) succeeds; the counter is 6.
+    The counter is 5, and threads A and B both want to add 1:
 
-    Thread B's CAS(5 → 6) fails, because the value is now 6, not 5. B re-reads 6, computes 7, and CAS(6 → 7) succeeds. No update is lost, and nobody slept.
+    - Both read 5 and calculate 5 + 1 = 6.
+    - A runs CAS(5 → 6). The value is still 5, so it works. The counter is now 6.
+    - B runs CAS(5 → 6). The value is 6 and not 5, so nothing is written.
+    - B reads 6, calculates 7 and runs CAS(6 → 7). It works, and the counter is 7.
 
+    No change is lost, and no thread had to sleep.
 visual:
-  intro: The same "update only if unchanged" idea, in a database.
+  intro: 'The same idea in a database: change the row only if its version number is still the same.'
   figure:
     kind: code
     alt: An optimistic-locking SQL update that only applies if the row's version is unchanged
-    caption: "Optimistic locking: CAS on a version number."
+    caption: 'Optimistic locking: a compare-and-swap with a version number.'
     lang: sql
     code: |-
       -- read: price = 100, version = 7
@@ -69,64 +87,58 @@ visual:
       -- 0 rows updated means someone else won:
       -- re-read and retry
   predict:
-  - prompt: Many threads hammer the same counter with CAS. What happens as contention grows?
-    choices:
-    - More CAS attempts fail and retry, wasting CPU
-    - Every CAS still succeeds first time
-    - CAS starts losing updates
-    answer: 0
-    reveal: CAS never loses updates, but under heavy contention many attempts fail and loop. Lock-free code is fast when conflicts are rare; when they're common, a lock or splitting the counter (one per core, summed later) can win.
-
+    - prompt: Very many threads change the same counter with CAS. What happens?
+      choices:
+        - More attempts fail and are repeated, and this costs CPU time
+        - Every CAS still works at the first attempt
+        - CAS starts to lose changes
+      answer: 0
+      reveal: CAS never loses a change. But if many threads try at the same time, most attempts fail and must be repeated, and this costs CPU time. Then a normal lock can be better.
 real_life:
   use: |-
-    Atomic counters track metrics in high-throughput servers. Go's `sync/atomic`, Java's `AtomicLong` and C++'s `std::atomic` all expose CAS. Optimistic locking in ORMs (a version column) and `ETag` / `If-Match` in HTTP APIs are the same idea one level up.
+    - **Counters** on servers with many threads. Java has `AtomicLong`, Go has `sync/atomic`, and C++ has `std::atomic`.
+    - **Databases** use the same idea with a version number for each row. This is called **optimistic locking** (you expect no conflict and check it when you save).
+    - **Web APIs** can do it with the headers `ETag` and `If-Match`: "save only if the data is still this version".
   story:
     label: illustrative
     text: |-
-      Two support agents edited the same customer record at once, and the second save silently overwrote the first. A phone number change was lost.
+      Two people in customer support opened the same record. Both changed something and saved it. The second save replaced the first one, and a new phone number was lost.
 
-      The team added a version column and a conditional update. Now the second save gets "this record changed since you opened it" and the agent reloads before saving.
-
-engineer_note: For "read, change, save" on shared records, optimistic locking (version column or ETag) prevents lost updates without holding locks. It fits when conflicts are rare; when they're frequent, lock the row instead.
-
+      The team added a version number to each record. Now the second person sees the message "This record was changed" and has to load it again before saving.
+engineer_note: If two people can edit the same record, use a version number, so that no change is lost. This works well if conflicts are rare, and if they are frequent, lock the row in the database.
 checks:
-- prompt: A CAS(5 → 6) fails. What does that tell the thread?
-  choices:
-  - The CPU had an error
-  - The value is now 6
-  - Another thread changed the value since it was read
-  answer: 2
-  explanation: It's tempting to assume the value must be 6 now, but it could be anything other than 5. The failure only says "not what you read", so the thread re-reads the current value and tries again.
-
+  - prompt: CAS(5 → 6) has failed. What does the thread know now?
+    choices:
+      - The CPU had an error
+      - The value is now 6
+      - Another thread has changed the value since it was read
+    answer: 2
+    explanation: It knows only that the value is no longer 5. It can be 6 or any other number, so the thread reads it again and repeats the calculation.
 deck:
-- level: core
-  question: What is compare-and-swap, and how is it used?
-  weak: It compares two values and swaps them.
-  s15: An atomic CPU instruction that sets a memory location to a new value only if it still holds an expected value, and reports success. Lock-free counters and spinlocks retry it in a loop.
-  s45: |-
-    CAS takes an address, an expected value and a new value, and atomically writes the new value only if the current value equals the expected one, returning whether it did. To update shared data without a lock, you read the value, compute the new one, and CAS it; if it fails, someone changed it, so you re-read and retry. That gives lock-free counters, stacks and queues, and spinlocks. It's fast when contention is low, because nobody sleeps, but under heavy contention retries waste CPU, and it has the ABA problem. Optimistic locking in databases, with version columns, is the same pattern.
-  followup:
-    question: What is the ABA problem?
-    answer: A value changes from A to B and back to A between your read and your CAS, so the CAS succeeds even though the state changed. It matters for lock-free structures that reuse memory; fixes include version counters alongside the value.
-
+  - level: core
+    question: What is compare-and-swap, and how is it used?
+    weak: It compares two values and swaps them.
+    s15: An atomic CPU instruction that sets a memory location to a new value only if it still holds an expected value, and reports success. Lock-free counters and spinlocks retry it in a loop.
+    s45: CAS takes an address, an expected value and a new value, and atomically writes the new value only if the current value equals the expected one, returning whether it did. To update shared data without a lock, you read the value, compute the new one, and CAS it; if it fails, someone changed it, so you re-read and retry. That gives lock-free counters, stacks and queues, and spinlocks. It's fast when contention is low, because nobody sleeps, but under heavy contention retries waste CPU, and it has the ABA problem. Optimistic locking in databases, with version columns, is the same pattern.
+    followup:
+      question: What is the ABA problem?
+      answer: A value changes from A to B and back to A between your read and your CAS, so the CAS succeeds even though the state changed. It matters for lock-free structures that reuse memory; fixes include version counters alongside the value.
 resources:
-- title: 'Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=QAzuAn3nFGo
-  kind: video
-  level: advanced
-  minutes: 20
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=QAzuAn3nFGo
+    kind: video
+    level: advanced
+    minutes: 20
 format: v3.1
 worked_scenario:
   domain: a lock-free counter
   story:
     label: illustrative
     text: |-
-      This is the lesson's example. The counter is 5, and threads A and B both read 5 before either writes. Each then tries compare-and-swap from 5 to 6.
+      The example from above. The counter is 5, and threads A and B both read 5 before one of them writes. Then each tries to change 5 to 6 with compare-and-swap.
 
-      The program is a model: a dict stands for one memory word, and `cas` stands for the CPU's single atomic instruction.
-  goal: Increment a shared counter twice with compare-and-swap, retrying when the value has changed.
+      The program is a model. The dictionary stands for one place in memory, and the function `cas` stands for the one instruction of the CPU.
+  goal: Add 1 twice to a shared counter with compare-and-swap. Try again if the value has changed.
   code: |-
     def cas(mem, expected, new):
         """One atomic step: write new only if unchanged."""
@@ -146,31 +158,36 @@ worked_scenario:
             log.append(["B", cas(mem, b_seen, b_seen + 1)])
         return [mem["value"], log]
   walkthrough:
-  - line: 3
-    note: CAS writes only if nobody changed the value since it was read.
-  - line: 12
-    note: A's CAS from 5 to 6 succeeds.
-  - line: 13
-    note: 'B''s CAS fails: the value is 6 now, not the 5 it read. Nothing is written.'
-  - line: 15
-    note: B reads again (6) and its CAS to 7 succeeds. No update lost, and nobody slept.
+    - line: 3
+      note: CAS writes only if the value is still the one that the thread has read.
+    - line: 12
+      note: A changes 5 to 6, and it works.
+    - line: 13
+      note: The CAS of B fails, because the value is now 6 and not 5. Nothing is written.
+    - line: 15
+      note: B reads again and gets 6. Its CAS from 6 to 7 works, so no change is lost.
 practice_scenario:
   domain: a customer record
   story:
     label: illustrative
     text: |-
-      This is the lesson's support-desk story. Each save says which version of the record the agent opened. A save only goes through if the record is still at that version, like a CAS on the version number; then the version goes up by 1.
+      The story of the customer support. Each save contains the version of the record that the person opened.
 
-      The team's code saves every edit, so the second agent silently overwrites the first.
+      It is accepted only if the record still has this version. Then the version goes up by 1.
+
+      The code of the team saves everything, so the second person replaces the change of the first one.
   task: |-
-    Write `save_all(version, edits)`. `version` is the record's current version, and each edit is `[agent, version_seen, change]`, in the order they are saved.
+    Write `save_all(version, edits)`. `version` is the current version of the record. Each edit is a list `[agent, version_seen, change]`, in the order in which they are saved:
 
-    An edit whose `version_seen` equals the current version is `"saved"` and the version goes up by 1; any other edit gets `"reload"`. Return `[answers, version]`.
+    - If `version_seen` is the current version, the answer is `"saved"`, and the version goes up by 1.
+    - If not, the answer is `"reload"`, and the version stays the same.
+
+    Return `[answers, version]`.
   function:
     name: save_all
     params:
-    - version
-    - edits
+      - version
+      - edits
   starter: |-
     def save_all(version, edits):
         answers = []
@@ -179,51 +196,51 @@ practice_scenario:
             answers.append("saved")
         return [answers, version]
   tests:
-  - name: the second agent must reload
-    args:
-    - 1
-    - - - asha
+    - name: the second agent must reload
+      args:
         - 1
-        - phone
-      - - ben
-        - 1
-        - email
-    expected:
-    - - saved
-      - reload
-    - 2
-  - name: one after the other
-    args:
-    - 1
-    - - - asha
-        - 1
-        - phone
-      - - ben
+        - - - asha
+            - 1
+            - phone
+          - - ben
+            - 1
+            - email
+      expected:
+        - - saved
+          - reload
         - 2
-        - email
-    expected:
-    - - saved
-      - saved
-    - 3
-  - name: an old copy
-    args:
-    - 4
-    - - - asha
+    - name: one after the other
+      args:
+        - 1
+        - - - asha
+            - 1
+            - phone
+          - - ben
+            - 2
+            - email
+      expected:
+        - - saved
+          - saved
         - 3
-        - phone
-    expected:
-    - - reload
-    - 4
-  - name: no edits
-    args:
-    - 7
-    - []
-    expected:
-    - []
-    - 7
+    - name: an old copy
+      args:
+        - 4
+        - - - asha
+            - 3
+            - phone
+      expected:
+        - - reload
+        - 4
+    - name: no edits
+      args:
+        - 7
+        - []
+      expected:
+        - []
+        - 7
   hints:
-  - Compare the version the agent saw with the record's version now.
-  - A refused edit writes nothing, so the version stays the same.
+    - For each edit, compare the version that the person saw with the current version of the record.
+    - An edit that is not accepted changes nothing, so the version stays the same.
   solution: |-
     def save_all(version, edits):
         answers = []

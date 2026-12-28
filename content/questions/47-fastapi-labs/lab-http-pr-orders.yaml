@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Identify and fix three HTTP-verb bugs in an orders PR: state mutation behind GET, a POST creation route returning 200 instead of 201, and a PATCH handler wiping omitted fields."
-  brute_force: "Checking only that endpoints return 200 when manually called once."
+  problem_it_solves: "Find three errors: an order is cancelled with GET, creating an order answers with 200 and not with 201, and a small change deletes the fields that were not sent."
+  brute_force: "Call each route once by hand and only check that the status is 200."
   brute_force_complexity: "Allows email scanners or caches hitting GET URLs to cancel orders and lets partial updates erase existing notes."
-  key_insight: "Disallow GET for state-changing cancellations, return 201 on POST creation, and dump partial edit payloads with exclude_unset=True."
+  key_insight: "GET must never change data, so use POST for cancelling. Creating something answers with 201. For PATCH, use model_dump(exclude_unset=True), so that only the sent fields change."
   real_world: "E-commerce order management APIs where confirmation links and admin edit screens share endpoints."
 statement:
-  clean: |-
-    An AI-assisted pull request updated an e-commerce order service (illustrative) with create, edit, and cancellation routes. Review the diff, mark the lines that look risky, and patch the code so every check passes.
+  clean: |
+    An online shop has an order service (an invented example). An AI wrote a pull request with routes for creating, changing and cancelling an order. Read the changed lines, mark the ones that look risky, and correct the code so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant refactored an order API so link scanners hitting cancel links triggered cancellations, new orders returned the wrong creation code, and quick edits cleared customer notes.
   trigger_keywords:
@@ -20,12 +20,12 @@ statement:
   examples:
   - input: 'POST /orders {"item": "mug", "qty": 2, "note": "fragile"}'
     output: '201 Created {"id": 2, "item": "mug", "qty": 2, "note": "fragile", "status": "pending"}'
-    explanation: Order creation returns 201 and keeps GET cancellation links non-mutating.
+    explanation: "The order was created, so the status is 201. The new order has the status `pending`."
   constraints:
-  - "Creating an order returns 201"
-  - "A GET request to the cancel path is refused and never cancels the order; POST cancels it"
-  - "Partial edits keep omitted fields intact"
-  - "Unknown order ids return 404"
+  - "Creating an order answers with 201"
+  - "A GET request to the cancel route is refused and doesn't cancel the order. A POST request cancels it"
+  - "If only some fields are changed, the others stay as they were"
+  - "For an unknown order, answer with 404"
 constraint_quiz:
   prompt: Why must order cancellation be refused on a `GET` request?
   options:
@@ -98,9 +98,9 @@ starter_code: |
       row["status"] = "cancelled"
       return row
 hints:
-- "Run each constraint as a request in your head and see which one the diff would break."
-- "Review the HTTP Methods and Body Updates entries in the Docs tab."
-- "Fix creation to return `201`, change the cancel route to `POST` instead of `GET`, and exclude unset fields during partial edits."
+  - "Send each rule as a request in your mind. Which one would this code break?"
+  - "Read about HTTP Methods and Body Updates in the Docs tab."
+  - "Set the status 201 for creating an order. Change the route for cancelling from GET to POST. Use exclude_unset for the partial change."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -155,7 +155,8 @@ solution:
             raise HTTPException(404, detail="order not found")
         row["status"] = "cancelled"
         return row
-  explanation: "Moved order cancellation from `GET` to `POST`, restored `status_code=201` on `POST /orders`, and passed `exclude_unset=True` in `edit_order`."
+  explanation: |
+    Browsers and search engines can open a `GET` link by themselves, so it must not cancel an order. Now this route uses `POST`. `POST /orders` answers with `201`, which means "created". And with `exclude_unset=True`, a change of the quantity doesn't delete the note anymore.
   time: O(1)
   space: O(1)
 pitch_script: "I caught three HTTP contract bugs in the PR: moved order cancellation off `GET` onto `POST` so link scanners cannot cancel orders, added `status_code=201` on creation, and added `exclude_unset=True` so partial updates keep untouched notes intact."

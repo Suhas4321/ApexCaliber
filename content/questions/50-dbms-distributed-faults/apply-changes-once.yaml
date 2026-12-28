@@ -4,22 +4,23 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: A follower reads a change stream that can repeat or reorder records after a restart.
-    It must end with the same state as if each change was applied once, in order.
-  brute_force: Apply every record as it arrives. A repeated or late record can overwrite newer state.
+  problem_it_solves: "A second system gets all changes of a database to keep a copy. After a crash, some changes arrive twice, or an older one arrives after a newer one. The copy must still be correct at the end."
+  brute_force: "Apply every change when it arrives. Then an old change can overwrite a newer value."
   brute_force_complexity: O(N), and wrong after a redelivery.
-  key_insight: Each change has a sequence number per key. Remember the highest number applied for each
-    key and ignore any record that is not higher.
+  key_insight: "Each change has a number, and for each key these numbers increase. Remember the last number that you have used for each key. If a change doesn't have a larger number, ignore it."
   real_world: Idempotent consumers of change streams and message queues.
 statement:
   clean: |
-    Apply a change stream: `apply_changes(events: list) -> dict`.
+    Apply a list of changes to an empty dictionary. Write `apply_changes(events)`.
 
-    Each event is `{"key": str, "seq": int, "op": "put" or "delete", "value": any}`. Sequence numbers start at 1 and rise for each key. The same event may be delivered more than once, and an older event may arrive after a newer one.
+    Each change looks like this: `{"key": "a", "seq": 2, "op": "put", "value": 2}`.
 
-    Apply an event only if its `seq` is higher than every `seq` already applied for that key. A `put` sets the value, and a `delete` removes the key.
+    - `seq` is the number of the change. For each key, the numbers start with 1 and increase.
+    - `op` is `"put"` (set the value) or `"delete"` (remove the key).
 
-    Return the final dictionary of keys and values.
+    The same change can arrive twice, and an older one can arrive after a newer one. So use a change only if its `seq` is larger than all numbers that you have already used for this key. If not, ignore it.
+
+    Return the dictionary at the end.
   oa_story: |
     **Platform ticket: make the consumer safe to restart**
 
@@ -31,7 +32,7 @@ statement:
   examples:
   - input: events = [{'key':'a','seq':2,'op':'put','value':2},{'key':'a','seq':1,'op':'put','value':1}]
     output: '{''a'': 2}'
-    explanation: The late seq 1 is ignored.
+    explanation: "Number 2 arrives first. Number 1 is smaller, so it is ignored, and the value stays 2."
   constraints:
   - 0 <= len(events) <= 10,000
   - seq >= 1
@@ -144,9 +145,9 @@ tests:
     k: 7
 visualize_test: 0
 hints:
-- An event that is not newer than the last one applied for its key does nothing.
-- Keep a second dictionary with the last sequence number applied for each key.
-- Update the stored sequence number only when you apply an event.
+  - "For each key, you must know which number you have used last. Where can you store it?"
+  - "Use a second dictionary `last_seq`. If a key isn't there yet, use 0: `last_seq.get(key, 0)`."
+  - "Also store the number for a `delete`. If not, an older `put` that arrives later would bring the key back."
 solution:
   code: |
     class Solution:
@@ -163,8 +164,12 @@ solution:
                 else:
                     state[key] = event["value"]
             return state
-  explanation: Keep the state and the last applied sequence number per key. Skip any event whose number
-    is not higher. A delete removes the key, and a later put can create it again.
+  explanation: |
+    The program uses two dictionaries: `state` with the values and `last_seq` with the last number of each key.
+
+    In the example, number 2 arrives first: `state = {a: 2}` and `last_seq = {a: 2}`. Then number 1 arrives. Because 1 isn't larger than 2, it is ignored.
+
+    With `delete`, the key is removed from `state`, but its number stays in `last_seq`. So an older change can't bring it back, but a newer `put` can create it again.
   time: O(N)
   space: O(K) for K keys
 pitch_script: |

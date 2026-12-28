@@ -5,36 +5,25 @@ brick_layer: 1
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does looping through a 100,000-row Pandas DataFrame with for row in df.iterrows(): take 45 seconds when SQL takes 5ms?"
-    Python for loops incur heavy CPython object boxing and unboxing overhead on every iteration.
-    Vectorized boolean indexing with `.loc[mask]` executes across contiguous C-arrays in NumPy, filtering 100,000 rows in under 2 milliseconds.
-  brute_force: >-
-    Using `df.iterrows()` or `df.apply()` with an inline Python function containing `if row['status'] == 'FAIL' and row['latency'] > 500:`.
-    This bypasses SIMD CPU vectorization and serializes memory access.
+  problem_it_solves: "You need all rows of a large table that fulfil two conditions. A Python loop over the rows is slow. pandas compares whole columns at once, and this is much faster."
+  brute_force: "Loop over the table with `df.iterrows()` and check each row with `if`. The result is correct, but Python has to create an object for every row, and this is slow."
   brute_force_complexity: O(N) operations in Python bytecode — 100x slower than vectorized C-loops.
-  key_insight: >-
-    Construct boolean Series masks using bitwise operators (`&`, `|`, `~`). In Pandas, `(df['status'] == 'FAIL') & (df['latency_ms'] > threshold)`
-    computes an aligned boolean array in compiled C code. Passing this mask into `.loc[mask]` returns filtered records in a single vectorized pass.
+  key_insight: "`df['status'] == 'FAIL'` compares the whole column at once and gives one `True` or `False` per row. `&` combines two of these columns row by row. Each condition needs its own round brackets."
   real_world: >-
     Real-time fraud detection pipelines, test failure triage dashboards, and telemetry anomaly alerting engines.
 
 statement:
   clean: |
-    Implement high-speed vectorized filtering using boolean indexing loc:
-    `filter_slow_failures(data: list[dict], threshold_ms: int) -> list[dict]`.
-    
-    Given a list of device test run dictionaries with keys:
-    `test_id` (int), `device` (str), `status` (str), and `latency_ms` (int).
-    
-    Tasks:
-    1. Load `data` into a `pandas.DataFrame`.
-    2. If `data` is empty, return `[]`.
-    3. Construct a vectorized boolean mask that selects rows where:
-       - `status == "FAIL"`, AND
-       - `latency_ms > threshold_ms`.
-    4. Slice the DataFrame using `.loc[mask]`.
-    5. Return the resulting rows as a list of dictionaries via `.to_dict(orient="records")`.
+    Write `filter_slow_failures(data: list[dict], threshold_ms: int) -> list[dict]`. It finds all device tests that have failed and were also slow. Use a **boolean mask** (a column with `True` or `False` for each row) and `.loc`.
+
+    Each entry has the keys `test_id` (int), `device` (str), `status` (str) and `latency_ms` (int, the duration in milliseconds).
+
+    - If `data` is empty, return `[]`.
+    - Create a `pandas.DataFrame`.
+    - Create a mask that is `True` if `status` is `"FAIL"` **and** `latency_ms` is larger than `threshold_ms`.
+    - Select the rows with `df.loc[mask]`.
+
+    Return these rows as a list of dictionaries with `.to_dict(orient="records")`.
   oa_story: |
     **Drizz Mobile CI/CD — Flaky Device Triage**
     
@@ -42,11 +31,11 @@ statement:
     The triage script was lagging by 20 minutes because it checked every row with a Python `for row in df.iterrows():` loop.
     
     Refactor this filter into a vectorized `.loc` query so the CI/CD pipeline can isolate slow failed runs instantaneously.
-  trigger_keywords: ["boolean indexing loc", "filter_slow_failures", "data"]
+  trigger_keywords: [boolean mask, "filter_slow_failures", "data"]
   examples:
     - input: "data = [{'test_id': 1, 'device': 'Pixel 8', 'status': 'FAIL', 'latency_ms': 600}, {'test_id': 2, 'device': 'S23', 'status': 'PASS', 'latency_ms': 700}], threshold_ms = 500"
       output: "[{'test_id': 1, 'device': 'Pixel 8', 'status': 'FAIL', 'latency_ms': 600}]"
-      explanation: "Row 1 failed and latency 600 > 500. Row 2 passed, so it is excluded."
+      explanation: "Row 1: FAIL, and 600 > 500, so both conditions are true. Row 2: 700 > 500, but the status is PASS, so it is not in the result."
   constraints:
     - "data contains between 0 and 50,000 records"
     - "threshold_ms is a positive integer"
@@ -205,9 +194,9 @@ drills:
     hint: "Wrap each comparison in parentheses: `(cond1) & (cond2)`."
 
 hints:
-  - "If `not data`: return `[]`."
-  - "Build DataFrame: `df = pd.DataFrame(data)`."
-  - "Create mask: `mask = (df['status'] == 'FAIL') & (df['latency_ms'] > threshold_ms)` and return `df.loc[mask].to_dict(orient='records')`."
+  - "Write the condition for one row in words first. It has two parts."
+  - "Each part becomes one comparison with a whole column. Combine them with `&` and not with `and`."
+  - "`mask = (df['status'] == 'FAIL') & (df['latency_ms'] > threshold_ms)`, then `df.loc[mask].to_dict(orient='records')`."
 
 solution:
   code: |
@@ -222,12 +211,11 @@ solution:
             filtered_df = df.loc[mask]
             return filtered_df.to_dict(orient="records")
   explanation: |
-    By instantiating a `pd.DataFrame`, the columnar data is stored in contiguous C-arrays.
-    The compound condition `(df["status"] == "FAIL") & (df["latency_ms"] > threshold_ms)`
-    executes via vectorized CPU operations without running Python bytecode on each row.
-    
-    Using `.loc[mask]` slices the qualifying rows instantly and `.to_dict(orient="records")`
-    serializes the result into a clean list of row dictionaries.
+    Each comparison gives a column with `True` or `False` for each row. `&` is `True` only if both are `True`.
+
+    The round brackets are necessary, because Python calculates `&` before `==` and `>`. Without them, you get an error or a wrong result.
+
+    `df.loc[mask]` returns only the rows with `True`, and `to_dict(orient="records")` turns each row into a dictionary.
   time: O(N) vectorized C-speed execution
   space: O(N) for DataFrame memory
 

@@ -4,40 +4,33 @@ citadel_id: backend_apis
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: Why must long-running background tasks (PDF generation, bulk
-    CSV exports, ML inference) respond with HTTP 202 Accepted instead of keeping the
-    connection open? HTTP connections through reverse proxies (Nginx, ALB) time out
-    after 60 seconds (HTTP 504 Gateway Timeout). The server acknowledges task ingestion
-    with `202 Accepted` and returns a job status URL. The client polls the status
-    using exponential backoff to minimize database load.
-  brute_force: Holding HTTP sockets open for 5 minutes, leading to proxy gateway timeouts
-    and dropped client connections.
+  problem_it_solves: "A large PDF or an AI model can need minutes. A server in between, such as nginx, often closes a connection after 60 seconds without data, and the client gets status 504. So the server answers with 202 immediately, and the client asks for the status. With backoff, it doesn't ask too often."
+  brute_force: "Keep the connection open for 5 minutes until the file is ready. The server in between closes it earlier, and the client gets an error."
   brute_force_complexity: High socket resource exhaustion and fragile network connections.
-  key_insight: Simulating a polling loop that queries status at increasing intervals
-    (`min(int(interval * multiplier), max_interval)`) models real-world backoff without
-    polling stampedes.
+  key_insight: "Multiply the waiting time after each question, but never go above `max_interval_ms`. A short job is noticed quickly, because the first questions come soon after each other. A long job causes only a few questions."
   real_world: AWS S3 batch export status polling, OpenAI fine-tuning job status checks,
     and Stripe bulk transfer jobs.
 statement:
-  clean: "Implement an HTTP 202 polling loop with exponential backoff for asynchronous\
-    \ jobs:\n`simulate_job_polling(job_timeline: dict, initial_interval_ms: int, backoff_multiplier:\
-    \ float, max_interval_ms: int, max_attempts: int) -> dict`.\n\nInputs:\n- `job_timeline`:\
-    \ dictionary mapping elapsed simulation time `ms` (as int or str) to job status\
-    \ (`\"PENDING\"`, `\"PROCESSING\"`, `\"SUCCESS\"`, or `\"FAILED\"`).\n- `initial_interval_ms`:\
-    \ initial delay before the next poll.\n- `backoff_multiplier`: factor to increase\
-    \ interval after non-terminal poll (e.g. `1.5`).\n- `max_interval_ms`: ceiling\
-    \ cap on polling interval.\n- `max_attempts`: maximum poll iterations before timing\
-    \ out.\n\nPolling Simulation Rules:\n1. Start at `current_time = 0`, `interval\
-    \ = initial_interval_ms`, `attempts = 0`.\n2. Loop while `attempts < max_attempts`:\n\
-    \   - Increment `attempts += 1`.\n   - Query job status at `current_time`: lookup\
-    \ the latest milestone in `job_timeline` whose time is `<= current_time`. If none,\
-    \ status is `\"PENDING\"`.\n   - If status is `\"SUCCESS\"` or `\"FAILED\"`:\n\
-    \     return `{\"completed\": True, \"status\": status, \"attempts\": attempts,\
-    \ \"total_time_ms\": current_time}`.\n   - If status is `\"PENDING\"` or `\"PROCESSING\"\
-    `:\n     Advance time: `current_time += interval`.\n     Update interval: `interval\
-    \ = min(int(interval * backoff_multiplier), max_interval_ms)`.\n3. If loop exits\
-    \ after exhausting `max_attempts`:\n   return `{\"completed\": False, \"status\"\
-    : \"TIMEOUT\", \"attempts\": attempts, \"total_time_ms\": current_time}`."
+  clean: |
+    A server creates a large file and answers immediately with status 202, which means "accepted, but not finished". The client then has to ask again and again if the file is ready. If it asks too often, the server has a lot of useless work. So the client waits a little longer after each question. This is called **backoff**.
+
+    Simulate this **HTTP 202 polling loop**:
+    `simulate_job_polling(job_timeline: dict, initial_interval_ms: int, backoff_multiplier: float, max_interval_ms: int, max_attempts: int) -> dict`.
+
+    - `job_timeline`: the time (in milliseconds) when the job got a new status. For example, `{"0": "PENDING", "700": "SUCCESS"}`. A key can be an int or a string. The status is `"PENDING"`, `"PROCESSING"`, `"SUCCESS"` or `"FAILED"`.
+    - `initial_interval_ms`: the first waiting time
+    - `backoff_multiplier`: the waiting time is multiplied by this number after each question, for example `1.5`
+    - `max_interval_ms`: the longest waiting time
+    - `max_attempts`: how often the client asks before it gives up
+
+    Start with `current_time = 0`, `interval = initial_interval_ms` and `attempts = 0`. Repeat while `attempts < max_attempts`:
+
+    1. Increase `attempts` by 1.
+    2. Find the status at `current_time`. This is the last entry of `job_timeline` whose time is `<= current_time`. If there is none, the status is `"PENDING"`.
+    3. If the status is `"SUCCESS"` or `"FAILED"`, return `{"completed": True, "status": status, "attempts": attempts, "total_time_ms": current_time}`.
+    4. If not, wait: `current_time += interval`. Then make the next waiting time longer: `interval = min(int(interval * backoff_multiplier), max_interval_ms)`.
+
+    If the client gives up, return `{"completed": False, "status": "TIMEOUT", "attempts": attempts, "total_time_ms": current_time}`.
   oa_story: "**SwiftCart GST Invoice Generator \u2014 Polling Thundering Herd**\n\n\
     SwiftCart generated monthly tax invoices for 200,000 sellers. When sellers clicked\
     \ 'Generate Report', the client frontend polled `/api/v1/jobs/{id}` every 100\
@@ -55,15 +48,12 @@ statement:
       max_attempts = 10'
     output: '{"completed": True, "status": "SUCCESS", "attempts": 4, "total_time_ms":
       950}'
-    explanation: Poll 1 at 0ms (PENDING, next +200ms -> 200ms). Poll 2 at 200ms (PENDING,
-      next +300ms -> 500ms). Poll 3 at 500ms (PROCESSING, next +450ms -> 950ms). Poll
-      4 at 950ms sees SUCCESS. Completed in 4 attempts.
+    explanation: "The client asks at 0 ms (`PENDING`), waits 200, asks at 200 (`PENDING`), waits 300, asks at 500 (`PROCESSING`), and waits 450. At 950, the status is `SUCCESS`. So it asked 4 times."
   - input: 'job_timeline = {"0": "PENDING"}, initial_interval_ms = 100, backoff_multiplier
       = 2.0, max_interval_ms = 500, max_attempts = 3'
     output: '{"completed": False, "status": "TIMEOUT", "attempts": 3, "total_time_ms":
       700}'
-    explanation: Job never finishes. Polls at 0, 100, 300, advancing to 700ms and
-      timing out after 3 attempts.
+    explanation: "The job never finishes. The client asks at 0, 100 and 300. After each question it waits: 100, 200 and 400 ms, together 700 ms. After 3 attempts, it gives up."
   constraints:
   - 1 <= max_attempts <= 100
   - 1 <= initial_interval_ms <= 10000
@@ -236,26 +226,19 @@ drills:
     \        return status in (\"SUCCESS\", \"FAILED\")\n"
   hint: Check status in ('SUCCESS', 'FAILED').
 hints:
-- Sort timeline milestones by integer timestamp.
-- In each attempt, lookup the status for `current_time`. If terminal, return immediately;
-  otherwise add interval and multiply interval by backoff factor.
-- '| # Pseudocode Blueprint
-
-  | current_time = 0, interval = initial_interval, attempts = 0
-
-  | while attempts < max_attempts:
-
-  |     attempts += 1
-
-  |     st = lookup_status(current_time)
-
-  |     if st in ["SUCCESS", "FAILED"]: return True, st, attempts, current_time
-
-  |     current_time += interval
-
-  |     interval = min(int(interval * multiplier), max_interval)
-
-  | return False, "TIMEOUT", attempts, current_time'
+  - "Convert the keys of `job_timeline` to `int` and sort them. As strings, `\"1000\"` would come before `\"300\"`."
+  - "To find the status, go through the sorted times and remember the last one that is `<= current_time`. Check the status before you wait."
+  - |-
+    ```text
+    current_time = 0, interval = initial, attempts = 0
+    while attempts < max_attempts:
+        attempts += 1
+        status = last entry with time <= current_time, or "PENDING"
+        if status is SUCCESS or FAILED: return completed
+        current_time += interval
+        interval = min(int(interval * multiplier), max_interval)
+    return "TIMEOUT"
+    ```
 solution:
   code: "class Solution:\n    def simulate_job_polling(self, job_timeline: dict, initial_interval_ms:\
     \ int, backoff_multiplier: float, max_interval_ms: int, max_attempts: int) ->\
@@ -274,10 +257,10 @@ solution:
     \ backoff_multiplier), max_interval_ms)\n\n        return {\n            \"completed\"\
     : False,\n            \"status\": \"TIMEOUT\",\n            \"attempts\": attempts,\n\
     \            \"total_time_ms\": current_time,\n        }\n"
-  explanation: Simulating the polling client tracks time progression and polls status
-    at each interval. Multiplying the interval by the backoff multiplier while capping
-    at `max_interval_ms` prevents client polling storms while ensuring timely detection
-    of terminal states.
+  explanation: |
+    The code simulates the clock with the variable `current_time`, so the test doesn't really wait. In each round, it looks for the status at this time. If the job isn't finished, it adds the waiting time and makes the next one longer.
+
+    With 200 ms and the multiplier 1.5, the waiting times are 200, 300, 450, 675 and so on. `min` makes sure that they never become longer than `max_interval_ms`.
   time: O(A * M) where A is max_attempts and M is milestone count
   space: O(M) for sorted timeline milestones
 pitch_script: '**(Clarify)** "We need to simulate an asynchronous job polling loop

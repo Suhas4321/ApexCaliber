@@ -1,137 +1,151 @@
 id: os-m8-namespaces-cgroups
 track: os
 module: os-m8
-title: 'Namespaces and cgroups: what a container really is'
-summary: A container isn't a tiny virtual machine. It's an ordinary Linux process with blinkers on (namespaces) and a budget (cgroups).
+title: 'What a container really is: namespaces and cgroups'
+summary: A container is a normal Linux process. Namespaces limit what it can see, and cgroups limit how much it can use.
 tier: B
 level: builder
 position: 8
 minutes: 8
-prereqs: [os-m5-oom-and-leaks, os-m5-virtual-memory]
+prereqs:
+  - os-m5-oom-and-leaks
+  - os-m5-virtual-memory
 sources:
-- title: 'Linux man-pages, namespaces(7) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man7/namespaces.7.html
-- title: 'Linux kernel docs, Control Group v2 (read 18 Dec 2026)'
-  url: https://docs.kernel.org/admin-guide/cgroup-v2.html
-- title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
-  url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
-
-question: Inside a container, `ps` shows your app as PID 1 and nothing else. On the host, the same app is PID 48213 among hundreds of others. Which one is true?
-
+  - title: Linux man-pages, namespaces(7) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man7/namespaces.7.html
+  - title: Linux kernel docs, Control Group v2 (read 18 Dec 2026)
+    url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+  - title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
+    url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
+question: In a container, `ps` shows your app with the PID 1 and nothing else. On the server outside, the same app has the PID 48213, next to hundreds of other processes. Which number is correct?
 idea:
   text: |-
-    Both. A container is a normal process on the host, sharing the host's kernel. Two kernel features change how it looks and what it may use.
+    Both are correct. A **container** is a normal process on the server and uses the kernel of the server. Two features of the kernel make it special:
 
-    **Namespaces** control what a process can **see**. A PID namespace gives it its own process numbers, a network namespace its own interfaces and ports, and a mount namespace its own file system tree.
+    - **Namespaces** decide what the process can **see**. With its own PID namespace, it has its own numbers and sees only its own processes. There are also namespaces for the network and for the files.
+    - **cgroups** (control groups) decide how much the process can **use**: memory, CPU time and the number of processes.
 
-    **cgroups** (control groups) control what it can **use**: memory, CPU time, number of processes, disk I/O. A container is a process in its own namespaces and cgroup, started from an image's files.
+    So a container is a process with its own namespaces and its own cgroup. It gets its files from an **image** (a package with the app and everything it needs).
   figure:
     kind: flow
-    alt: "A container is an ordinary process. Namespaces limit what it sees: its own PIDs, network and files. Cgroups limit what it uses: memory, CPU and process count."
-    caption: Namespaces are what you see; cgroups are what you can use.
+    alt: 'A container is an ordinary process. Namespaces limit what it sees: its own PIDs, network and files. Cgroups limit what it uses: memory, CPU and process count.'
+    caption: 'Namespaces: what it can see. cgroups: how much it can use.'
     nodes:
-    - {id: proc, label: Ordinary process, sub: on the host kernel}
-    - {id: ns, label: Namespaces, sub: what it sees}
-    - {id: cg, label: cgroups, sub: what it can use, accent: true}
-    - {id: ctr, label: A container}
+      - id: proc
+        label: Normal process
+        sub: on the server
+      - id: ns
+        label: Namespaces
+        sub: what it can see
+      - id: cg
+        label: cgroups
+        sub: what it can use
+        accent: true
+      - id: ctr
+        label: Container
     edges:
-    - {from: proc, to: ns}
-    - {from: ns, to: cg}
-    - {from: cg, to: ctr}
-
+      - from: proc
+        to: ns
+      - from: ns
+        to: cg
+      - from: cg
+        to: ctr
 analogy:
   text: |-
-    A horse wearing blinkers, with a fixed food budget. The blinkers decide what it can see; the budget decides how much it can eat.
+    An office building has one large hall. One team works behind a high wall, so it sees only its own desks and gives them its own numbers. The wall is like a namespace.
 
-    It's still a horse in the same field as all the others. It just can't see them, and can't eat their food.
-  breaks: |-
-    Blinkers are perfect walls in this story. Containers share one kernel, so a kernel bug can let a process escape, which is why containers are a weaker boundary than virtual machines.
-
+    The team also gets a fixed amount of electricity. This is like a cgroup.
+  breaks: All teams share the same building. All containers share the same kernel, so a bug in the kernel can let a process get out. A virtual machine has its own kernel and is better protected.
 example:
-  text: |-
-    `docker run --memory 512m api` puts the container in a cgroup whose `memory.max` is 512 MB. The app inside can read its own limit.
+  text: With `docker run --memory 512m api`, Docker puts the container into a cgroup with a limit of 512 MB. The app in the container can read this limit from a file.
   figure:
     kind: command
-    alt: "Inside the container, reading /sys/fs/cgroup/memory.max returns 536870912 bytes, which is 512 MB."
+    alt: Inside the container, reading /sys/fs/cgroup/memory.max returns 536870912 bytes, which is 512 MB.
     cmd: cat /sys/fs/cgroup/memory.max
-    output: "536870912"
-    look: "536,870,912 bytes is 512 × 1024 × 1024, the 512 MB limit. Crossing it triggers the OOM killer inside this cgroup: exit code 137 (module 5)."
-
+    output: '536870912'
+    look: 512 × 1,024 × 1,024 = 536,870,912 bytes. If the container uses more, the OOM killer ends a process, and the exit code is 137 (module 5).
 visual:
-  intro: Memory and CPU limits fail differently.
+  intro: Too much memory and too much CPU have different results.
   figure:
     kind: flow
-    alt: "Hitting the memory limit gets the process killed with exit code 137. Hitting the CPU limit only slows it down, which shows up as latency."
-    caption: Memory over the limit kills; CPU over the limit throttles.
+    alt: Hitting the memory limit gets the process killed with exit code 137. Hitting the CPU limit only slows it down, which shows up as latency.
+    caption: Too much memory ends the process. Too much CPU only makes it slower.
     nodes:
-    - {id: mem, label: Memory limit hit, sub: "OOM kill, exit 137", accent: true}
-    - {id: cpu, label: CPU limit hit, sub: "throttled, slower"}
+      - id: mem
+        label: Over memory limit
+        sub: ended, code 137
+        accent: true
+      - id: cpu
+        label: Over CPU limit
+        sub: waits, slower
     edges:
-    - {from: mem, to: cpu, label: compare}
+      - from: mem
+        to: cpu
+        label: compare
   predict:
-  - prompt: "A container has a CPU limit of 1 core on a 16-core host. Your app starts one worker per `os.cpu_count()`. What happens?"
-    choices:
-    - It fails to start
-    - It starts 1 worker, matching the limit
-    - It starts 16 workers that share 1 core's worth of time, so they get throttled
-    answer: 2
-    reveal: A CPU quota doesn't hide the host's cores, so `os.cpu_count()` says 16. Sixteen workers then compete for one core of time, adding memory and switching for nothing. Set the worker count explicitly from the limit.
-
+    - prompt: A container has a limit of 1 CPU on a server with 16 cores. Your app starts one worker per core with `os.cpu_count()`. What happens?
+      choices:
+        - It doesn't start
+        - It starts 1 worker, because of the limit
+        - It starts 16 workers that share the time of 1 core, so they often have to wait
+      answer: 2
+      reveal: A CPU limit doesn't change what the app sees, so `os.cpu_count()` is 16. The 16 workers share the time of one core and need more memory. Set the number of workers yourself.
 real_life:
   use: |-
-    Every Docker and Kubernetes setting maps to these two features. Memory requests and limits become cgroup memory settings, CPU limits become a CPU quota, and isolated networking is a network namespace. When a pod is "OOMKilled", it's the cgroup's `memory.max` at work; when it's slow under a CPU limit, it's being throttled.
+    The settings of Docker and Kubernetes use these two features:
+
+    - **Memory limit:** above it, the kernel ends a process. Kubernetes shows `OOMKilled`.
+    - **CPU limit:** above it, the container has to wait, so it becomes slower.
+    - **Own network:** this is a network namespace.
   story:
     label: illustrative
     text: |-
-      A team moved their API into Kubernetes with a 1-CPU limit. Gunicorn's config used "2 × cores + 1" workers, read from the 32-core host, so each pod started 65 workers. Memory use ballooned and the pods were OOM-killed.
+      A team moved its API to Kubernetes, with a limit of 1 CPU per container. The web server Gunicorn calculated its number of workers as 2 × cores + 1.
 
-      They set the worker count explicitly per pod, and memory and latency settled.
+      But it saw the 32 cores of the server: 2 × 32 + 1 = 65 workers. They needed too much memory, and the kernel ended them.
 
-engineer_note: Inside containers, size worker pools and caches from the container's limits, not the host's numbers. Read them from environment variables you set or from `/sys/fs/cgroup`.
-
+      The team set the number of workers directly, and the problem was gone.
+engineer_note: In a container, choose the number of workers and the size of caches from the limits of the container and not from the server. Set them with environment variables, or read them from `/sys/fs/cgroup`.
 checks:
-- prompt: Which statement about containers is true?
-  choices:
-  - Each container runs its own kernel, like a virtual machine
-  - Containers are host processes, isolated with namespaces and limited with cgroups, sharing the host kernel
-  - Containers can't see the host's files under any circumstances
-  answer: 1
-  explanation: The "mini virtual machine" picture is common but wrong; there's no second kernel. That's why containers start in milliseconds, and also why they're a weaker security boundary than VMs.
-
+  - prompt: Which sentence about containers is correct?
+    choices:
+      - Each container has its own kernel, like a virtual machine
+      - Containers are processes on the server. They have namespaces and cgroups and share the kernel of the server
+      - A container can never see files of the server
+    answer: 1
+    explanation: A container has no kernel of its own. It is a process of the server with namespaces and cgroups. So it starts very quickly, but it is less protected than a virtual machine.
 deck:
-- level: core
-  question: What is a container, at the OS level?
-  weak: A lightweight virtual machine.
-  s15: A regular process on the host kernel, isolated with namespaces, which control what it can see, and constrained with cgroups, which control what it can use, running from an image's file system.
-  s45: |-
-    Containers are built from kernel features, not a hypervisor. Namespaces give a process its own view: PID numbering, network interfaces and ports, mount points, hostname, IPC and user IDs. cgroups account for and limit resources: memory, CPU, PIDs and block I/O. A runtime like Docker combines these with a layered image as the root file system. Because they share the host kernel, containers start fast and are dense, but isolation is weaker than a VM's. Memory limits are enforced by the OOM killer in the cgroup, hence exit 137, and CPU limits by throttling.
-  followup:
-    question: Why can't you run a Windows container on a Linux host without a VM?
-    answer: Containers share the host's kernel. A Windows program needs a Windows kernel, so it needs a virtual machine to provide one.
-
+  - level: core
+    question: What is a container, at the OS level?
+    weak: A lightweight virtual machine.
+    s15: A regular process on the host kernel, isolated with namespaces, which control what it can see, and constrained with cgroups, which control what it can use, running from an image's file system.
+    s45: 'Containers are built from kernel features, not a hypervisor. Namespaces give a process its own view: PID numbering, network interfaces and ports, mount points, hostname, IPC and user IDs. cgroups account for and limit resources: memory, CPU, PIDs and block I/O. A runtime like Docker combines these with a layered image as the root file system. Because they share the host kernel, containers start fast and are dense, but isolation is weaker than a VM''s. Memory limits are enforced by the OOM killer in the cgroup, hence exit 137, and CPU limits by throttling.'
+    followup:
+      question: Why can't you run a Windows container on a Linux host without a VM?
+      answer: Containers share the host's kernel. A Windows program needs a Windows kernel, so it needs a virtual machine to provide one.
 resources:
-- title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
-  url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
-  kind: article
-  level: builder
-  minutes: 10
-- title: 'Linux kernel docs, Control Group v2 (read 18 Dec 2026)'
-  url: https://docs.kernel.org/admin-guide/cgroup-v2.html
-  kind: docs
-  level: advanced
-  minutes: 30
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
+    url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
+    kind: article
+    level: builder
+    minutes: 10
+  - title: Linux kernel docs, Control Group v2 (read 18 Dec 2026)
+    url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+    kind: docs
+    level: advanced
+    minutes: 30
 format: v3.1
 worked_scenario:
   domain: an API moved into Kubernetes
   story:
     label: illustrative
     text: |-
-      This is the lesson's Kubernetes story. Inside its PID namespace the container numbers its processes from 1; on the host they are 48213 and up. Its cgroup allows 1 CPU and 2,048 MB.
+      The Kubernetes story from above. In the container, the processes have the numbers 1, 2 and 3.
 
-      Gunicorn's rule of thumb, 2 × cores + 1 workers, is applied once to the host's 32 cores and once to the cgroup's 1 CPU. The 60 MB per worker is made up.
-  goal: Show the two views of one container's PIDs, then size Gunicorn from the host and from the cgroup.
+      On the server, they have 48213 and higher. The cgroup allows 1 CPU and 2,048 MB.
+
+      The program calculates the number of workers with 2 × cores + 1, once with the 32 cores of the server and once with the limit of 1. The 60 MB per worker are invented.
+  goal: Show both numbers of each process. Then calculate the workers from the server and from the limit of the container.
   code: |-
     HOST_CORES = 32
     WORKER_MB = 60                       # made up
@@ -154,58 +168,61 @@ worked_scenario:
         return [pids, fits(workers(HOST_CORES), memory_max_mb),
                 fits(workers(cgroup_cpus), memory_max_mb)]
   walkthrough:
-  - line: 5
-    note: 'Same processes, new numbers: the PID namespace changes what the container can see.'
-  - line: 8
-    note: The rule is fine. The question is which core count it gets.
-  - line: 12
-    note: 'The cgroup''s memory.max is a hard limit: go over it and the kernel kills a process.'
-  - line: 19
-    note: 'From the host: 65 workers and 3,900 MB, OOM-killed. From the cgroup: 3 workers, 180 MB.'
+    - line: 5
+      note: The processes are the same. The PID namespace only gives them new numbers in the container.
+    - line: 8
+      note: The formula is fine. The important question is which number of cores you use.
+    - line: 12
+      note: The memory limit is strict. If the container uses more, the kernel ends a process.
+    - line: 19
+      note: 'With 32 cores: 65 workers × 60 = 3,900 MB, too much. With 1 CPU: 3 workers × 60 = 180 MB.'
 practice_scenario:
   domain: sizing a worker pool
   story:
     label: illustrative
     text: |-
-      A service sizes its worker pool from the number of CPUs it may use. In cgroup v2, the file `cpu.max` holds `"<quota> <period>"` in microseconds, or `"max <period>"` for no limit.
+      A service wants to know how many CPU cores it may use. In a container, the file `cpu.max` contains two numbers in microseconds: the allowed CPU time and the length of a period. `max` in the first place means that there is no limit.
 
-      The team's code ignores the file and uses the host's core count.
+      The code of the team ignores this file and uses the number of cores of the server.
   task: |-
-    Write `usable_cores(cpu_max, host_cores)`. If the quota in `cpu_max` is `"max"`, return `host_cores`.
+    Write `usable_cores(cpu_max, host_cores)`. `cpu_max` is a text such as `"250000 100000"`. The first part is the allowed CPU time (the quota), and the second one is the length of a period.
 
-    Otherwise return the quota divided by the period, rounded down, but never less than 1.
+    - If the first part is `"max"`, return `host_cores`.
+    - If not, divide the first number by the second one and round down. Return at least 1.
+
+    Example: 250,000 / 100,000 = 2.5, so the result is 2.
   function:
     name: usable_cores
     params:
-    - cpu_max
-    - host_cores
+      - cpu_max
+      - host_cores
   starter: |-
     def usable_cores(cpu_max, host_cores):
         return host_cores
   tests:
-  - name: one CPU
-    args:
-    - 100000 100000
-    - 32
-    expected: 1
-  - name: two and a half CPUs
-    args:
-    - 250000 100000
-    - 32
-    expected: 2
-  - name: no limit
-    args:
-    - max 100000
-    - 8
-    expected: 8
-  - name: half a CPU still gets one worker
-    args:
-    - 50000 100000
-    - 4
-    expected: 1
+    - name: one CPU
+      args:
+        - 100000 100000
+        - 32
+      expected: 1
+    - name: two and a half CPUs
+      args:
+        - 250000 100000
+        - 32
+      expected: 2
+    - name: no limit
+      args:
+        - max 100000
+        - 8
+      expected: 8
+    - name: half a CPU still gets one worker
+      args:
+        - 50000 100000
+        - 4
+      expected: 1
   hints:
-  - 'Split the string on the space: quota first, then period.'
-  - Use `max(1, quota // period)` for a limited quota.
+    - '`cpu_max.split()` divides the text at the space. The first part is the quota, and the second one is the period.'
+    - '`//` divides and rounds down. With `max(1, ...)`, the result is never smaller than 1.'
   solution: |-
     def usable_cores(cpu_max, host_cores):
         quota, period = cpu_max.split()

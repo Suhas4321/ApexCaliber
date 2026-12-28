@@ -4,28 +4,28 @@ citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Expense sharing apps support `EQUAL`, `EXACT`, and `PERCENT` splits (and later `SHARES`). Hardcoding `if/elif` rules inside `ExpenseManager` violates Open/Closed and invites floating-point penny drift (`100 / 3 = 33.33`). Polymorphic split calculators enforce exact integer paise/cent conservation cleanly.'
-  brute_force: Using float division (`total / n`) inside giant `if split_type == ...` blocks inside one service class.
+  problem_it_solves: "Friends share costs in different ways: equal parts, exact amounts or percent. If you divide 100 by 3, 1 is left over. One class per rule keeps the code clear, and integers make sure that no cent is lost."
+  brute_force: "Divide with `/` and round the result. 100 / 3 is 33.33, and 3 × 33.33 is 99.99, so a cent is missing. And with one long `if` for all rules, each new rule changes old code."
   brute_force_complexity: Phantom `$0.01` imbalance bugs and cross-file regressions whenever a new split rule arrives.
-  key_insight: Define a uniform `SplitStrategy.compute_shares(total_cents, participants, values) -> dict[str, int]` interface, compute all math in integer cents/paise, and assign `total % n` remainder pennies deterministically in participant order.
+  key_insight: "Calculate only with integers. `divmod(100, 3)` gives 33 and the remainder 1, so the shares are 34, 33 and 33, and the sum is 100 again. Each rule is a class with the method `compute`, and a dictionary leads from the name of the rule to its object."
   real_world: Splitwise expense ledgers, Razorpay split-settlement marketplaces, and SaaS multi-party revenue sharing.
 statement:
   clean: |
-    Implement a polymorphic Splitwise expense processor in integer cents (`100` cents = `$1`) that preserves zero-sum balance conservation:
-    `compute_balances(self, expenses: list[dict]) -> dict[str, int]`.
+    Write `compute_balances(self, expenses: list[dict]) -> dict[str, int]`. It calculates who gets money and who owes money, as in the app **Splitwise**. All amounts are integers in cents, so 100 cents are 1 dollar.
 
-    Inputs:
-    - `expenses`: list of expense dicts:
-      `{"paid_by": str, "amount_cents": int, "split_type": "EQUAL" | "EXACT" | "PERCENT", "participants": list[str], "values": list[int]}`.
+    Each expense is a dictionary:
 
-    Polymorphic Split Rules:
-    1. `"EQUAL"`: Base share = `amount_cents // n`, remainder `rem = amount_cents % n`. Give `+1` cent to each of the first `rem` participants in order.
-    2. `"EXACT"`: `values[i]` is the exact share for `participants[i]`. Validate `sum(values) == amount_cents` (raise `ValueError` if invalid).
-    3. `"PERCENT"`: `values[i]` is integer percentage (`sum(values) == 100`). Each share starts at `(amount_cents * values[i]) // 100`, and leftover `amount_cents - sum(shares)` cents go `+1` each to the first participants in order so `sum(shares) == amount_cents`.
+    `{"paid_by": str, "amount_cents": int, "split_type": "EQUAL" | "EXACT" | "PERCENT", "participants": list[str], "values": list[int]}`
 
-    Ledger Balance Rule:
-    - `paid_by` gains `+amount_cents`; each participant `p` loses `-share[p]`.
-    - Return `{user: net_balance_cents}` containing only users with non-zero balances, sorted alphabetically by user key.
+    There are three rules. Write one class for each, all with the same method (**polymorphism**):
+
+    - `"EQUAL"`: each of the `n` people pays `amount_cents // n` (division, rounded down). The remainder is `amount_cents % n`. The first people in the list pay 1 cent more each, until the remainder is used up.
+    - `"EXACT"`: `values[i]` is the amount of person `i`. If the sum is not `amount_cents`, raise a `ValueError`.
+    - `"PERCENT"`: `values[i]` is the percentage of person `i`, and the sum must be 100. If it isn't, raise a `ValueError`. Each share is `(amount_cents * values[i]) // 100`. The cents that are left over go to the first people, 1 cent each.
+
+    Then calculate the balance: the person in `paid_by` gets `+amount_cents`, and each participant gets minus their share.
+
+    Return a dictionary from each name to the balance. Leave out all people with a balance of 0, and sort the names alphabetically.
   oa_story: |
     **Splitwise Ledger — Zero-Sum Integer Cents & Polymorphic Split Rules**
 
@@ -39,7 +39,7 @@ statement:
   examples:
   - input: 'expenses = [{"paid_by": "A", "amount_cents": 100, "split_type": "EQUAL", "participants": ["A", "B", "C"], "values": []}]'
     output: '{"A": 66, "B": -33, "C": -33}'
-    explanation: A paid 100 and owes 34 (33 + 1 remainder cent), net +66; B and C owe 33 each. Sum = 66 - 33 - 33 = 0.
+    explanation: "100 // 3 is 33, and the remainder is 1. So A pays 34, and B and C pay 33 each. A has paid 100, so the balance is 100 - 34 = 66. Check: 66 - 33 - 33 = 0."
   constraints:
   - 0 <= len(expenses) <= 50
   - 1 <= amount_cents <= 1000000
@@ -249,9 +249,9 @@ drills:
             return sum(values) == amount_cents
   hint: Check `sum(values) == amount_cents`.
 hints:
-- Create `EqualSplit`, `ExactSplit`, and `PercentSplit` classes sharing `compute(amount_cents, participants, values)`.
-- Register them in a `SPLIT_STRATEGIES` dict keyed by `"EQUAL"`, `"EXACT"`, `"PERCENT"`.
-- Filter out `bal == 0` entries and sort keys alphabetically in the final returned dict.
+  - "What do the three rules have in common? Each one gets an amount and the people, and returns one share per person."
+  - "Use `divmod(amount_cents, n)` for the share and the remainder. Person `i` pays 1 cent more if `i` is smaller than the remainder."
+  - "Store the three objects in a dictionary under `\"EQUAL\"`, `\"EXACT\"` and `\"PERCENT\"`. For each expense, add the amount to the payer, and subtract each share. At the end, sort the names and leave out the zeros."
 solution:
   code: |
     class EqualSplit:
@@ -291,7 +291,12 @@ solution:
                 for user, share in shares.items():
                     balances[user] = balances.get(user, 0) - share
             return {u: bal for u, bal in sorted(balances.items()) if bal != 0}
-  explanation: Routes split rules polymorphically via `SPLIT_STRATEGIES` and enforces exact integer-cent zero-sum conservation.
+  explanation: |
+    Each class has the method `compute`, which returns a dictionary from the name to the share. `SPLIT_STRATEGIES[exp["split_type"]]` finds the right object, so the main loop needs no `if` for the rules.
+
+    `(1 if i < rem else 0)` gives the first `rem` people 1 cent more. So the sum of the shares is always exactly the amount.
+
+    For each expense, the payer gets the whole amount, and everybody loses their share. So the sum of all balances is always 0.
   time: O(E * P + U log U) across E expenses and U users
   space: O(U) for net balance ledger
 pitch_script: |

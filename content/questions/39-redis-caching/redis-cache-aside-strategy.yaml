@@ -5,68 +5,52 @@ brick_layer: 1
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    How do high-traffic web applications protect relational databases from collapsing under thousands of read queries per second?
-    Under the naive approach, every incoming HTTP request triggers an 8KB disk-heap scan or indexed B-Tree seek in PostgreSQL/MySQL.
-    When traffic spikes (e.g. flash sales or breaking news), database connection pools saturate, query latency explodes from 2ms to 4,000ms,
-    and cascading 504 Gateway Timeouts crash the entire backend.
-    The Cache-Aside (Lazy Loading) pattern places an in-memory key-value store (Redis) between the application and the database:
-    reads query Redis first, querying the primary database only upon a cache miss and backfilling the cache with a Time-To-Live (TTL).
-  brute_force: >-
-    Querying the relational database synchronously on every single read request.
-    Under 10,000 requests/second, this initiates 10,000 disk I/O operations and connection handshakes.
+  problem_it_solves: |-
+    A popular page is opened thousands of times per second. If each request asks the database, it has too much work and becomes slow.
+
+    A **cache** such as Redis stores results in memory, where reading is very fast. With **cache-aside**, the app itself decides: it first looks in the cache and asks the database only if the value isn't there.
+  brute_force: "Ask the database for each request. With 10,000 requests per second, it must answer the same question 10,000 times."
   brute_force_complexity: O(N) database queries and connection overhead where N is incoming request volume.
-  key_insight: >-
-    Check the cache first:
-    1. If key exists (Cache Hit): return cached payload immediately in sub-millisecond RAM latency.
-    2. If key missing (Cache Miss): query the persistent database, populate the cache with a TTL (Time-To-Live), and return the fresh payload.
-    3. On writes/updates: mutate the database first, then invalidate (delete) or update the cache key to maintain consistency.
+  key_insight: |-
+    - **Read:** if the value is in the cache (**cache hit**), return it. If not (**cache miss**), read it from the database, store it in the cache and return it.
+    - **Write:** change the value in the database and delete it from the cache. So the next read gets the new value.
+
+    In a real cache, each value also has an end time (**TTL**), after which it is deleted. In this task, there is no TTL.
   real_world: >-
     Swiggy & Zomato restaurant menu lookups, Twitter user profile timelines, Shopify product catalogue retrieval, and GitHub repository metadata caching.
 
 statement:
   clean: |
-    Implement the production **Cache-Aside (Lazy Loading)** engine with cache invalidation:
-    `simulate_cache_aside(database: dict[str, str], operations: list[list[str]]) -> dict`.
+    Simulate **Cache-Aside**: an app looks in the cache first and asks the database only if necessary. Write `simulate_cache_aside(database, operations)`.
 
-    ### System Model
-    You are given:
-    - `database`: Initial primary key-value store `{item_id: data_string}` representing the persistent database.
-    - `operations`: A sequence of requests `[[op_type, item_id, optional_new_val], ...]`.
-      - `["GET", item_id]`: Read request.
-      - `["SET", item_id, new_val]`: Write/Update request.
+    - `database`: a dictionary with the values, such as `{"item_1": "burger"}`.
+    - `operations`: a list of actions. `["GET", id]` reads a value, and `["SET", id, new_value]` changes it.
 
-    ### Execution Rules:
-    1. Initialize an empty in-memory cache: `cache: dict[str, str] = {}`.
-    2. Initialize metrics counters:
-       - `cache_hits: int = 0`
-       - `cache_misses: int = 0`
-       - `db_reads: int = 0`
-       - `db_writes: int = 0`
-    3. Process each operation in order:
-       - **When `op_type == "GET"`**:
-         - If `item_id` is in `cache`:
-           - Increment `cache_hits += 1`.
-           - Record result value from `cache[item_id]`.
-         - If `item_id` is NOT in `cache`:
-           - Increment `cache_misses += 1`.
-           - Increment `db_reads += 1`.
-           - Fetch from database: `val = database.get(item_id)`.
-           - If `val is not None`: store in cache: `cache[item_id] = val`.
-           - Record result value `val` (or `None` if non-existent).
-       - **When `op_type == "SET"`**:
-         - Write to primary database: `database[item_id] = new_val`.
-         - Increment `db_writes += 1`.
-         - **Cache Invalidation**: Delete `item_id` from `cache` if present (Cache Invalidation on Write prevents stale reads).
-         - Record result value `"OK"`.
-    4. Return a summary dictionary:
-       - `"cache_hits"`: int
-       - `"cache_misses"`: int
-       - `"db_reads"`: int
-       - `"db_writes"`: int
-       - `"hit_rate_pct"`: float rounded to 2 decimal places (`(cache_hits / (cache_hits + cache_misses) * 100)` if total reads > 0 else `0.0`).
-       - `"results"`: list of values returned for each operation.
-       - `"final_cache"`: current dictionary snapshot of `cache`.
+    Start with an empty cache and process the actions in their order.
+
+    **GET, the id is in the cache:**
+
+    - Add 1 to `cache_hits`.
+    - The result is the value from the cache.
+
+    **GET, the id isn't in the cache:**
+
+    - Add 1 to `cache_misses` and 1 to `db_reads`.
+    - Read the value from the database. If it exists, store it in the cache.
+    - The result is this value, or `None` if it doesn't exist.
+
+    **SET:**
+
+    - Change the value in the database and add 1 to `db_writes`.
+    - Delete the id from the cache if it is there. If not, the next read would return the old value.
+    - The result is `"OK"`.
+
+    Return a dictionary with:
+
+    - `cache_hits`, `cache_misses`, `db_reads` and `db_writes`
+    - `hit_rate_pct`: how many percent of the reads were hits: `cache_hits / (cache_hits + cache_misses) * 100`, rounded to 2 decimal places. Without any reads, it is `0.0`.
+    - `results`: the list of all results in their order.
+    - `final_cache`: the content of the cache at the end.
 
   oa_story: |
     **Blinkit Instant Grocery — Super Bowl Flash Sale Incident**
@@ -87,10 +71,10 @@ statement:
   examples:
     - input: 'database = {"item_1": "burger"}, operations = [["GET", "item_1"], ["GET", "item_1"], ["GET", "item_1"]]'
       output: '{"cache_hits": 2, "cache_misses": 1, "db_reads": 1, "db_writes": 0, "hit_rate_pct": 66.67, "results": ["burger", "burger", "burger"], "final_cache": {"item_1": "burger"}}'
-      explanation: "First GET misses cache and hits DB. Next two GETs are served directly from RAM cache."
+      explanation: "The first GET doesn't find the value and asks the database. The next two find it in the cache. The hit rate is 2 / 3 × 100 = 66.67 percent."
     - input: 'database = {"item_2": "pizza"}, operations = [["GET", "item_2"], ["SET", "item_2", "deluxe_pizza"], ["GET", "item_2"]]'
       output: '{"cache_hits": 0, "cache_misses": 2, "db_reads": 2, "db_writes": 1, "hit_rate_pct": 0.0, "results": ["pizza", "OK", "deluxe_pizza"], "final_cache": {"item_2": "deluxe_pizza"}}'
-      explanation: "First read populates cache. SET writes to DB and invalidates cache. Subsequent read gets fresh value from DB and repopulates."
+      explanation: "The first GET stores pizza in the cache. SET changes the database and deletes the value from the cache. So the second GET is a miss again and gets the new value."
 
   constraints:
     - "0 <= len(database) <= 500"
@@ -294,9 +278,9 @@ drills:
     hint: "`cache.pop(key, None)` safely deletes without KeyError."
 
 hints:
-  - "Maintain a local `cache = {}` dictionary and track four integer counters for hits, misses, reads, and writes."
-  - "On GET: check `if item in cache: hits += 1; return cache[item]`. Otherwise: `misses += 1; db_reads += 1; val = database.get(item); cache[item] = val`."
-  - "On SET: update `database[item] = new_val`, increment `db_writes += 1`, and invalidate cache: `cache.pop(item, None)`."
+  - "You need a dictionary for the cache, four counters and a list for the results."
+  - "For GET, first check `if item_id in cache`. If it isn't there, use `database.get(item_id)`, which returns `None` if the id doesn't exist. Don't store `None` in the cache."
+  - "For SET, change the database, add 1 to `db_writes` and delete the old value with `cache.pop(item_id, None)`. At the end, check that you don't divide by 0."
 
 solution:
   code: |
@@ -343,10 +327,12 @@ solution:
                 "results": results,
                 "final_cache": cache,
             }
-  explanation: >-
-    The Cache-Aside pattern delegates caching responsibility to the application layer. By checking the in-memory cache
-    before falling back to the persistent database, repeat queries are answered in sub-millisecond RAM latency. Deleting the
-    key on write guarantees that stale records are cleared immediately without complex two-phase distributed locks.
+  explanation: |
+    The program goes through the actions once. Each access to the cache takes about the same time, no matter how many values it contains.
+
+    The most important line is `cache.pop(item_id, None)` for SET. In the second example, the cache still contains pizza, but the database already has deluxe_pizza. Without this line, the next GET would return the old value.
+
+    For an id that doesn't exist, `None` isn't stored. So each GET for this id asks the database again.
   time: O(O) where O is the number of operations, with each cache lookup running in O(1) time
   space: O(C) where C is the number of cached keys stored in RAM
 

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Build a fault-tolerant payout gateway client that bounds hung calls with timeouts, fails fast on 4xx client errors, applies seeded full-jitter backoff up to 3 attempts, and enforces a Redis + labclock retry budget."
-  brute_force: "Retrying every non-200 error blindly 5+ times in a tight loop with no timeout and no shared budget."
+  problem_it_solves: "Repeat a failed call only when it makes sense, and don't make a problem worse by sending too many requests."
+  brute_force: "Repeat every failed call immediately, without a time limit. If the other company has a problem, each request becomes many, and the company gets even more work. This is called a retry storm."
   brute_force_complexity: "Hangs workers indefinitely on slow gateways, wastes attempts on deterministic 4xx failures, and overwhelms recovering partners with synchronized retry waves."
-  key_insight: "Wrap the partner call in `asyncio.wait_for(..., timeout=CALL_TIMEOUT)`, exit immediately on non-429 `4xx`, track per-minute retry budget in Redis keyed by `int(labclock.now() // 60)`, and compute seeded `random.Random(7)` jitter up to `MAX_ATTEMPTS = 3`."
+  key_insight: "End each call after CALL_TIMEOUT with asyncio.wait_for. For a status from 400 to 499 except 429, stop immediately, because the same data would fail again. For other errors, repeat up to 3 times in total. Before each repetition, take one from the budget, which is counted in Redis for each minute."
   real_world: "Disbursement and card-network clients connecting FastAPI APIs to flaky external banking rails."
 statement:
-  clean: |-
-    A fintech payout service (illustrative) dispatches funds through an external partner gateway (`call_partner` is already provided in starter code). Fill in the `core` slot to guard calls against hung responses, stop immediately on permanent client errors, schedule deterministic jittered retries up to 3 total attempts, and enforce a per-minute retry budget (`4` retries per 60s window).
+  clean: |
+    A payout service sends money through another company (an invented example). The function `call_partner` calls it and is already there. Sometimes this company is slow, sometimes it has a short problem, and sometimes it refuses the data. In the `core` slot, write the call with four protections: a time limit, no second attempt if the data is wrong, at most 3 attempts with random waiting times, and a retry budget. This budget allows at most `4` repeated calls per 60 seconds for all requests together.
   oa_story: |-
     Illustrative incident: when a clearing partner slowed down and returned occasional `503` errors, the payout client retried hung calls and `400` validation rejections relentlessly without backoff or a retry budget, turning a brief blip into an outage.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /payouts/send?mode=flaky503 (partner fails twice then succeeds)'
     output: '200 OK {"attempts": 3, "delays": [...], "status": "sent"}'
-    explanation: Bounded retries with seeded jitter recover cleanly on attempt 3.
+    explanation: "The first two attempts get 503, and the third one works. `delays` contains the two random waiting times."
   - input: 'POST /payouts/send?mode=bad400'
     output: '400 Bad Request (with detail naming attempts=1 via header X-Attempts: 1)'
-    explanation: Client errors fail fast after 1 attempt without burning the retry budget.
+    explanation: "The data is wrong, so a second attempt would fail too. The code stops after 1 attempt and doesn't use the budget."
   constraints:
-  - "Transient failures (socket drops or 503) retry up to 3 total attempts and return 200 if attempt 2 or 3 succeeds, recording seeded jitter delays > 0"
-  - "Slow hanging calls are cancelled cleanly via timeout and retried up to the 3-attempt ceiling, returning 504 if all attempts time out"
-  - "Permanent 4xx responses (excluding 429) stop after exactly 1 attempt with X-Attempts: 1 and consume 0 retry budget"
-  - "Exhausting the 4-retry per-60s window budget returns 503 early until virtual time advances into the next minute window"
+  - "If a call fails for a short time (the connection breaks, or 503), try up to 3 times in total. If attempt 2 or 3 works, answer with 200. The random waiting times are greater than 0"
+  - "If a call takes too long, stop it and try again, up to 3 attempts. If all of them take too long, answer with 504"
+  - "For a status from 400 to 499 (except 429), stop after exactly 1 attempt with the header X-Attempts: 1, and take nothing from the budget"
+  - "If 4 calls were already repeated in this minute, answer with 503 without another attempt. In the next minute, the budget is full again"
 constraint_quiz:
   prompt: Why must the client inspect HTTP status codes and abort after `1` attempt on `400` or `422`?
   options:
@@ -90,9 +90,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace every exit path carefully: healthy or recovered calls return `200`, client errors stop at `1` attempt without touching budget, hangs count as timeouts, and too many failed rounds trip the window retry budget."
-- "Maintain a shared per-minute retry counter via the virtual clock and Redis, bound each gateway await with an async timeout helper, fail fast on client errors, and record deterministic jittered delays up to three tries; check the Docs tab."
-- "Write `spend_retry_budget()` keying `rb:payout:{int(labclock.now() // 60)}` with `pipe.incr(key)` + `pipe.expire(key, 60, nx=True)`. Inside `/payouts/send`, loop up to `MAX_ATTEMPTS`, wrap `call_partner(mode, attempt)` in `asyncio.wait_for(..., timeout=CALL_TIMEOUT)` catching `(TimeoutError, ConnectionError)`, fail immediately on non-429 `4xx` with `headers={'X-Attempts': str(attempt)}`, check `spend_retry_budget()` before appending `round(rng.uniform(0.0, cap), 3)` (`rng = random.Random(7)`), and return `504` if last failure was timeout else `503`."
+  - "There are four ways out: it works (200), the data is wrong (1 attempt, and nothing is taken from the budget), it takes too long, and too many calls were repeated in this minute."
+  - "The counter for the budget is in Redis, with the current minute of labclock in its key. Each call gets a time limit. The random waiting times come from random.Random(7), so they are the same in each test. See the Docs tab."
+  - "Write spend_retry_budget() with the key rb:payout:{minute}, where the minute is int(labclock.now() // 60). Use incr and expire(key, 60, nx=True) in a pipeline. In /payouts/send, loop up to MAX_ATTEMPTS and call asyncio.wait_for(call_partner(mode, attempt), timeout=CALL_TIMEOUT). Catch TimeoutError and ConnectionError. For wrong data, stop with the header X-Attempts. Check the budget before you add round(rng.uniform(0.0, cap), 3) to the delays. At the end, answer with 504 if the last error was a timeout, and with 503 if not."
 solution:
   code: |
     import asyncio
@@ -164,7 +164,8 @@ solution:
         code, detail = (504, "timeout") if timed_out else (503, "unavailable")
         raise HTTPException(code, detail=detail, headers={"X-Attempts": str(MAX_ATTEMPTS)})
     # TODO-END core
-  explanation: "Combining `asyncio.wait_for` per call, non-429 `4xx` fail-fast, seeded `random.Random(7)` jitter up to `3` attempts, and a Redis/`labclock` retry budget stops hung workers, redundant 4xx traffic, and retry storms cleanly."
+  explanation: |
+    `asyncio.wait_for` ends a call that hangs. Wrong data stops after 1 attempt, because repeating doesn't change it. Short problems get up to `3` attempts. The random waiting time, called **jitter**, makes sure that not all clients repeat at the same moment. And the budget limits the repetitions of all requests together, so that a company with a problem gets less work and not more.
   time: O(MAX_ATTEMPTS)
   space: O(MAX_ATTEMPTS)
 pitch_script: "I wrapped `call_partner` in `asyncio.wait_for(..., timeout=0.02)`, aborted after 1 attempt on `400` errors, used `random.Random(7)` full-jitter backoff up to `MAX_ATTEMPTS = 3`, and gated retries behind a Redis + `labclock` 60-second retry budget."

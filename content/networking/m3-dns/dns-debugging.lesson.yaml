@@ -1,56 +1,72 @@
 id: net-m3-dns-debugging
 track: networking
 module: net-m3
-title: 'Debugging DNS: dig, /etc/resolv.conf and the usual suspects'
-summary: How to check which resolver a server uses in `/etc/resolv.conf`, read `dig` status codes, bypass stale caches with `dig +trace`, and fix container DNS mismatches.
+title: Find DNS errors with dig
+summary: With one file and one command, you can find out which server answers your DNS question and where the error is. Learn how to read the output.
 tier: B
 level: builder
 position: 4
 minutes: 7
-prereqs: [net-m3-ttl-caching]
+prereqs:
+  - net-m3-ttl-caching
 sources:
-- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
-  url: https://bind9.readthedocs.io/en/latest/manpages.html
-- title: 'Linux man-pages, resolv.conf(5) (read 18 Dec 2026)'
-  url: https://man7.org/linux/man-pages/man5/resolv.conf.5.html
-- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
-  url: https://implement-dns.wizardzines.com/
-
-question: "A service fails with 'could not resolve host' inside a container while the exact same domain works on the host VM — or `dig` disagrees with your DNS dashboard. How do you find out which resolver answered and where resolution broke?"
-
+  - title: BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)
+    url: https://bind9.readthedocs.io/en/latest/manpages.html
+  - title: Linux man-pages, resolv.conf(5) (read 18 Dec 2026)
+    url: https://man7.org/linux/man-pages/man5/resolv.conf.5.html
+  - title: Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)
+    url: https://implement-dns.wizardzines.com/
+question: In a container, your app shows "could not resolve host". On the computer itself, the same name works. How do you find out who gave the wrong answer?
 idea:
   text: |-
-    DNS breaks in three main places. The local `/etc/resolv.conf` config may be wrong, a recursive resolver cache may be stale, or the authoritative record itself is missing.
+    An error with DNS can have three places: your computer asks the wrong resolver, the resolver has saved an old answer, or the record itself is missing.
 
-    Check **`/etc/resolv.conf`** first. It shows which `nameserver` IP receives queries. It also lists `search` suffixes added when dots are below `options ndots` (default `1`).
+    Check them in this order:
 
-    Next test with **`dig`**. Read the header **`status`** (`NOERROR`, `NXDOMAIN` or `SERVFAIL`), `ANSWER SECTION`, and **`SERVER`**. Run **`dig +trace`** to walk from root to authoritative directly, skipping your resolver's cache.
+    - **Which resolver?** On Linux, look into the file `/etc/resolv.conf`. The address of the resolver is after `nameserver`.
+    - **What does it answer?** Use the command `dig` with the name. Look at `status`, at the address in the `ANSWER SECTION`, and at `SERVER`, which shows who answered.
+    - **What does the real server say?** With `dig +trace`, you start at the root servers and don't use the saved answers of your resolver.
+
+    Three values of `status` are important. `NOERROR` means that there was no error. `NXDOMAIN` means that the name doesn't exist, and `SERVFAIL` means that the resolver couldn't find an answer.
   figure:
     kind: flow
-    alt: "DNS debugging workflow: inspect /etc/resolv.conf to find the resolver, query it with dig to read status and answer, and run dig +trace to bypass cache and test the delegation chain."
-    caption: Find who you are asking, read what they say, then bypass their cache.
+    alt: 'DNS debugging workflow: inspect /etc/resolv.conf to find the resolver, query it with dig to read status and answer, and run dig +trace to bypass cache and test the delegation chain.'
+    caption: First the resolver, then its answer, and then the way without saved answers.
     motion: draw
     nodes:
-    - {id: conf, label: /etc/resolv.conf, sub: "which nameserver?"}
-    - {id: dig, label: dig name, sub: status and SERVER, accent: true}
-    - {id: trace, label: dig +trace, sub: bypasses cache}
+      - id: conf
+        label: /etc/resolv.conf
+        sub: which resolver?
+      - id: dig
+        label: dig name
+        sub: what is the answer?
+        accent: true
+      - id: trace
+        label: dig +trace
+        sub: ask from the root
     edges:
-    - {from: conf, to: dig}
-    - {from: dig, to: trace, label: stale or SERVFAIL}
-
+      - from: conf
+        to: dig
+      - from: dig
+        to: trace
+        label: answer is wrong
 analogy:
   text: |-
-    Think of checking why a parcel never arrived. First check the return address on your desk (`/etc/resolv.conf`). Next call your local post office (`dig`), and finally inspect each sorting hub directly (`dig +trace`).
-  breaks: |-
-    Walking sorting hubs takes days in real life. `dig +trace` runs from your terminal in tens of milliseconds, letting you compare the authoritative source of truth straight against your local resolver's cached reply.
+    A parcel doesn't arrive. First you check which post office is responsible for you (`resolv.conf`). Then you ask there where the parcel is (`dig`).
 
+    If the answer is strange, you ask all the stations yourself, from the first to the last (`dig +trace`).
+  breaks: To ask all the stations of a parcel takes days. `dig +trace` needs less than a second. So you can use it for every strange answer.
 example:
   text: |-
-    Start with plain `dig` and check three clues in the simulated output below. Read the header `status` (`NOERROR`), the remaining TTL (`284`) and IP, and which `SERVER` answered (`127.0.0.53`, Linux's local `systemd-resolved` stub).
+    Look at the output of `dig`. Three places are important:
+
+    - `status: NOERROR`: the name was found.
+    - `284 IN A 198.51.100.42`: the address, and it may be used for another 284 seconds.
+    - `SERVER: 127.0.0.53`: this resolver has answered. The address starts with `127.`, so it is a program on this computer.
   figure:
     kind: command
-    alt: "Simulated output of dig api.example.com showing NOERROR status, remaining TTL 284 for 198.51.100.42 in the answer section, and local stub server 127.0.0.53."
-    caption: Simulated output of `dig api.example.com`.
+    alt: Simulated output of dig api.example.com showing NOERROR status, remaining TTL 284 for 198.51.100.42 in the answer section, and local stub server 127.0.0.53.
+    caption: Example of the output of `dig api.example.com`.
     cmd: dig api.example.com
     output: |-
       ;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 34521
@@ -61,14 +77,13 @@ example:
 
       ;; Query time: 18 msec
       ;; SERVER: 127.0.0.53#53(127.0.0.53)
-    look: "`status: NOERROR`, `284` seconds of TTL left on `198.51.100.42`, answered by local stub `127.0.0.53`."
-
+    look: '`NOERROR`, the address `198.51.100.42`, 284 seconds left, and the answer came from `127.0.0.53`.'
 visual:
-  intro: "When the local resolver looks stale or broken, run `dig +trace` to walk the delegation chain from the root servers down."
+  intro: With `dig +trace`, you see each server on the way. **NS** means "this server is responsible".
   figure:
     kind: command
-    alt: "Simulated output of dig api.example.com +trace walking from root servers to .com TLD to ns1.example.net authoritative server and returning 198.51.100.42."
-    caption: Simulated output of `dig api.example.com +trace`.
+    alt: Simulated output of dig api.example.com +trace walking from root servers to .com TLD to ns1.example.net authoritative server and returning 198.51.100.42.
+    caption: Example of the output of `dig api.example.com +trace`.
     cmd: dig api.example.com +trace
     output: |-
       .               518400 IN NS a.root-servers.net.
@@ -82,116 +97,106 @@ visual:
 
       api.example.com.   300 IN A  198.51.100.42
       ;; Received 60 bytes from 203.0.113.10#53 in 14 ms
-    look: "Each block prints the NS delegation and the responder IP, ending at authoritative `203.0.113.10` with TTL `300`."
+    look: First root, then `com.`, then `example.com.`, and at the end the A record with the address.
   predict:
-  - prompt: Your local recursive resolver returns `NXDOMAIN` for `api.example.com`, even though you just created the record in your DNS dashboard. Which `dig` option skips the recursive resolver's cache and queries root, TLD and authoritative servers directly?
-    choices:
-    - "`dig api.example.com +trace`"
-    - "`dig -x api.example.com`"
-    - "`dig api.example.com +short`"
-    answer: 0
-    reveal: "`+trace` walks the full chain from root down to the authoritative name server directly, bypassing cached answers in your recursive resolver. `+short` only trims formatting, while `-x` runs a reverse IP-to-name lookup."
-
+    - prompt: You have just created a record. Your resolver still says NXDOMAIN for `api.example.com`. How do you ask the responsible servers directly, without the saved answer?
+      choices:
+        - '`dig api.example.com +trace`'
+        - '`dig -x api.example.com`'
+        - '`dig api.example.com +short`'
+      answer: 0
+      reveal: '`+trace` starts at the root servers and doesn''t use the saved answers. `+short` only makes the output shorter. `-x` finds the name for an IP address.'
 real_life:
-  use: |-
-    Inside containers and Kubernetes pods, `/etc/resolv.conf` often differs from the host VM. Docker containers cannot reach the host's `127.0.0.53` loopback stub.
-
-    Meanwhile, Kubernetes sets `options ndots:5`. External names with under five dots trigger extra cluster `search` lookups first.
+  use: In a container, `/etc/resolv.conf` is often different from the one on the computer. The address `127.0.0.53` means "this computer itself". In a container, this is the container, and there is no resolver in it.
   figure:
     kind: command
-    alt: "Simulated output of cat /etc/resolv.conf showing nameserver 127.0.0.53, a search suffix, and options edns0 ndots:1."
-    caption: Simulated output of `cat /etc/resolv.conf` on a Linux host.
+    alt: Simulated output of cat /etc/resolv.conf showing nameserver 127.0.0.53, a search suffix, and options edns0 ndots:1.
+    caption: Example of the file `/etc/resolv.conf` on a Linux computer.
     cmd: cat /etc/resolv.conf
     output: |-
       nameserver 127.0.0.53
       search prod.internal.example.net
       options edns0 ndots:1
-    look: "`nameserver 127.0.0.53` points to the host's local `systemd-resolved` stub — containers have their own loopback and cannot reach it."
+    look: '`nameserver 127.0.0.53` is a resolver on this computer. A container can''t reach it at this address.'
   story:
     label: illustrative
     text: |-
-      On a cloud Linux VM, `curl db.internal.example.net` resolved cleanly, yet a Docker container on that same VM failed with "could not resolve host". Public websites like `example.com` still worked inside the container.
+      On a server, the name `db.internal.example.net` was found. In a Docker container on the same server, it was not. But `example.com` worked in the container.
 
-      The host's `/etc/resolv.conf` listed `127.0.0.53` (`systemd-resolved`), which knows the private internal zone. Because a container's own `127.0.0.53` reaches nothing, Docker fell back to public resolvers that didn't know `db.internal.example.net`; pointing Docker's DNS option at the VPC resolver IP fixed it.
+      The resolver of the server, `127.0.0.53`, knew the internal names of the company. The container couldn't reach it, so Docker used public resolvers.
 
-engineer_note: Compare `cat /etc/resolv.conf` on the host and inside the container whenever name resolution diverges. Use `dig @<server>` or `dig +trace` to tell a local resolver problem apart from an authoritative record bug.
-
+      These don't know internal names. The team told Docker the address of the company's resolver.
+engineer_note: If a name works on the computer but not in the container, compare `/etc/resolv.conf` in both. With `dig @address name`, you can ask a certain DNS server directly.
 checks:
-- prompt: "`dig api.example.com` returns `status: SERVFAIL` with an empty answer, while querying your authoritative server directly (`dig @203.0.113.10 api.example.com`) returns `NOERROR` and the IP. Where is the fault?"
-  choices:
-  - "`SERVFAIL` means the domain expired and was deleted"
-  - The authoritative server does not have the `A` record yet
-  - The recursive resolver (or delegation/DNSSEC between TLD and the authoritative server) is failing, not the authoritative record itself
-  answer: 2
-  explanation: Since querying the authoritative server `203.0.113.10` directly returns `NOERROR` and the IP, the record exists there. `SERVFAIL` from the recursive resolver points to a timeout, broken `NS` delegation or failed DNSSEC check along the path.
-- prompt: Why can a container fail to resolve a private internal name like `db.internal.example.net` when the Linux host resolves it fine?
-  choices:
-  - Docker containers ignore `/etc/resolv.conf` completely
-  - If the host uses `127.0.0.53` in `/etc/resolv.conf`, containers fall back to public resolvers that don't know internal zones
-  - Containers can only resolve IPv6 `AAAA` records
-  answer: 1
-  explanation: Containers do read `/etc/resolv.conf`, yet a host's `127.0.0.53` loopback address is unreachable inside the container's own network namespace. When Docker substitutes public fallback resolvers, public names still work while private internal names vanish.
-
+  - prompt: '`dig api.example.com` returns `SERVFAIL` and no address. `dig @203.0.113.10 api.example.com` asks the authoritative server directly and returns the address. Where is the error?'
+    choices:
+      - The domain was deleted
+      - The authoritative server has no A record yet
+      - At the resolver or on its way to the authoritative server
+    answer: 2
+    explanation: 'The record exists, because the authoritative server knows it. So the error is on the way there: the resolver can''t reach the server, or a check of the answer fails.'
+  - prompt: The server finds the internal name `db.internal.example.net`, but a container on it doesn't. The server uses `127.0.0.53`. Why?
+    choices:
+      - Docker containers can't use DNS
+      - The container asks public resolvers, and they don't know internal names
+      - Containers can find only IPv6 addresses
+    answer: 1
+    explanation: In the container, `127.0.0.53` means the container itself. So Docker uses public resolvers, and they know only public names.
 deck:
-- level: core
-  question: A service logs "could not resolve host" for an upstream domain. How do you debug DNS?
-  weak: Restart the service or flush Chrome's cache.
-  s15: Inspect `/etc/resolv.conf` to see which `nameserver` it asks, run `dig` to inspect the status (`NOERROR`, `NXDOMAIN`, `SERVFAIL`) and remaining TTL, then run `dig +trace` or `dig @authoritative` to isolate stale caches or broken delegation.
-  s45: |-
-    First I check `/etc/resolv.conf` inside the exact host or container that is failing, because containers often use a different resolver than the host. Next I run `dig <domain>` to read the header status (`NOERROR` vs `NXDOMAIN` vs `SERVFAIL`), check the `SERVER` line, and look at the remaining TTL in the answer section. If the answer looks stale or returns `SERVFAIL`, I run `dig +trace` or query the authoritative server directly with `dig @ns1.example.net` to see whether the record itself is wrong or the issue sits in delegation or the recursive cache.
-  followup:
-    question: What do `NOERROR`, `NXDOMAIN` and `SERVFAIL` mean in `dig` output?
-    answer: "`NOERROR` means the query succeeded (even if the answer section is empty, which is called `NODATA`). `NXDOMAIN` means the domain name does not exist. `SERVFAIL` means the resolver failed to get an answer, often from timeouts, broken NS delegation or DNSSEC failure."
-- level: why
-  question: Why might DNS work on a Linux host yet fail for internal domains inside a Docker container?
-  weak: Docker disables DNS inside containers by default.
-  s15: Many Linux hosts put `127.0.0.53` (`systemd-resolved`) in `/etc/resolv.conf`. Because a container has its own loopback and cannot reach the host's `127.0.0.53`, Docker falls back to public resolvers that cannot resolve private internal zones.
-  s45: |-
-    Modern Linux distributions use `systemd-resolved` listening on the host's loopback `127.0.0.53`, so `/etc/resolv.conf` on the host lists only `nameserver 127.0.0.53`. Since each container gets its own isolated loopback interface, copying `127.0.0.53` into the container wouldn't reach the host's resolver. Docker detects loopback entries and falls back to public default resolvers. Public domains keep working, while private internal names fail until you configure Docker to use your VPC or corporate resolver IP.
-  followup:
-    question: How do you check which DNS server a running container is actually using?
-    answer: Run `cat /etc/resolv.conf` inside the container (`docker exec <name> cat /etc/resolv.conf`), or run `dig` inside it and inspect the `;; SERVER:` line at the bottom.
-- level: tradeoff
-  question: What is the difference between `dig example.com` and `dig example.com +trace`?
-  weak: "`+trace` runs `traceroute` to the DNS server."
-  s15: Plain `dig` sends one recursive query to your configured resolver and shows whatever it returns (often cached). `dig +trace` iteratively queries root, TLD and authoritative servers directly, bypassing your recursive resolver's cache.
-  s45: |-
-    Plain `dig` asks your configured recursive resolver in `/etc/resolv.conf`, which shows you what applications on that host actually experience — including stale TTL caches or local split-DNS rules. Adding `+trace` tells `dig` to act like a recursive resolver itself: it asks root servers, follows referrals to TLD servers, and queries the authoritative servers straight from the source. That separates local resolver/cache problems from actual zone or delegation mistakes.
-  followup:
-    question: How can `options ndots:5` in `/etc/resolv.conf` (common in Kubernetes) hurt latency?
-    answer: Since `api.example.com` has only 2 dots (fewer than 5), the resolver appends every cluster `search` domain first (`api.example.com.prod.internal.example.net`, etc.), causing extra failed lookups before querying the real public name.
-
+  - level: core
+    question: A service logs "could not resolve host" for an upstream domain. How do you debug DNS?
+    weak: Restart the service or flush Chrome's cache.
+    s15: Inspect `/etc/resolv.conf` to see which `nameserver` it asks, run `dig` to inspect the status (`NOERROR`, `NXDOMAIN`, `SERVFAIL`) and remaining TTL, then run `dig +trace` or `dig @authoritative` to isolate stale caches or broken delegation.
+    s45: First I check `/etc/resolv.conf` inside the exact host or container that is failing, because containers often use a different resolver than the host. Next I run `dig <domain>` to read the header status (`NOERROR` vs `NXDOMAIN` vs `SERVFAIL`), check the `SERVER` line, and look at the remaining TTL in the answer section. If the answer looks stale or returns `SERVFAIL`, I run `dig +trace` or query the authoritative server directly with `dig @ns1.example.net` to see whether the record itself is wrong or the issue sits in delegation or the recursive cache.
+    followup:
+      question: What do `NOERROR`, `NXDOMAIN` and `SERVFAIL` mean in `dig` output?
+      answer: '`NOERROR` means the query succeeded (even if the answer section is empty, which is called `NODATA`). `NXDOMAIN` means the domain name does not exist. `SERVFAIL` means the resolver failed to get an answer, often from timeouts, broken NS delegation or DNSSEC failure.'
+  - level: why
+    question: Why might DNS work on a Linux host yet fail for internal domains inside a Docker container?
+    weak: Docker disables DNS inside containers by default.
+    s15: Many Linux hosts put `127.0.0.53` (`systemd-resolved`) in `/etc/resolv.conf`. Because a container has its own loopback and cannot reach the host's `127.0.0.53`, Docker falls back to public resolvers that cannot resolve private internal zones.
+    s45: Modern Linux distributions use `systemd-resolved` listening on the host's loopback `127.0.0.53`, so `/etc/resolv.conf` on the host lists only `nameserver 127.0.0.53`. Since each container gets its own isolated loopback interface, copying `127.0.0.53` into the container wouldn't reach the host's resolver. Docker detects loopback entries and falls back to public default resolvers. Public domains keep working, while private internal names fail until you configure Docker to use your VPC or corporate resolver IP.
+    followup:
+      question: How do you check which DNS server a running container is actually using?
+      answer: Run `cat /etc/resolv.conf` inside the container (`docker exec <name> cat /etc/resolv.conf`), or run `dig` inside it and inspect the `;; SERVER:` line at the bottom.
+  - level: tradeoff
+    question: What is the difference between `dig example.com` and `dig example.com +trace`?
+    weak: '`+trace` runs `traceroute` to the DNS server.'
+    s15: Plain `dig` sends one recursive query to your configured resolver and shows whatever it returns (often cached). `dig +trace` iteratively queries root, TLD and authoritative servers directly, bypassing your recursive resolver's cache.
+    s45: 'Plain `dig` asks your configured recursive resolver in `/etc/resolv.conf`, which shows you what applications on that host actually experience — including stale TTL caches or local split-DNS rules. Adding `+trace` tells `dig` to act like a recursive resolver itself: it asks root servers, follows referrals to TLD servers, and queries the authoritative servers straight from the source. That separates local resolver/cache problems from actual zone or delegation mistakes.'
+    followup:
+      question: How can `options ndots:5` in `/etc/resolv.conf` (common in Kubernetes) hurt latency?
+      answer: Since `api.example.com` has only 2 dots (fewer than 5), the resolver appends every cluster `search` domain first (`api.example.com.prod.internal.example.net`, etc.), causing extra failed lookups before querying the real public name.
 resources:
-- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
-  url: https://bind9.readthedocs.io/en/latest/manpages.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
-  url: https://implement-dns.wizardzines.com/
-  kind: article
-  level: builder
-  minutes: 60
-
+  - title: BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)
+    url: https://bind9.readthedocs.io/en/latest/manpages.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)
+    url: https://implement-dns.wizardzines.com/
+    kind: article
+    level: builder
+    minutes: 60
 deeper:
-  summary: How `/etc/hosts` and NSS order come before DNS, plus `dig +short` and `@resolver`.
+  summary: The file /etc/hosts that comes before DNS, and a special case in Kubernetes.
   minutes: 2
   text: |-
-    Linux reads `/etc/nsswitch.conf` first: by default (`hosts: files dns`), programs check `/etc/hosts` before sending any DNS packet. Note that `dig` queries DNS servers directly and **ignores** `/etc/hosts`, while `getent hosts <name>` tests the exact path apps use.
+    Before Linux asks DNS, it looks into the file `/etc/hosts`. There, you can write names and addresses yourself.
 
-    Handy shortcuts: `dig +short api.example.com` prints just the answer IP, and `dig @192.0.2.53 api.example.com` queries a specific resolver IP directly.
+    `dig` ignores this file. With `getent hosts name`, you see the answer that your programs get.
 
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    In Kubernetes, there is one more special case. For names with fewer than five dots, it first tries internal endings. So a name such as `example.com` causes several questions before the right one.
 format: v3.1
 worked_scenario:
   domain: a container missing a private name
   story:
     label: illustrative
     text: |-
-      This is the lesson's Docker story. The host's `/etc/resolv.conf` names `127.0.0.53`, a local resolver that knows the private zone. Inside a container, `127.0.0.53` is the container itself, so Docker falls back to public resolvers.
+      This is the story with Docker. The server asks `127.0.0.53`, which knows the internal names. In a container, this address doesn't work, so Docker uses a public resolver, here `8.8.8.8`.
 
-      Public names still work; the private one does not. The program models which resolver each side ends up asking.
-  goal: Work out which resolver the host and a container ask, and which names each can resolve.
+      The program shows who asks which resolver, and which names each one finds.
+  goal: Find out which resolver the server and the container ask, and which names they get.
   code: |-
     RESOLVERS = {
         "127.0.0.53": {"db.internal.example.net": "10.0.2.15",
@@ -218,31 +223,31 @@ worked_scenario:
                 "container, public": dig(conf, True, public),
                 "container, private": dig(conf, True, private)}
   walkthrough:
-  - line: 8
-    note: The nameserver line in /etc/resolv.conf says which resolver gets every question.
-  - line: 9
-    note: 127.0.0.53 means "this machine". In a container, that is the container, where nothing listens.
-  - line: 16
-    note: 'dig''s status line: NOERROR with an answer, or NXDOMAIN when that resolver does not know the name.'
-  - line: 24
-    note: 'The public resolver has never heard of the private zone: NXDOMAIN, only inside the container.'
+    - line: 8
+      note: The address after nameserver is the resolver that gets the questions.
+    - line: 9
+      note: In a container, an address with 127. means the container itself. So Docker uses another resolver.
+    - line: 16
+      note: 'NOERROR: the resolver knows the name. NXDOMAIN: it doesn''t.'
+    - line: 24
+      note: The public resolver knows example.com but not the internal name.
 practice_scenario:
   domain: reading resolv.conf
   story:
     label: illustrative
     text: |-
-      `/etc/resolv.conf` has `nameserver` lines, tried in order, and maybe a `search` line. With `search corp.example`, a short name like `db` is tried as `db.corp.example` first.
+      The file `/etc/resolv.conf` can contain several lines with `nameserver`. They are tried in order. A line such as `search corp.example` adds an ending to short names: `db` is first tried as `db.corp.example`.
 
-      The team's parser keeps only the last `nameserver` line and ignores `search`.
+      The team's program keeps only the last `nameserver` and ignores `search`.
   task: |-
-    Write `lookup_plan(conf, name)`. `conf` is a list of lines. Return `[servers, names]`: every nameserver in order, and the names to try.
+    Write `lookup_plan(conf, name)`. `conf` is a list with the lines of the file. Return `[servers, names]`: all resolvers in order, and all names to try.
 
-    If `name` has no dot, try `name.domain` for each `search` domain in order, then `name` itself. A name with a dot is tried as it is.
+    If `name` has no dot, first try `name.ending` for each ending after `search`, and then `name` itself. If it has a dot, try only `name`.
   function:
     name: lookup_plan
     params:
-    - conf
-    - name
+      - conf
+      - name
   starter: |-
     def lookup_plan(conf, name):
         servers = []
@@ -252,46 +257,46 @@ practice_scenario:
                 servers = [parts[1]]
         return [servers, [name]]
   tests:
-  - name: search and two servers
-    args:
-    - - search corp.example
-      - nameserver 10.0.0.2
-      - nameserver 10.0.0.3
-    - db
-    expected:
-    - - 10.0.0.2
-      - 10.0.0.3
-    - - db.corp.example
-      - db
-  - name: a full name
-    args:
-    - - search corp.example
-      - nameserver 10.0.0.2
-    - api.example.com
-    expected:
-    - - 10.0.0.2
-    - - api.example.com
-  - name: two search domains
-    args:
-    - - nameserver 127.0.0.53
-      - search a.example b.example
-    - web
-    expected:
-    - - 127.0.0.53
-    - - web.a.example
-      - web.b.example
-      - web
-  - name: comments are skipped
-    args:
-    - - '# from DHCP'
-      - nameserver 1.1.1.1
-    - x
-    expected:
-    - - 1.1.1.1
-    - - x
+    - name: search and two servers
+      args:
+        - - search corp.example
+          - nameserver 10.0.0.2
+          - nameserver 10.0.0.3
+        - db
+      expected:
+        - - 10.0.0.2
+          - 10.0.0.3
+        - - db.corp.example
+          - db
+    - name: a full name
+      args:
+        - - search corp.example
+          - nameserver 10.0.0.2
+        - api.example.com
+      expected:
+        - - 10.0.0.2
+        - - api.example.com
+    - name: two search domains
+      args:
+        - - nameserver 127.0.0.53
+          - search a.example b.example
+        - web
+      expected:
+        - - 127.0.0.53
+        - - web.a.example
+          - web.b.example
+          - web
+    - name: comments are skipped
+      args:
+        - - '# from DHCP'
+          - nameserver 1.1.1.1
+        - x
+      expected:
+        - - 1.1.1.1
+        - - x
   hints:
-  - Append each nameserver instead of replacing the list.
-  - The search line can name several domains after the word `search`.
+    - Add each `nameserver` to a list with `append`.
+    - After the word `search`, there can be several endings.
   solution: |-
     def lookup_plan(conf, name):
         servers, domains = [], []

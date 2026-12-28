@@ -8,31 +8,37 @@ archived:
   redirect_lesson: backend-m4-def-vs-async-def
   since: "2026-12-13"
 concept:
-  problem_it_solves: Why does calling `time.sleep()` or synchronous `requests.get()` inside an `async def` FastAPI route freeze
-    all other concurrent users? In Python's `asyncio`, the event loop runs on a single OS thread. When an `async def` route
-    executes a synchronous blocking call without `await`, the event loop cannot switch tasks, starving all incoming requests.
-    In contrast, declaring standard `def` prompts FastAPI to offload execution to an external threadpool (`anyio.to_thread`).
-  brute_force: Declaring every FastAPI route as `async def` without checking if internal database drivers or SDKs are truly
-    non-blocking.
+  problem_it_solves: "A route with `async def` looks modern and fast. But one `time.sleep()` or `requests.get()` inside it stops the event loop, and every other user has to wait. The same code in a normal `def` route runs in a worker thread and doesn't stop the others."
+  brute_force: "Write every route as `async def` and don't check if the libraries inside support `await`. Everything looks fine with one user and becomes slow with many."
   brute_force_complexity: Total event loop freeze and complete API downtime under concurrent traffic.
-  key_insight: Simulating throughput across N requests reveals that sync `def` runs in parallel batches bounded by threadpool
-    workers, whereas blocking `async def` completely serializes.
+  key_insight: "Count how many requests can run at the same time. With `def`, it is the number of worker threads. With a blocking call in `async def`, it is 1. So 10 requests of 100 ms need 3 groups × 100 ms = 300 ms with 4 threads, but 10 × 100 ms = 1,000 ms in the event loop."
   real_world: FastAPI production incident post-mortems involving synchronous Boto3 AWS SDK calls inside async endpoints.
 statement:
-  clean: "Implement an event loop throughput model comparing sync `def` vs blocking `async def`:\n`simulate_handler_throughput(handler_type:\
-    \ str, requests_count: int, blocking_time_ms: int, threadpool_workers: int = 4) -> dict`.\n\nInputs:\n- `handler_type`:\
-    \ `\"sync_def\"` or `\"async_def_blocking\"`.\n- `requests_count`: total concurrent incoming requests.\n- `blocking_time_ms`:\
-    \ duration of a synchronous blocking call (e.g. synchronous DB query or legacy API call).\n- `threadpool_workers`: size\
-    \ of the external worker threadpool (default 4).\n\nExecution Models:\n1. `\"sync_def\"` (FastAPI Threadpool Offload):\n\
-    \   - FastAPI automatically routes regular `def` endpoints to an external threadpool.\n   - Requests execute concurrently\
-    \ up to `threadpool_workers`:\n     `batches = math.ceil(requests_count / threadpool_workers)`\n     `total_time_ms =\
-    \ batches * blocking_time_ms`\n   - The asyncio event loop remains free: `event_loop_starved = False`.\n2. `\"async_def_blocking\"\
-    ` (Single Event Loop Thread Blocked):\n   - The blocking call executes directly on the single event loop thread.\n   -\
-    \ All requests are completely serialized:\n     `total_time_ms = requests_count * blocking_time_ms`\n   - If `requests_count\
-    \ > 1`, `event_loop_starved = True`.\n\nThroughput Calculation:\n- `throughput_req_per_sec = round(requests_count / (total_time_ms\
-    \ / 1000.0), 2)` (or `0.0` if `total_time_ms == 0`).\n\nReturn a dictionary containing:\n- `\"handler_type\"`: `str`\n\
-    - `\"requests_count\"`: `int`\n- `\"total_time_ms\"`: `int`\n- `\"event_loop_starved\"`: `bool`\n- `\"throughput_req_per_sec\"\
-    `: `float`"
+  clean: |
+    An `async def` route in FastAPI runs in the **event loop**. This is one single thread that handles many requests by switching between them. If the route calls a **blocking** function (one that waits without `await`, such as `time.sleep()`), the event loop can't switch, and all other requests wait. A normal `def` route is different: FastAPI runs it in one of several worker threads.
+
+    Build an **event loop throughput model** that calculates the difference. **Throughput** is the number of requests that are finished in one second.
+    `simulate_handler_throughput(handler_type: str, requests_count: int, blocking_time_ms: int, threadpool_workers: int = 4) -> dict`
+
+    - `handler_type`: `"sync_def"` or `"async_def_blocking"`
+    - `requests_count`: how many requests arrive at the same time
+    - `blocking_time_ms`: how long the blocking call takes, in milliseconds
+    - `threadpool_workers`: how many worker threads there are
+
+    **`"sync_def"`:** the worker threads work at the same time. With 4 threads, 4 requests run together. So the requests are done in groups:
+
+    - `batches = math.ceil(requests_count / threadpool_workers)` (`math.ceil` rounds up)
+    - `total_time_ms = batches * blocking_time_ms`
+    - `event_loop_starved = False`, because the event loop stays free
+
+    **`"async_def_blocking"`:** the requests run one after the other.
+
+    - `total_time_ms = requests_count * blocking_time_ms`
+    - `event_loop_starved` is True if `requests_count > 1`. "Starved" means that other requests had to wait.
+
+    **For both:** `throughput_req_per_sec = round(requests_count / (total_time_ms / 1000.0), 2)`. If `total_time_ms` is 0, it is `0.0`.
+
+    Return a dict with `"handler_type"`, `"requests_count"`, `"total_time_ms"`, `"event_loop_starved"` and `"throughput_req_per_sec"`.
   oa_story: '**Drizz Analytics API — The Async Def Outage**
 
 
@@ -51,11 +57,11 @@ statement:
   - input: handler_type = "async_def_blocking", requests_count = 10, blocking_time_ms = 100, threadpool_workers = 4
     output: '{"handler_type": "async_def_blocking", "requests_count": 10, "total_time_ms": 1000, "event_loop_starved": True,
       "throughput_req_per_sec": 10.0}'
-    explanation: 'Event loop is blocked: 10 requests * 100ms = 1000ms. Throughput is 10 req/s.'
+    explanation: "The requests run one after the other: 10 × 100 ms = 1,000 ms = 1 second. So 10 requests in 1 second."
   - input: handler_type = "sync_def", requests_count = 10, blocking_time_ms = 100, threadpool_workers = 4
     output: '{"handler_type": "sync_def", "requests_count": 10, "total_time_ms": 300, "event_loop_starved": False, "throughput_req_per_sec":
       33.33}'
-    explanation: 'Offloaded to 4 threads: ceil(10/4) = 3 batches * 100ms = 300ms. Throughput is 33.33 req/s.'
+    explanation: "4 threads need `ceil(10 / 4)` = 3 groups. 3 × 100 ms = 300 ms = 0.3 seconds, and 10 / 0.3 = 33.33 requests per second."
   constraints:
   - 0 <= requests_count <= 10000
   - 1 <= blocking_time_ms <= 5000
@@ -193,27 +199,18 @@ drills:
     \ 2) if ms > 0 else 0.0\n"
   hint: Convert ms to seconds and divide reqs.
 hints:
-- If `handler_type == 'sync_def'`, use `math.ceil(requests_count / threadpool_workers) * blocking_time_ms`.
-- If `handler_type == 'async_def_blocking'`, execution is fully serialized (`requests_count * blocking_time_ms`).
-- '| # Pseudocode Blueprint
-
-  | if handler_type == "sync_def":
-
-  |     batches = ceil(reqs / workers)
-
-  |     total_ms = batches * blocking_ms
-
-  |     starved = False
-
-  | else:
-
-  |     total_ms = reqs * blocking_ms
-
-  |     starved = reqs > 1
-
-  | rps = round(reqs / (total_ms / 1000.0), 2)
-
-  | return total_ms, starved, rps'
+  - "For `\"sync_def\"`, calculate the number of groups with `math.ceil`. 10 requests with 4 threads need 3 groups: 4, 4 and 2."
+  - "For `\"async_def_blocking\"`, all requests run one after the other, so multiply. Convert milliseconds to seconds before you calculate the throughput, and avoid a division by 0."
+  - |-
+    ```text
+    if handler_type is "sync_def":
+        total = ceil(requests / workers) * blocking_time
+        starved = False
+    else:
+        total = requests * blocking_time
+        starved = requests > 1
+    throughput = 0.0 if total is 0, else round(requests / (total / 1000), 2)
+    ```
 solution:
   code: "import math\n\nclass Solution:\n    def simulate_handler_throughput(self, handler_type: str, requests_count: int,\
     \ blocking_time_ms: int, threadpool_workers: int = 4) -> dict:\n        if handler_type == \"sync_def\":\n           \
@@ -223,9 +220,13 @@ solution:
     \ > 0 else 0.0\n        return {\n            \"handler_type\": handler_type,\n            \"requests_count\": requests_count,\n\
     \            \"total_time_ms\": total_time_ms,\n            \"event_loop_starved\": starved,\n            \"throughput_req_per_sec\"\
     : rps,\n        }\n"
-  explanation: FastAPI routes regular `def` endpoints to a multi-threaded pool, executing blocking calls in parallel batches
-    across threads. An `async def` endpoint runs directly on the single-threaded event loop; any synchronous blocking call
-    monopolizes the thread and starves all concurrent requests.
+  explanation: |
+    Both cases use the same blocking call. The only difference is how many requests can wait at the same time.
+
+    - In worker threads, 4 requests wait together, so the total time is the number of groups × the time of one call.
+    - In the event loop, only one request can run. The others wait, so the total time is the number of requests × the time of one call.
+
+    For your own code: use `async def` only if everything slow in it is called with `await`. If a library has no `await`, use a normal `def` route.
   time: O(1) arithmetic calculation
   space: O(1) dictionary response
 pitch_script: '**(Clarify)** "We need to model the latency and throughput of synchronous `def` versus blocking `async def`

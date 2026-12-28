@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Attach a validated X-Request-ID and Server-Timing header across every HTTP response path, including 404 lookups and unhandled 500 exceptions."
-  brute_force: "Calling await call_next(request) directly without validating the incoming header or catching handler crashes."
+  problem_it_solves: "Every answer gets a checked request ID and the time that the server needed, also for status 404 and after a crash."
+  brute_force: "Call the route with call_next(request), and set the headers afterwards. If the route crashes, these lines never run, so the headers are missing exactly when you need them."
   brute_force_complexity: "Drops correlation headers on 500 crashes and echoes unsafe caller strings."
-  key_insight: "Validate incoming X-Request-ID with VALID_ID_RE (minting uuid4().hex when absent or invalid), wrap call_next in try/except returning JSONResponse(500), and set X-Request-ID and Server-Timing on exit."
+  key_insight: "First take the incoming ID if VALID_ID_RE matches it, or create a new one with uuid4().hex. Then call the route inside try/except, and turn a crash into an answer with status 500. At the end, set X-Request-ID and Server-Timing. So every way through the code ends at the same two lines."
   real_world: "Logistics APIs correlating requests across tracking webhooks, carrier gateways, and error logs."
 statement:
-  clean: |-
-    A logistics shipment service (illustrative) exposes tracking, missing-item, and failure-simulation routes. Fill in the `core` slot to add request-tracing and timing behaviour across the app so every reply carries a safe request id and backend timing metric, even when a handler crashes.
+  clean: |
+    A shipping company has an API for parcels (an invented example). When something goes wrong, the team wants to find all log lines of one request. So each request needs a request ID, a unique value that is also sent back to the client. Write a middleware in the `core` slot. It sets the ID and the duration on every answer, even when a handler crashes (a handler is the function of a route).
   oa_story: |-
     Illustrative scenario: a logistics tracking API dropped correlation headers whenever an endpoint raised an unexpected runtime error, making production 500 incidents impossible to trace.
   trigger_keywords:
@@ -20,14 +20,14 @@ statement:
   examples:
   - input: 'GET /shipments/SHP-1 with X-Request-ID: req-abc-123'
     output: '200 OK with X-Request-ID: req-abc-123 and Server-Timing: app;dur=...'
-    explanation: Valid incoming request ids matching 4..64 safe characters are preserved.
+    explanation: "The ID `req-abc-123` has between 4 and 64 allowed characters, so it is valid and is sent back."
   - input: 'GET /shipments/boom with X-Request-ID: trace-500'
     output: '500 Internal Server Error with X-Request-ID: trace-500'
-    explanation: Unhandled exceptions still preserve X-Request-ID on the response.
+    explanation: "The route crashes, but the answer still contains the ID. So the team can find this request in the logs."
   constraints:
-  - "A valid incoming X-Request-ID (matching VALID_ID_RE) is echoed back unchanged; missing or invalid values are replaced with a fresh 32-char hex id"
-  - "Every response—including 200, 404, and unhandled 500 crashes—carries X-Request-ID"
-  - "Every response includes a Server-Timing header formatted as app;dur=<duration>"
+  - "If the client sends a valid X-Request-ID (VALID_ID_RE matches it), send the same ID back. If it is missing or not valid, create a new ID of 32 hexadecimal characters"
+  - "Every answer contains X-Request-ID, also with status 404 and with status 500 after a crash"
+  - "Every answer contains the header Server-Timing in the form app;dur=<duration>"
 constraint_quiz:
   prompt: Why must request-id middleware catch exceptions around `await call_next(request)`?
   options:
@@ -77,9 +77,9 @@ starter_code: |
           raise HTTPException(404, detail="shipment not found")
       return {"id": sid, "state": state}
 hints:
-- "Think about what happens to lines written *after* `call_next` when a route like `/shipments/boom` raises `RuntimeError`."
-- "Read the Middleware and Server-Timing entries in the Docs tab."
-- "Use `@app.middleware('http')`, validate `X-Request-ID` with `VALID_ID_RE` (falling back to `uuid.uuid4().hex`), wrap `await call_next(request)` in `try/except Exception` returning `JSONResponse(status_code=500)`, and set both headers before returning."
+  - "The route /shipments/boom raises a RuntimeError. What happens to the lines that you wrote after call_next?"
+  - "Read about Middleware and Server-Timing in the Docs tab."
+  - "Use @app.middleware('http'). Check X-Request-ID with VALID_ID_RE and use uuid.uuid4().hex if it doesn't fit. Put await call_next(request) into try, and return JSONResponse(status_code=500) data in except. Set both headers at the end."
 solution:
   code: |
     import re
@@ -124,7 +124,8 @@ solution:
         if state is None:
             raise HTTPException(404, detail="shipment not found")
         return {"id": sid, "state": state}
-  explanation: "Checking `VALID_ID_RE` safely preserves valid caller trace ids, `try/except Exception` around `await call_next(request)` turns unhandled errors into a `500` `JSONResponse`, and both `X-Request-ID` and `Server-Timing` attach on every exit path."
+  explanation: |
+    `VALID_ID_RE` decides if the ID of the client can be used. If not, the code creates a new one, so nobody can write strange text into your logs. `try/except` around `await call_next(request)` turns a crash into an answer with status `500`. After that, the code sets `X-Request-ID` and `Server-Timing`, so every answer gets them.
   time: O(1)
   space: O(1)
 pitch_script: "I added HTTP middleware that validates incoming `X-Request-ID` headers against `VALID_ID_RE` or mints a new UUID hex id, wraps `call_next` in `try/except` so unhandled crashes become a `500` `JSONResponse` without skipping exit logic, and attaches `X-Request-ID` and `Server-Timing` before returning."

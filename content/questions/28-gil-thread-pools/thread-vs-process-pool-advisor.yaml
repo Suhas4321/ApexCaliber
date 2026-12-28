@@ -4,31 +4,43 @@ citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: When should a Python backend use `ThreadPoolExecutor` versus `ProcessPoolExecutor`? In CPython, the Global
-    Interpreter Lock (GIL) prevents multiple threads from executing Python bytecode in parallel. For CPU-bound tasks, multithreading
-    performs *slower* than single-threaded execution due to GIL lock thrashing! However, I/O-bound tasks release the GIL during
-    network/disk wait. Process pools bypass the GIL across physical cores at the cost of IPC serialization overhead.
-  brute_force: Throwing ThreadPoolExecutor at heavy image processing or cryptography tasks, causing CPU execution to serialize
-    under the GIL.
+  problem_it_solves: |-
+    Python has two kinds of **pools** (a fixed group of workers that take tasks one after another). `ThreadPoolExecutor` uses threads, and `ProcessPoolExecutor` uses processes.
+
+    Threads can't calculate at the same time, because of the GIL (only one thread at a time runs Python code). Processes can, but sending data to them and back costs time. So which pool is faster for a certain list of tasks?
+  brute_force: "Always use `ThreadPoolExecutor`. For tasks that calculate, this is slow, because they run one after another."
   brute_force_complexity: O(N) CPU tasks running 100% serialized under GIL contention.
-  key_insight: Calculate the CPU workload ratio. If CPU tasks dominate and process parallel execution beats threadpool serialization
-    (accounting for IPC overhead), recommend ProcessPoolExecutor.
+  key_insight: |-
+    Estimate the time for both pools and choose the smaller one. Processes divide the calculations between the cores, but each task costs 5 ms extra for sending its data.
+
+    Example: two calculations of 400 ms and one wait of 50 ms, with 4 cores. Threads need 400 + 400 + 50 = 850 ms. Processes need 400 + 50 + 3 × 5 = 465 ms. So processes are faster.
   real_world: FastAPI background worker pool sizing, ML batch prediction dispatchers, and web scraping pipelines.
 statement:
-  clean: "Implement a workload pool optimizer to recommend ThreadPoolExecutor vs ProcessPoolExecutor:\n`recommend_pool_strategy(tasks:\
-    \ list[dict], cpu_cores: int) -> dict`.\n\nEach task has `{\"name\": str, \"type\": \"CPU\" | \"IO\", \"duration_ms\"\
-    : int}`.\n\nWorkload Execution Model:\n1. `total_cpu_ms = sum(t[\"duration_ms\"] for t in tasks if t[\"type\"] == \"CPU\"\
-    )`.\n2. `total_io_ms = sum(t[\"duration_ms\"] for t in tasks if t[\"type\"] == \"IO\")`.\n3. `max_io_ms = max((t[\"duration_ms\"\
-    ] for t in tasks if t[\"type\"] == \"IO\"), default=0)`.\n4. `max_cpu_ms = max((t[\"duration_ms\"] for t in tasks if t[\"\
-    type\"] == \"CPU\"), default=0)`.\n5. `cpu_ratio = round(total_cpu_ms / (total_cpu_ms + total_io_ms), 2)` if tasks else\
-    \ `0.0`.\n\nPerformance Estimates:\n- `ThreadPoolExecutor`:\n  - Due to the GIL, all CPU tasks execute serially: `total_cpu_ms`.\n\
-    \  - IO tasks execute concurrently: `max_io_ms`.\n  - `thread_pool_time = total_cpu_ms + max_io_ms`.\n- `ProcessPoolExecutor`:\n\
-    \  - CPU tasks run in parallel across `cpu_cores`: `max(math.ceil(total_cpu_ms / cpu_cores), max_cpu_ms)`.\n  - IO tasks\
-    \ overlap: `max_io_ms`.\n  - Inter-Process Communication (IPC) serialization penalty: `len(tasks) * 5` ms.\n  - `process_pool_time\
-    \ = max(math.ceil(total_cpu_ms / cpu_cores), max_cpu_ms) + max_io_ms + (len(tasks) * 5)`.\n\nDecision:\n- If `process_pool_time\
-    \ < thread_pool_time`: recommend `\"ProcessPoolExecutor\"` with `gil_bottleneck_detected = True`.\n- Otherwise: recommend\
-    \ `\"ThreadPoolExecutor\"` with `gil_bottleneck_detected = False`.\n\nReturn a dictionary containing:\n- `\"recommended_pool\"\
-    `: `str`\n- `\"estimated_time_ms\"`: `int`\n- `\"gil_bottleneck_detected\"`: `bool`\n- `\"cpu_ratio\"`: `float`"
+  clean: |
+    Write a workload pool optimizer: a function that estimates which kind of pool is faster for a list of tasks. Its name is `recommend_pool_strategy(tasks, cpu_cores)`.
+
+    Each task is a dictionary such as `{"name": "t1", "type": "CPU", "duration_ms": 400}`. The type is `"CPU"` (it calculates) or `"IO"` (it waits).
+
+    First calculate these numbers from the durations. If there is no task of a type, its numbers are 0:
+
+    - `total_cpu_ms` and `total_io_ms`: the sum for each type.
+    - `max_cpu_ms` and `max_io_ms`: the longest task of each type.
+
+    **Time with threads.** The calculations run one after another because of the GIL, and all waiting tasks wait at the same time:
+
+    - `thread_pool_time = total_cpu_ms + max_io_ms`
+
+    **Time with processes.** The calculations are divided between the cores, but this part can't be shorter than the longest calculation. Each task costs 5 ms extra for sending its data:
+
+    - `cpu_part = max(math.ceil(total_cpu_ms / cpu_cores), max_cpu_ms)`
+    - `process_pool_time = cpu_part + max_io_ms + len(tasks) * 5`
+
+    Return a dictionary with four values:
+
+    - `recommended_pool`: `"ProcessPoolExecutor"` if `process_pool_time` is smaller than `thread_pool_time`. If not, `"ThreadPoolExecutor"`, also when they are equal.
+    - `estimated_time_ms`: the time of the recommended pool.
+    - `gil_bottleneck_detected`: `True` for processes and `False` for threads.
+    - `cpu_ratio`: `total_cpu_ms / (total_cpu_ms + total_io_ms)`, rounded to 2 decimal places. If the sum is 0, it is `0.0`.
   oa_story: '**BlinkFast OCR Document Extraction — Pool Bottleneck**
 
 
@@ -47,15 +59,15 @@ statement:
       {"name": "t3", "type": "IO", "duration_ms": 50}], cpu_cores = 4'
     output: '{"recommended_pool": "ProcessPoolExecutor", "estimated_time_ms": 465, "gil_bottleneck_detected": True, "cpu_ratio":
       0.94}'
-    explanation: CPU tasks take 800ms under ThreadPool GIL. ProcessPool completes in 400 + 50 + 15 = 465ms.
+    explanation: "Threads: 400 + 400 + 50 = 850 ms. Processes: the calculations need max(800 / 4, 400) = 400 ms. With 50 ms of waiting and 3 × 5 = 15 ms extra, this is 465 ms. So processes are faster. cpu_ratio = 800 / 850 = 0.94."
   - input: 'tasks = [{"name": "t1", "type": "IO", "duration_ms": 200}, {"name": "t2", "type": "IO", "duration_ms": 300}],
       cpu_cores = 4'
     output: '{"recommended_pool": "ThreadPoolExecutor", "estimated_time_ms": 300, "gil_bottleneck_detected": False, "cpu_ratio":
       0.0}'
-    explanation: Pure IO workload has zero GIL contention; ThreadPool avoids process IPC overhead.
+    explanation: "There are no calculations. Threads: 0 + 300 = 300 ms. Processes: 0 + 300 + 2 × 5 = 310 ms. So threads are faster."
   constraints:
-  - 0 <= len(tasks) <= 1000
-  - 1 <= cpu_cores <= 64
+  - "0 <= len(tasks) <= 1000"
+  - "1 <= cpu_cores <= 64"
 constraint_quiz:
   prompt: Why does multi-threaded CPU-bound code in CPython fail to utilize multiple CPU cores?
   options:
@@ -196,17 +208,9 @@ drills:
     \ / total_ms, 2) if total_ms > 0 else 0.0\n"
   hint: Divide cpu_ms by total_ms and round to 2 decimals.
 hints:
-- Sum CPU task durations and find maximum IO duration.
-- Compare `thread_pool_time` (GIL serializes CPU) against `process_pool_time` (parallel CPU plus IPC penalty).
-- '| # Pseudocode Blueprint
-
-  | thread_time = total_cpu_ms + max_io_ms
-
-  | proc_time = max(ceil(total_cpu_ms / cores), max_cpu_ms) + max_io_ms + (len(tasks) * 5)
-
-  | if proc_time < thread_time: recommend ProcessPoolExecutor, gil = True
-
-  | else: recommend ThreadPoolExecutor, gil = False'
+  - "Make two lists: one with the CPU tasks and one with the IO tasks. For the longest task, use `max(..., default=0)`, because a list can be empty."
+  - "Calculate both times with the formulas. Example with 3 tasks: the extra time for processes is 3 × 5 = 15 ms."
+  - "Compare with `<`. If both times are equal, the answer is `ThreadPoolExecutor`. For `cpu_ratio`, first check that the sum isn't 0, because you can't divide by 0."
 solution:
   code: "import math\n\nclass Solution:\n    def recommend_pool_strategy(self, tasks: list[dict], cpu_cores: int) -> dict:\n\
     \        cpu_tasks = [t for t in tasks if t.get(\"type\") == \"CPU\"]\n        io_tasks = [t for t in tasks if t.get(\"\
@@ -221,9 +225,12 @@ solution:
     \  gil_bottleneck = False\n\n        return {\n            \"recommended_pool\": recommended,\n            \"estimated_time_ms\"\
     : est_time,\n            \"gil_bottleneck_detected\": gil_bottleneck,\n            \"cpu_ratio\": cpu_ratio,\n       \
     \ }\n"
-  explanation: For CPU-bound tasks, the Python GIL forces ThreadPoolExecutor to run serially. ProcessPoolExecutor bypasses
-    the GIL across available CPU cores, outperforming threads whenever the parallel speedup outweighs the IPC serialization
-    penalty.
+  explanation: |
+    Go through the tasks once to get the sums and the longest tasks. Then calculate both times and compare them.
+
+    Why `max(math.ceil(total_cpu_ms / cpu_cores), max_cpu_ms)`? In the first example, 800 ms on 4 cores would be 200 ms. But one task alone needs 400 ms, and a task can't be divided between cores. So this part needs at least 400 ms.
+
+    For short calculations, threads can be faster, because processes cost 5 ms extra per task. The 5 ms are a simple assumption for this exercise. In a real program, you have to measure the time.
   time: O(N) where N is the number of tasks
   space: O(N) for partitioned task lists
 pitch_script: '**(Clarify)** "We need to analyze a list of CPU and IO tasks to recommend whether ThreadPoolExecutor or ProcessPoolExecutor

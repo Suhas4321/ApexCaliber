@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Eliminate ORM N+1 queries when listing doctors and their appointments by eager-loading relationships under a strict max_queries budget."
-  brute_force: "Querying select(Doctor) and accessing d.appointments inside a loop without eager loading."
+  problem_it_solves: "Load a list and its related rows with two queries, and not with one more query for each entry. This error is called the N+1 problem."
+  brute_force: "Load all doctors, and read d.appointments in a loop. For each doctor, SQLAlchemy then sends another query: 1 + 5 = 6."
   brute_force_complexity: "Sends 1 + N queries (6 queries for 5 doctors) instead of constant 2 queries."
-  key_insight: "Attach .options(selectinload(Doctor.appointments)) to select(Doctor) so SQLAlchemy fetches all doctors and appointments in 2 queries."
+  key_insight: "Add .options(selectinload(Doctor.appointments)) to select(Doctor). SQLAlchemy then loads all doctors with the first query and all of their appointments with a second one."
   real_world: "Healthcare clinic directory endpoints listing doctors with their upcoming appointment counts and slots."
 statement:
-  clean: |-
-    A healthcare clinic service (illustrative) seeds 5 doctors and 8 appointments in SQLite (`Doctor` and `Appointment` models). Fill in the `core` slot to implement `GET /doctors` returning each doctor's id, name, and sorted appointment slots while staying within a tight database query budget (`max_queries`).
+  clean: |
+    A clinic has 5 doctors and 8 appointments in SQLite (an invented example, with the models `Doctor` and `Appointment`). In the `core` slot, write `GET /doctors`. It returns the ID, the name and the sorted times of each doctor. There is a query budget: the route may use at most `max_queries` SQL queries, and one query per doctor is too many. Also write `GET /doctors/{doctor_id}`.
   oa_story: |-
     Illustrative scenario: a clinic schedule page loaded doctors first and read each doctor's appointments in a Python loop, multiplying SQL round trips as the clinic onboarded more physicians.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /doctors'
     output: '200 OK [{"id": 1, "name": "Dr. Asha", "slots": ["09:00", "10:00"]}, ...]'
-    explanation: Eager loading fetches all 5 doctors and 8 appointments in 2 total SQL queries (within max_queries=3).
+    explanation: "The route needs 2 queries: one for the 5 doctors, and one for the 8 appointments. 3 are allowed."
   constraints:
-  - "GET /doctors returns all 5 doctors ordered by id, each with id, name, and slots sorted chronologically"
-  - "The entire GET /doctors request uses at most 3 SQL queries total regardless of having 5 doctors"
-  - "GET /doctors/{doctor_id} returns 200 for an existing doctor or 404 when missing"
+  - "GET /doctors returns all 5 doctors, sorted by ID. Each one has id, name and slots, and the slots are sorted by time"
+  - "The whole request GET /doctors uses at most 3 SQL queries"
+  - "GET /doctors/{doctor_id} returns 200 for an existing doctor and 404 for a missing one"
 constraint_quiz:
   prompt: Why does `s.scalars(select(Doctor)).all()` followed by `[len(d.appointments) for d in doctors]` exceed `max_queries=3` when 5 doctors exist?
   options:
@@ -77,9 +77,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about why reading `d.appointments` after `select(Doctor)` fires a separate SQL query for every doctor in the list."
-- "Attach an eager-loading option from `sqlalchemy.orm` to your `select(Doctor)` statement; check the Docs tab on Relationship Loading Techniques."
-- "Run `stmt = select(Doctor).options(selectinload(Doctor.appointments)).order_by(Doctor.id)` inside `with labdb.SessionLocal() as s:` for `GET /doctors`, and use `select(Doctor).options(selectinload(Doctor.appointments)).where(Doctor.id == doctor_id)` for `GET /doctors/{doctor_id}` (raising `HTTPException(404)` when `None`)."
+  - "After select(Doctor), your code reads d.appointments for each doctor. How many queries does this cause?"
+  - "SQLAlchemy can load the related rows together with the doctors. Read about Relationship Loading Techniques in the Docs tab."
+  - "Use select(Doctor).options(selectinload(Doctor.appointments)).order_by(Doctor.id) inside with labdb.SessionLocal() as s. For one doctor, use the same options with .where(Doctor.id == doctor_id), and raise HTTPException(404) if the result is None."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -131,7 +131,8 @@ solution:
                 raise HTTPException(404, detail="doctor not found")
             return _serialize(doc)
     # TODO-END core
-  explanation: "Attaching `selectinload(Doctor.appointments)` loads all doctors and all their appointments in 2 queries (`<= max_queries=3`) instead of `1 + 5 = 6` lazy queries."
+  explanation: |
+    `selectinload` first loads the doctors. Then it loads the appointments of all these doctors with one more query. So there are always 2 queries, for 5 doctors or for 500. Without it, there are 1 + 5 = 6 queries, and the number grows with the list.
   time: O(N)
   space: O(N)
 pitch_script: "I attached `.options(selectinload(Doctor.appointments))` to `select(Doctor)` so listing all 5 doctors and their appointments runs in 2 queries (1 parent query plus 1 `WHERE doctor_id IN (...)` query) instead of 6 lazy N+1 queries."

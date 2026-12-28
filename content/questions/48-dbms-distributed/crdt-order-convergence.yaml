@@ -4,32 +4,35 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Verify and enforce state convergence when multiple out-of-order and duplicated multi-leader snapshots
-    arrive across unstable networks.
-  brute_force: >-
-    Replacing local state directly with the last snapshot in the list, or summing per-node counters across replays.
+  problem_it_solves: "Several devices change the same data without a connection and later send their states to each other. These messages can arrive in a different order or twice. At the end, all devices must still show the same data."
+  brute_force: "Always take the last state that has arrived, or add up all counters. Then the result depends on the order, and a message that arrives twice is counted twice."
   brute_force_complexity: "O(N) bug: arrival order changes final results and duplicate deliveries double-count."
-  key_insight: >-
-    Compose commutative, associative, and idempotent state joins across all incoming snapshots so any order
-    or duplication yields identical `"tags"`, `"counts"`, `"total"`, and `"latest_val"`.
+  key_insight: |-
+    For each kind of data, use a rule that gives the same result in every order and also with repeated messages:
+
+    - **Tags:** put all of them into one set.
+    - **Counters:** for each server, keep the larger number.
+    - **One value:** the one with the latest time wins. If the times are equal, the name of the server decides.
+
+    Data with such rules is called a **CRDT**.
   real_world: >-
     Local-first mobile notes, edge IoT state replication, and CRDT gossip synchronization protocols.
 statement:
   clean: |
-    Implement a state-convergence accumulator:
-    `converge_states(snapshots: list[dict]) -> dict`.
+    Combine several states of the same data into one. Write `converge_states(snapshots)`. Each entry in the list `snapshots` contains:
 
-    Each entry in `snapshots` represents a replica state containing:
-    - `"tags"`: list of string tags present on that replica
-    - `"counts"`: dictionary mapping writer node IDs to cumulative integer counts
-    - `"latest"`: `{"val": str, "ts": int, "writer": str}` tracking a scalar status
+    - `tags`: a list of texts.
+    - `counts`: a dictionary with a number for each server, such as `{"n1": 4, "n2": 1}`. Each server counts only its own events, and its number only gets larger.
+    - `latest`: `{"val": ..., "ts": ..., "writer": ...}`, so a value, its time and the name of the server.
 
-    Merge every snapshot into one converged dictionary:
-    - `"tags"`: sorted list of all unique tags across all snapshots
-    - `"counts"`: merged dictionary keeping each node's non-lossy cumulative count without double-counting duplicate snapshots
-    - `"total"`: integer sum of all merged counts
-    - `"latest_val"`: `"val"` chosen deterministically by largest `(ts, writer)` (or `""` if `snapshots` is empty)
+    Return a dictionary with:
+
+    - `tags`: all different tags, sorted.
+    - `counts`: for each server, the largest number in all entries.
+    - `total`: the sum of these numbers.
+    - `latest_val`: the `val` with the largest `ts`. If two times are equal, the larger name in `writer` wins.
+
+    The result must be the same if the entries are in a different order or if one appears twice. For an empty list, return `{"tags": [], "counts": {}, "total": 0, "latest_val": ""}`.
   oa_story: |
     Illustrative local-first sync failure: two laptops received the same three offline edits in opposite orders
     and ended up displaying different tag lists and inflated view totals.
@@ -39,10 +42,10 @@ statement:
   examples:
     - input: 'snapshots=[{"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}, {"tags": ["c", "x"], "counts": {"n1": 2, "n2": 5}, "latest": {"val": "live", "ts": 15, "writer": "n2"}}]'
       output: '{"tags": ["b", "c", "x"], "counts": {"n1": 4, "n2": 5}, "total": 9, "latest_val": "live"}'
-      explanation: Union combines all tags, element-wise max stabilizes counts at 9, and ts 15 wins status.
+      explanation: "Tags: b, c and x. For n1, the larger number is 4, and for n2 it is 5, so the total is 4 + 5 = 9. The time 15 is later than 10, so the value is live."
   constraints:
-    - "Permuting or duplicating entries in snapshots must return the exact same result"
-    - "Empty snapshots input returns {'tags': [], 'counts': {}, 'total': 0, 'latest_val': ''}"
+  - "A different order or repeated entries must give the same result"
+  - "For an empty list, return {'tags': [], 'counts': {}, 'total': 0, 'latest_val': ''}"
 constraint_quiz:
   prompt: What fails if `converge_states` picks the scalar `"latest_val"` from `snapshots[-1]` instead of comparing `(ts, writer)`?
   options:
@@ -70,9 +73,9 @@ starter_code: |
           #       state holding tags, counts, total, and deterministic latest_val.
           pass
 hints:
-  - "Test feeding the exact same two or three snapshots in forward order, reversed order, and with duplicate entries repeated."
-  - "Combine tags via set union, accumulate per-node counts without addition across snapshots, and track the single best status entry across the whole batch."
-  - "Accumulate `tags_set.update(s['tags'])`, `counts[k] = max(counts.get(k, 0), v)`, and track `best_key = (ts, writer)` to pick `latest_val` cleanly."
+  - "What happens with your result if the same entry comes twice? If you add numbers, it changes."
+  - "Use a set for the tags. For each server, keep the larger number with `max`. For the value, remember the best pair of time and name."
+  - "`counts[k] = max(counts.get(k, 0), v)`. For the value, compare `(lat[\"ts\"], lat[\"writer\"])` with the best pair until now. Python compares the time first, and the name only if the times are equal."
 solution:
   code: |
     class Solution:
@@ -98,9 +101,14 @@ solution:
                 "total": sum(counts.values()),
                 "latest_val": latest_val,
             }
-  explanation: >-
-    Folding tags by union, counts by element-wise `max`, and scalar state by `(ts, writer)` yields an
-    associative, commutative, and idempotent join that converges cleanly under any delivery order.
+  explanation: |
+    The program goes through all entries once and combines three things:
+
+    - **Tags:** `tags.update(...)` adds them to a set, which keeps each one only once.
+    - **Counters:** for n1, the numbers are 4 and 2. The larger one, 4, is newer, because a counter only gets larger. If you added them, you would count some events twice.
+    - **Value:** the pairs are (10, "n1") and (15, "n2"). The second one is larger, so "live" wins.
+
+    A set and `max` don't depend on the order, and a repeated entry changes nothing.
   time: O(S * K + T log T)
   space: O(T + N)
 tests:

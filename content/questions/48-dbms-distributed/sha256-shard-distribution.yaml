@@ -4,29 +4,33 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Route keys deterministically across shards using SHA-256 (`hashlib.sha256`, never process-salted Python
-    `hash()`) and report per-shard counts plus `min_load` and `max_load` to spot skew.
-  brute_force: >-
-    Using Python's built-in `hash(k) % num_shards` or mapping every sequential ID onto one range bucket.
+  problem_it_solves: "The rows of a database are divided between several servers (**shards**). A function must decide for each key which server it belongs to. It must always give the same answer and divide the keys as evenly as possible."
+  brute_force: "Use the Python function `hash(key) % num_shards`. For texts, Python uses a new random start value in each run. So after a restart, the same key belongs to a different server, and the data isn't found anymore."
   brute_force_complexity: "O(N) bug: built-in hash() changes every Python run and breaks consistent cross-process routing."
-  key_insight: >-
-    Compute `int(hashlib.sha256(k.encode('utf-8')).hexdigest(), 16) % num_shards` to distribute sequential keys
-    evenly and identically across every worker process.
+  key_insight: |-
+    **SHA-256** always calculates the same number for the same text, in every program and on every computer. The remainder of the division by the number of servers is the number of the server.
+
+    Keys that are nearly the same, such as ord-1001 and ord-1002, get completely different numbers. So they don't all go to one server.
   real_world: >-
     Distributed SQL routers, stateless cache partitioning clients, and Kafka/Redis partitioners.
 statement:
   clean: |
-    Implement a deterministic shard load measurer:
-    `route_and_measure(keys: list[str], num_shards: int) -> dict`.
+    Divide keys between servers and count how many keys each one gets. Write `route_and_measure(keys, num_shards)`.
 
-    Map every string in `keys` deterministically onto a shard in `0 .. num_shards - 1` using SHA-256 modulo `num_shards`
-    (never Python's built-in `hash()`, which randomizes per process).
+    For each key:
 
-    Return a dictionary containing:
-    - `"counts"`: list of length `num_shards` with the integer count of keys mapped to each shard index
-    - `"min_load"`: smallest shard count (or `0` if `keys` is empty)
-    - `"max_load"`: largest shard count (or `0` if `keys` is empty)
+    - Calculate its SHA-256 value and change it into a whole number: `int(hashlib.sha256(key.encode("utf-8")).hexdigest(), 16)`.
+    - The remainder of the division by `num_shards` is the number of the server, from 0 to `num_shards - 1`.
+
+    Don't use the Python function `hash()`, because it gives other values for texts in each run.
+
+    Return a dictionary with:
+
+    - `counts`: a list with the number of keys for each server.
+    - `min_load`: the smallest number in this list.
+    - `max_load`: the largest number in this list.
+
+    Without any keys, all numbers are 0.
   oa_story: |
     Illustrative sharding outage: sequential order IDs jammed one range shard, and a quick patch using Python's
     built-in `hash()` routed identical keys differently on each restarted web worker.
@@ -36,11 +40,11 @@ statement:
   examples:
     - input: 'keys=["ord-1001", ..., "ord-1020"] (20 sequential keys), num_shards=4'
       output: '{"counts": [4, 6, 3, 7], "min_load": 3, "max_load": 7}'
-      explanation: Sequential keys spread across all 4 shards cleanly instead of piling onto one hot shard.
+      explanation: "The 20 keys are nearly the same, but they are divided between all four servers: 4 + 6 + 3 + 7 = 20."
   constraints:
-    - "Use deterministic UTF-8 SHA-256 big-endian integer modulo num_shards"
-    - "Never use Python built-in hash()"
-    - "num_shards >= 1; empty keys list produces zero counts for every shard"
+  - "Use SHA-256 of the text in UTF-8, as a whole number, % num_shards"
+  - "Never use the Python function hash()"
+  - "num_shards >= 1. For an empty list, every number is 0"
 constraint_quiz:
   prompt: Why must a multi-worker API router never use Python's built-in `hash(key) % num_shards`?
   options:
@@ -72,9 +76,9 @@ starter_code: |
           #       return per-shard counts alongside min_load and max_load.
           pass
 hints:
-  - "Test sequential keys (`ord-1001..ord-1020`) across `4` and `5` shards, plus an empty key list."
-  - "Turn each UTF-8 key string into its SHA-256 hexadecimal digest, convert that big-endian integer modulo shard count, tally each bucket, and handle empty input cleanly."
-  - "Initialize `counts = [0] * num_shards`; for `k` in `keys`, compute `idx = int(hashlib.sha256(k.encode('utf-8')).hexdigest(), 16) % num_shards`, increment `counts[idx]`, and return `min(counts)` / `max(counts)`."
+  - "Start with a list of zeros, one for each server: `counts = [0] * num_shards`."
+  - "For each key, calculate the whole number of its SHA-256 value and then the remainder with `% num_shards`."
+  - "`counts[int(hashlib.sha256(key.encode(\"utf-8\")).hexdigest(), 16) % num_shards] += 1`. At the end, use `min(counts)` and `max(counts)`."
 solution:
   code: |
     import hashlib
@@ -92,9 +96,12 @@ solution:
                 "min_load": min(counts) if keys else 0,
                 "max_load": max(counts) if keys else 0,
             }
-  explanation: >-
-    Converting each key's UTF-8 SHA-256 hex digest into an integer before applying `% num_shards` yields identical,
-    balanced shard assignments across every server and process restart.
+  explanation: |
+    `hexdigest()` returns the SHA-256 value as a text with 64 characters. `int(..., 16)` changes it into a whole number, because the text is a number in the hexadecimal system (base 16).
+
+    With 4 servers, the remainder is 0, 1, 2 or 3. For the 20 keys in the example, the result is 4, 6, 3 and 7. With so few keys, the numbers are still a little different. The more keys there are, the more even they become.
+
+    SHA-256 has no random start value. So every program finds the same server for the same key, also after a restart.
   time: O(K + N)
   space: O(N)
 tests:

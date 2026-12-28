@@ -4,37 +4,37 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Distinguish the three replication-lag anomalies from an execution trace: missing your own recent write
-    (read-your-writes), observing older positions after newer ones (monotonic reads), and observing replies
-    whose causal predecessor has not arrived yet (consistent prefix).
-  brute_force: >-
-    Treating every stale replica observation as identical or returning "ok" whenever the primary received writes.
+  problem_it_solves: "The copies of a database (**replicas**) are often a little behind. Users then see strange things: their own comment is missing, a new comment disappears again, or an answer appears before the question. Each of these problems has a name and its own solution."
+  brute_force: "Treat every old value as the same problem. Then you don't know which solution helps."
   brute_force_complexity: O(1) guess, misdiagnosing causal and ordering bugs in distributed read tiers.
-  key_insight: >-
-    Inspect events sequentially per actor: track whether an author's read lags behind their commit token,
-    whether a single actor's seen position drops below their own prior maximum, or whether a causal parent
-    was missed at read time.
+  key_insight: |-
+    Check each read for three questions:
+
+    - Does the answer exist, but the question is missing? **consistent-prefix**
+    - Does the writer not see their own change? **read-your-writes**
+    - Does the same user see an older state than before? **monotonic-reads**
+
+    For the last question, remember for each user the highest position that they have seen.
   real_world: >-
     Diagnosing multi-region read-replica bugs in social feeds, comment threads, and profile settings pages.
 statement:
   clean: |
-    Implement a replication-lag anomaly detector:
-    `classify_lag_anomaly(writer_id: str, writer_commit_pos: int, events: list[dict]) -> str`.
+    You have a list of reads and must find the first problem that was caused by a replica that is behind. Write `classify_lag_anomaly(writer_id, writer_commit_pos, events)`.
 
-    You are given:
-    - `writer_id`: the actor who just committed a write at `writer_commit_pos`
-    - `writer_commit_pos`: positive integer WAL position of that confirmed write
-    - `events`: a chronological list of read observations, where each dict contains:
-      - `"actor"`: string identifier of the reader
-      - `"seen_pos"`: non-negative integer WAL position observed by this read
-      - `"causal_parent_seen"` (optional bool, default `True`): `False` when a reply is visible while its preceding parent message is missing
+    - `writer_id`: the user who has just saved a change.
+    - `writer_commit_pos`: the position of this change in the log of the database.
+    - `events`: the reads in their order. Each one contains:
+      - `actor`: the user who reads.
+      - `seen_pos`: up to which position the replica had the data.
+      - `causal_parent_seen`: `False` if the user sees an answer but not the question. If it is missing, use `True`.
 
-    Scan `events` in order and return the name of the **first** anomaly violated:
-    - `"read-your-writes"` if `writer_id` reads a position strictly older than `writer_commit_pos`
-    - `"monotonic-reads"` if any actor observes a `seen_pos` strictly smaller than an earlier `seen_pos` seen by that same actor
-    - `"consistent-prefix"` if `causal_parent_seen` is `False`
-    - `"ok"` if no read violates any guarantee
+    Go through the reads in their order. Check each one for these problems, in this order, and return the name of the first one that you find:
+
+    - `"consistent-prefix"`: `causal_parent_seen` is `False`.
+    - `"read-your-writes"`: the user is `writer_id`, and `seen_pos` is smaller than `writer_commit_pos`.
+    - `"monotonic-reads"`: the same user has seen a larger `seen_pos` before.
+
+    If there is no problem, return `"ok"`.
   oa_story: |
     Illustrative diagnostic trace: customers reported three unrelated bugs on your replicated database, namely vanishing own edits, comments flickering on refresh, and answers displaying before questions.
 
@@ -43,14 +43,14 @@ statement:
   examples:
     - input: 'writer_id="alice", writer_commit_pos=105, events=[{"actor": "alice", "seen_pos": 98}]'
       output: '"read-your-writes"'
-      explanation: Alice committed at 105 and immediately read 98, failing to observe her own write.
+      explanation: "Alice has saved her change at position 105, but the replica has the data only up to 98. So she doesn't see her own change."
     - input: 'writer_id="alice", writer_commit_pos=105, events=[{"actor": "bob", "seen_pos": 120}, {"actor": "bob", "seen_pos": 112}]'
       output: '"monotonic-reads"'
-      explanation: Bob did not write, yet his second read jumped backward from position 120 to 112.
+      explanation: "Bob first sees the state 120 and then the older state 112. For him, some data disappears again."
   constraints:
-    - "Return one of: 'read-your-writes', 'monotonic-reads', 'consistent-prefix', 'ok'"
-    - "Track read history independently per actor so one user reading behind another user is not flagged"
-    - "Default causal_parent_seen to True when omitted from an event dict"
+  - "Return 'read-your-writes', 'monotonic-reads', 'consistent-prefix' or 'ok'"
+  - "Compare positions only for the same user. It is no problem if one user sees less than another one"
+  - "If causal_parent_seen is missing, use True"
 constraint_quiz:
   prompt: "Why does `events = [{'actor': 'alice', 'seen_pos': 120}, {'actor': 'bob', 'seen_pos': 95}]` (with `writer_id='carol', writer_commit_pos=105`) return `'ok'`?"
   options:
@@ -80,9 +80,9 @@ starter_code: |
           #       "monotonic-reads", "consistent-prefix") or "ok" when all reads satisfy guarantees.
           pass
 hints:
-  - "Check each incoming event in sequence for the three failure cases: an author behind their own commit, a single reader going backward in time, or a reply missing its causal parent."
-  - "Keep a per-reader dictionary of the highest position each reader has seen so far instead of comparing across different readers."
-  - "For each `ev`, check `ev.get('causal_parent_seen', True) is False` -> `'consistent-prefix'`; `ev['actor'] == writer_id and ev['seen_pos'] < writer_commit_pos` -> `'read-your-writes'`; `ev['seen_pos'] < max_seen[actor]` -> `'monotonic-reads'`, otherwise update `max_seen[actor]`."
+  - "Go through the reads one after the other and check the three problems for each one."
+  - "For `monotonic-reads`, you need a dictionary with the highest position of each user until now."
+  - "`ev.get(\"causal_parent_seen\", True)` returns `True` if the key is missing. If a read has no problem, update the highest position of the user."
 solution:
   code: |
     class Solution:
@@ -100,9 +100,16 @@ solution:
                 if actor not in max_seen or pos > max_seen[actor]:
                     max_seen[actor] = pos
             return "ok"
-  explanation: >-
-    Scanning events chronologically per actor catches missing parent messages (`consistent-prefix`),
-    stale reads by the writer (`read-your-writes`), and per-actor backward position jumps (`monotonic-reads`).
+  explanation: |
+    The dictionary `max_seen` stores the highest position for each user.
+
+    In the second example, Bob first sees 120, which is stored. After that, he sees 112. Because 112 < 120, the result is `"monotonic-reads"`. He isn't the writer, so `read-your-writes` doesn't fit.
+
+    Each problem has a different solution:
+
+    - `read-your-writes`: read from a replica that has reached the position of the change, or from the primary.
+    - `monotonic-reads`: one user always reads from the same replica.
+    - `consistent-prefix`: keep the question and the answer on the same shard.
   time: O(E)
   space: O(U) where U is distinct readers
 pitch_script: >-

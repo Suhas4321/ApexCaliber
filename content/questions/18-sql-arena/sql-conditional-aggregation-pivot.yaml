@@ -5,25 +5,20 @@ brick_layer: 6
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we transform discrete row values (such as test statuses PASS, FAIL, TIMEOUT) into columnar dashboard summaries in a single table pass?"
-    In relational databases that lack dynamic `PIVOT` operators, or where portable cross-database SQL is required,
-    conditional aggregation using `SUM(CASE WHEN status = 'X' THEN 1 ELSE 0 END)` is the industry-standard pattern.
-  brute_force: >-
-    Executing three separate queries (`SELECT COUNT(*) WHERE status = 'PASS'`, `SELECT COUNT(*) WHERE status = 'FAIL'`),
-    then joining the three resulting tables back together. This scans the underlying disk pages 3 times instead of 1.
+  problem_it_solves: "In a table, each test run is one row with a status: PASS, FAIL or TIMEOUT. For a report, you need one row for each device and one column for each status. Changing rows into columns like this is called a **pivot**."
+  brute_force: "Write three queries, one for each status, and combine the results. The database then reads the whole table three times."
   brute_force_complexity: O(3 * N) table scans plus intermediate multi-join overhead.
-  key_insight: >-
-    Embedding a `CASE WHEN` expression directly inside an aggregate function (`SUM` or `COUNT`) computes multiple
-    pivoted column metrics during a single Sequential Table Scan over the grouped table blocks.
+  key_insight: |-
+    Put a condition inside the sum: `SUM(CASE WHEN status = 'PASS' THEN 1 ELSE 0 END)`. Each row with PASS gives 1, and all others give 0. So the sum is the number of rows with PASS.
+
+    With three such sums, one query reads the table only once.
   real_world: >-
     Continuous integration test summaries (Drizz testing telemetry), order fulfillment metrics, and financial monthly accounting rollups.
 
 statement:
   clean: |
-    Write a SQL query using conditional aggregation to pivot test run status counts per device:
-    
-    Table schema:
+    Each row of the table `TestRuns` is one test run on a device. Use conditional aggregation (a sum with a condition) to count the results for each device.
+
     ```sql
     CREATE TABLE TestRuns (
       run_id INTEGER PRIMARY KEY,
@@ -31,16 +26,17 @@ statement:
       status TEXT
     );
     ```
-    
-    Status can be `'PASS'`, `'FAIL'`, or `'TIMEOUT'`.
-    
-    Requirements:
-    1. Group rows by `device`.
-    2. Compute:
-       - `pass_count`: number of runs with `status = 'PASS'`.
-       - `fail_count`: number of runs with `status = 'FAIL'`.
-       - `timeout_count`: number of runs with `status = 'TIMEOUT'`.
-    3. Order the results by `device` ascending.
+
+    `status` is `'PASS'`, `'FAIL'` or `'TIMEOUT'`.
+
+    Return one row for each device with these columns:
+
+    - `device`
+    - `pass_count`: the number of runs with `'PASS'`.
+    - `fail_count`: the number of runs with `'FAIL'`.
+    - `timeout_count`: the number of runs with `'TIMEOUT'`.
+
+    Sort by `device`.
   oa_story: |
     **Drizz Test Farm — Execution Telemetry Dashboard**
     
@@ -53,7 +49,7 @@ statement:
   examples:
     - input: "TestRuns table has Pixel 8 with 2 PASS, 1 FAIL, and Galaxy S23 with 1 PASS, 1 FAIL, 1 TIMEOUT"
       output: "[('Galaxy S23', 1, 1, 1), ('Pixel 8', 2, 1, 0)]"
-      explanation: "Statuses are pivoted into columns per device."
+      explanation: "Pixel 8 has 2 runs with PASS, 1 with FAIL and none with TIMEOUT, so its row is (2, 1, 0). Galaxy S23 has one of each."
   constraints:
     - "TestRuns table contains between 0 and 10^5 rows"
     - "status is one of 'PASS', 'FAIL', 'TIMEOUT'"
@@ -206,9 +202,9 @@ drills:
     hint: "Combine three SUM(CASE ...) clauses in the SELECT statement."
 
 hints:
-  - "Group by `device`."
-  - "Use `SUM(CASE WHEN status = 'PASS' THEN 1 ELSE 0 END) AS pass_count`."
-  - "Repeat for `FAIL` and `TIMEOUT`, and order by `device ASC`."
+  - "You need one row for each device. So use `GROUP BY device`."
+  - "How can you count only the rows with PASS? Let each of these rows give 1 and all others 0, and add them up."
+  - "`SUM(CASE WHEN status = 'PASS' THEN 1 ELSE 0 END) AS pass_count`. Do the same for `'FAIL'` and `'TIMEOUT'`, and sort by `device`."
 
 solution:
   code: |
@@ -221,11 +217,15 @@ solution:
     GROUP BY device
     ORDER BY device ASC;
   explanation: |
-    1. `GROUP BY device`: partitions rows into distinct device groups.
-    2. `SUM(CASE WHEN status = '...' THEN 1 ELSE 0 END)`: evaluates each row in the group.
-       If the status matches, it contributes 1; otherwise 0.
-       This pivots status values into three clean columnar totals in a single table scan.
-    3. `ORDER BY device ASC`: sorts the summary alphabetically.
+    `GROUP BY device` makes one group for each device.
+
+    For each row, `CASE` returns 1 if the status fits, and 0 if it doesn't. For Pixel 8 with the results PASS, PASS and FAIL:
+
+    - `pass_count`: 1 + 1 + 0 = 2
+    - `fail_count`: 0 + 0 + 1 = 1
+    - `timeout_count`: 0 + 0 + 0 = 0
+
+    All three sums are calculated while the table is read once.
   time: O(N) single-pass aggregation
   space: O(K) where K is unique devices
 

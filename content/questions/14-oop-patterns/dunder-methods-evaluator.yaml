@@ -5,42 +5,25 @@ brick_layer: 1
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "How do we make our custom Python objects sortable, callable, and comparable like built-in types?"
-    Instead of writing clumsy helper functions like `is_better(a, b)` or `obj.evaluate()`, Python provides
-    dunder (double underscore) magic methods. Implementing `__lt__` makes objects work natively with `sorted()`,
-    `__call__` turns instances into callables, and `__eq__` enables clean set/dict deduplication.
-  brute_force: >-
-    Writing ad-hoc procedural comparison loops with multiple dictionary lookups everywhere in business logic.
-    This leads to brittle code where sorting criteria change in one place but break in five others.
+  problem_it_solves: "How can `sorted()` sort objects of your own class, and how can you call an object like a function? Python looks for methods with fixed names, such as `__lt__` and `__call__`. If your class has them, it works."
+  brute_force: "Write your own loops that compare two dictionaries at a time. If the rule for the order changes, you have to change it in every loop."
   brute_force_complexity: O(N log N) sorting, but tightly coupled procedural code prone to maintenance bugs.
-  key_insight: >-
-    By implementing `__lt__(self, other)` to define strict order (e.g. higher accuracy first, lower latency on ties)
-    and `__call__(self, threshold)` to test qualification, our classes integrate seamlessly with Python's standard library.
+  key_insight: "`sorted()` only asks if one object is less than another, and `__lt__` answers. So the rule for the order is in one place. With `reverse=True`, the best model comes first."
   real_world: >-
     PyTorch Modules (`model(inputs)` uses `__call__`), Pandas Series indexing (`__getitem__`), and automated LLM benchmark
     evaluation leaderboards (Drizz and prompt ranking).
 
 statement:
   clean: |
-    Implement an evaluation ranking system using Python dunder methods:
-    `rank_benchmarks(records: list[dict], min_accuracy: float) -> list[str]`.
-    
-    Each item in `records` is a dictionary:
-    `{"model": str, "latency": float, "accuracy": float}`.
-    
-    You need to:
-    1. Define a class `BenchmarkResult` with attributes `model`, `latency`, and `accuracy`.
-    2. Implement `__call__(self, min_acc: float) -> bool`: returns `True` if `self.accuracy >= min_acc`.
-    3. Implement `__lt__(self, other: BenchmarkResult) -> bool`:
-       - A model is "less than" another if its `accuracy` is strictly lower.
-       - If accuracies are equal, the model with **higher** latency is "less than" the model with lower latency
-         (meaning faster latency is ranked higher!).
-    4. In `rank_benchmarks`:
-       - Instantiate `BenchmarkResult` for each record.
-       - Filter out any models where `model(min_accuracy)` returns `False`.
-       - Sort the surviving models in descending order (highest ranked first).
-       - Return the list of model names in sorted order.
+    Write `rank_benchmarks(records: list[dict], min_accuracy: float) -> list[str]`. It sorts AI models by their test results. Use **dunder methods** (methods with two underscores on each side, which Python calls automatically).
+
+    Each record is a dictionary: `{"model": str, "latency": float, "accuracy": float}`. The accuracy is the share of correct answers, and the latency is the time for one answer.
+
+    - Write the class `BenchmarkResult` with the attributes `model`, `latency` and `accuracy`.
+    - `__call__(self, min_acc: float) -> bool` returns `True` if the accuracy is at least `min_acc`. With this method, you can call an object like a function: `result(0.9)`.
+    - `__lt__(self, other: BenchmarkResult) -> bool` ("less than") says if this result is worse than the other one. A lower accuracy is worse. If both are equal, a **higher** latency is worse, because the model is slower.
+
+    In `rank_benchmarks`, remove all models whose accuracy is below `min_accuracy`. Sort the rest from best to worst, and return the names of the models.
   oa_story: |
     **LLM Benchmarking Suite — Automated Leaderboard**
     
@@ -54,10 +37,10 @@ statement:
   examples:
     - input: "records = [{'model': 'gpt-4o', 'latency': 450, 'accuracy': 0.95}, {'model': 'claude-3-5', 'latency': 320, 'accuracy': 0.95}], min_accuracy = 0.90"
       output: "['claude-3-5', 'gpt-4o']"
-      explanation: "Both have 0.95 accuracy; claude-3-5 has lower latency (320ms < 450ms), so it ranks higher."
+      explanation: "Both have an accuracy of 0.95. 320 is less than 450, so claude-3-5 is faster and comes first."
     - input: "records = [{'model': 'llama-3', 'latency': 150, 'accuracy': 0.80}], min_accuracy = 0.85"
       output: "[]"
-      explanation: "Llama-3 fails the 0.85 accuracy threshold."
+      explanation: "0.80 is below the minimum of 0.85, so no model is left."
   constraints:
     - "records contains between 0 and 1000 items"
     - "accuracies are floats between 0.0 and 1.0"
@@ -222,9 +205,9 @@ drills:
     hint: "Define `def __repr__(self): return f'Node({self.val})'`."
 
 hints:
-  - "Define `BenchmarkResult` with `__init__`, `__call__`, and `__lt__`."
-  - "In `__lt__`, if `self.accuracy != other.accuracy`: return `self.accuracy < other.accuracy`."
-  - "If accuracies are equal, return `self.latency > other.latency` (higher latency is considered 'lesser' rank)."
+  - "What does \"less than\" mean for two models? Say the rule in words first: first the accuracy, then the latency."
+  - "In `__lt__`: if the accuracies are different, compare them. Only if they are equal do you compare the latencies."
+  - "For equal accuracies, return `self.latency > other.latency`, because the slower model is worse. Then use `sorted(qualified, reverse=True)`."
 
 solution:
   code: |
@@ -250,11 +233,11 @@ solution:
             ranked = sorted(qualified, reverse=True)
             return [b.model for b in ranked]
   explanation: |
-    `BenchmarkResult` encapsulates evaluation state.
-    Implementing `__call__` allows `b(min_accuracy)` to act as an expressive predicate.
-    Implementing `__lt__` establishes a two-tiered priority ordering: accuracy takes precedence,
-    with latency serving as the tiebreaker. Calling Python's built-in `sorted(..., reverse=True)`
-    organizes the models from best to worst.
+    `b(min_accuracy)` calls `__call__` and tells you if a model is good enough. The list `qualified` contains only these models.
+
+    `sorted` calls `__lt__` many times to compare two objects. The method compares the accuracy first and uses the latency only if both are equal.
+
+    "Less than" means "worse" here. Without `reverse=True`, the worst model would be first, so the code reverses the order.
   time: O(N log N) — dominated by Timsort on the qualified list
   space: O(N) — instantiates N BenchmarkResult objects
 

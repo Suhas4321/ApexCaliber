@@ -1,172 +1,194 @@
 id: dbms-m8-caching
 track: dbms
 module: dbms-m8
-title: "Caching: cache-aside, TTL, invalidation and stampedes"
-summary: A cache holds hot reads in memory in front of the database. Cache-aside reads the cache first, sets a TTL to expire stale values, deletes keys on writes, and guards against stampedes.
+title: 'Caching: keep frequent results in memory'
+summary: A cache stores results that are often needed in memory, so that the database has less work. The difficult part is to delete old values at the right time.
 tier: B
 level: builder
 position: 5
 minutes: 7
-prereqs: [dbms-m8-sql-nosql-cap]
-as_of: "2026-12"
+prereqs:
+  - dbms-m8-sql-nosql-cap
+as_of: 2026-12
 sources:
-- title: 'Redis docs, "Key eviction" (read 17 Dec 2026)'
-  url: https://redis.io/docs/latest/develop/reference/eviction/
-- title: 'Microsoft Learn, "Cache-Aside pattern" (read 17 Dec 2026)'
-  url: https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside
-- title: 'AWS whitepaper, "Cache Validity - Database Caching Strategies Using Redis" (read 17 Dec 2026)'
-  url: https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/cache-validity.html
-- title: 'Wikipedia, "Cache stampede" (read 17 Dec 2026)'
-  url: https://en.wikipedia.org/wiki/Cache_stampede
-- title: 'Nishtala et al., "Scaling Memcache at Facebook" (2013) (read 17 Dec 2026)'
-  url: https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf
-
-question: "Your product catalogue query is indexed and tuned, yet ten thousand users per second keep hitting the database for the same unchanging page. How do you serve hot reads without overloading PostgreSQL?"
-
+  - title: Redis docs, "Key eviction" (read 17 Dec 2026)
+    url: https://redis.io/docs/latest/develop/reference/eviction/
+  - title: Microsoft Learn, "Cache-Aside pattern" (read 17 Dec 2026)
+    url: https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside
+  - title: AWS whitepaper, "Cache Validity - Database Caching Strategies Using Redis" (read 17 Dec 2026)
+    url: https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/cache-validity.html
+  - title: Wikipedia, "Cache stampede" (read 17 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Cache_stampede
+  - title: Nishtala et al., "Scaling Memcache at Facebook" (2013) (read 17 Dec 2026)
+    url: https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf
+question: A page shows your products, and its query is already fast. But 10,000 users per second open this page, and it hardly ever changes. How can you avoid running the same query again and again?
 idea:
   text: |-
-    Put a fast **in-memory cache** (such as Redis) in front of the database. The most common pattern is **cache-aside**: the app checks the cache first.
+    A **cache** stores results in memory, where they can be read very quickly. A common program for this is **Redis**. The usual way is called **cache-aside**:
 
-    On a **cache hit**, the app returns the cached value and skips the database. On a **cache miss**, the app queries PostgreSQL, saves the result in the cache with a **TTL** (time to live), and returns it.
+    - The app first looks in the cache.
+    - **Cache hit:** the value is there, so the database isn't needed.
+    - **Cache miss:** the value isn't there. The app asks the database and stores the result in the cache.
 
-    When data changes, the app updates the database and **invalidates** (deletes) the cached key so the next read fetches fresh data.
+    Each value gets a **TTL** (time to live), for example 60 seconds. After that, it is no longer used.
+
+    If the data changes, the app deletes the value from the cache. This is called **invalidation**. The next query then loads the new value.
   figure:
     kind: flow
-    alt: "App checks Cache first. On a miss, App reads PostgreSQL and stores the result back into Cache with a TTL."
-    caption: "Cache-aside: the app coordinates reads, misses and TTL writes."
+    alt: App checks Cache first. On a miss, App reads PostgreSQL and stores the result back into Cache with a TTL.
+    caption: First the cache. Only after a miss does the app ask the database, and then it stores the result.
     motion: dot
     nodes:
-    - {id: app, label: App server, sub: checks cache first}
-    - {id: cache, label: Cache, sub: hit returns fast, accent: true}
-    - {id: db, label: PostgreSQL, sub: miss reads source}
+      - id: app
+        label: Your app
+        sub: asks cache first
+      - id: cache
+        label: Cache
+        sub: in memory, fast
+        accent: true
+      - id: db
+        label: PostgreSQL
+        sub: only after a miss
     edges:
-    - {from: app, to: cache, label: 1 read key}
-    - {from: app, to: db, label: 2 on miss}
-    - {from: app, to: cache, label: 3 set with TTL}
-
+      - from: app
+        to: cache
+        label: 1 read
+      - from: app
+        to: db
+        label: 2 after a miss
+      - from: app
+        to: cache
+        label: 3 store with TTL
 analogy:
   text: |-
-    A librarian keeps a small stack of the ten most-borrowed books right on the front desk. Answering a student from the desk takes one second instead of walking to the basement stacks.
+    A librarian keeps the ten most popular books on the desk. So they don't have to go to the cellar each time.
 
-    Each desk copy carries a date sticker. When the sticker expires, the librarian checks the basement for a fresh edition.
-  breaks: If someone updates a book in the basement before the sticker expires, the desk still hands out the old edition until the cache key is invalidated.
-
+    Each book has a note with a date. After this date, the librarian checks in the cellar if there is a new edition.
+  breaks: If a new edition arrives before this date, the old book stays on the desk. A cache has the same problem, if nobody deletes the value.
 example:
   text: |-
-    Suppose a product page has a 60-second TTL. Most requests hit Redis and never touch PostgreSQL.
+    A product page is stored for 60 seconds. Nearly all requests are answered by the cache.
 
-    When an admin edits the price, the app updates PostgreSQL and deletes the cache key. If two hundred requests arrive at once the millisecond a hot key expires, all two hundred miss and hit PostgreSQL together—a **cache stampede**.
+    Now somebody changes the price. The app saves it in the database and deletes the value from the cache. The next request is a miss and loads the new price.
+
+    Another problem: the value has just expired, and 200 requests arrive at the same moment. All 200 are misses, so the same query runs 200 times. This is called a **cache stampede**.
   figure:
     kind: table
-    alt: "Cache-aside outcomes: a cache hit skips PostgreSQL; a miss reads PostgreSQL and writes back with TTL; an update writes PostgreSQL and deletes the key; an unguarded hot expiry triggers a stampede."
-    caption: "Illustrative cache-aside path for a hot key."
+    alt: 'Cache-aside outcomes: a cache hit skips PostgreSQL; a miss reads PostgreSQL and writes back with TTL; an update writes PostgreSQL and deletes the key; an unguarded hot expiry triggers a stampede.'
+    caption: What the cache and the database do in each case.
     tables:
-    - title: "cache-aside events"
-      columns: [event, cache action, database load]
-      highlight: [database load]
-      rows:
-      - cells: ["Cache hit", "return value", "0 queries"]
-      - cells: ["Cache miss", "set value + TTL", "1 query"]
-      - cells: ["Data updated", "delete key", "1 write"]
-      - cells: ["Hot expiry (no guard)", "200 misses at once", "200 queries"]
-
+      - title: four cases
+        columns:
+          - case
+          - cache
+          - database
+        highlight:
+          - database
+        rows:
+          - cells:
+              - Hit
+              - returns the value
+              - 0 queries
+          - cells:
+              - Miss
+              - stores the new value
+              - 1 query
+          - cells:
+              - Price is changed
+              - the value is deleted
+              - 1 write
+          - cells:
+              - Expired, 200 requests at once
+              - 200 misses
+              - 200 queries
 visual:
-  intro: A mutex lock or slight random TTL jitter stops two hundred requests from rebuilding the exact same expired key at the same instant.
+  intro: A value has expired, and 200 requests arrive at the same moment. How many queries reach the database?
   figure:
     kind: bars
     unit: plain
-    caption: "Illustrative DB queries on a hot key expiry: 200 without protection vs 1 with a rebuild mutex."
-    alt: "Bar chart: an unguarded stampede sends 200 queries to PostgreSQL on expiry; a mutex lets 1 request rebuild the cache."
+    caption: 200 without protection. With a lock, only one request asks the database.
+    alt: 'Bar chart: an unguarded stampede sends 200 queries to PostgreSQL on expiry; a mutex lets 1 request rebuild the cache.'
     bars:
-    - label: "no guard"
-      value: 200
-    - label: "with mutex"
-      value: 1
+      - label: without a lock
+        value: 200
+      - label: with a lock
+        value: 1
   predict:
-  - prompt: "A cache reaches its `maxmemory` limit with `allkeys-lru` enabled. What happens when a new key is stored?"
-    choices:
-    - "Redis evicts the least recently used key to make room"
-    - "Redis rejects every read request"
-    - "Redis deletes the PostgreSQL table"
-    answer: 0
-    reveal: "With `allkeys-lru`, Redis frees space by dropping keys that have not been used recently. With `volatile-lru`, it only evicts keys that have a TTL set."
-  - prompt: "An app updates a user's email in PostgreSQL and leaves the old cache entry untouched with a 10-minute TTL. What do users see?"
-    choices:
-    - "The new email immediately"
-    - "A database deadlock"
-    - "The old email until the TTL expires"
-    answer: 2
-    reveal: "Cache-aside does not watch database writes automatically. Until the app deletes or refreshes that key, reads keep getting the stale cached copy."
-
+    - prompt: Redis has reached its memory limit (`maxmemory`) and uses `allkeys-lru`. What happens if you store a new value?
+      choices:
+        - Redis removes values that have not been used for a long time
+        - Redis refuses all queries
+        - Redis deletes the table in PostgreSQL
+      answer: 0
+      reveal: LRU means least recently used. Redis removes values that nobody has read or written for a long time. With `volatile-lru`, it removes only values that have a TTL.
+    - prompt: An app changes the email of a user in PostgreSQL but doesn't delete the old value in the cache. The TTL is 10 minutes. What do other users see?
+      choices:
+        - Immediately the new email
+        - A deadlock
+        - The old email, until the TTL is over
+      answer: 2
+      reveal: The cache doesn't know that something has changed in the database. As long as the value is there, the app uses it, for up to 10 minutes.
 real_life:
   use: |-
-    Fix slow queries and missing indexes **before** adding a cache. A cache works best on **read-heavy, slowly changing** data such as product pages, configs or leaderboards.
+    First improve slow queries and add missing indexes. After that, a cache helps with data that is **read often and changes rarely**, such as product pages or settings.
 
-    Always set a **TTL** plus a small random jitter so thousands of keys never expire together. For hot keys, guard misses with a short lock (mutex) so one worker rebuilds while others wait briefly or read the stale copy. System Design covers distributed caching in depth.
+    - Always set a TTL. Add a small random time to it (**jitter**), so that not all values expire at the same moment.
+    - For a value that is needed very often, use a short lock: only one request asks the database, and the others wait for a moment.
   story:
     label: illustrative
     text: |-
-      A flash-sale home page cached its top deals for five minutes. When the five-minute mark hit under peak traffic, thousands of requests missed at once and overwhelmed the database.
+      A shop stored its start page in the cache for five minutes. When the value expired in the evening, thousands of requests went to the database at once, and it was overloaded.
 
-      Adding random jitter to the TTL and a per-key rebuild lock let only one query refresh the cache while traffic stayed smooth.
-
-engineer_note: Say "I fix slow queries first, then use cache-aside with a jittered TTL, delete keys on writes, and add a rebuild lock on hot keys to prevent stampedes."
-
-# Checked 17 Dec 2026: eviction policies (Redis), cache-aside and delete-on-write (Microsoft Learn), TTL jitter (AWS), rebuild lock and early refresh (Wikipedia), delete vs update and stale sets (Nishtala et al.).
+      With a lock, only one request loads the new value. And with random times, not all values expire at the same moment.
+engineer_note: With cache-aside, the app looks in the cache first and asks the database only after a miss. Set a TTL, and delete the value when the data changes.
 checks:
-- prompt: "Why add small random jitter to cache TTLs?"
-  choices:
-  - "To bypass database constraints"
-  - "To stop many keys written together from expiring at the exact same second and flooding the database"
-  - "To make Redis use zero memory"
-  answer: 1
-  explanation: Zero memory and constraints are unrelated. Jitter spreads expirations over time so a bulk cache warm-up does not trigger a wave of simultaneous misses later.
-- prompt: "On a write in cache-aside, why do teams usually delete the cache key instead of writing the new value straight into the cache?"
-  choices:
-  - "Two concurrent writes can update the cache out of order and leave stale data until TTL; deleting forces the next read to load cleanly"
-  - "Redis cannot store updated strings"
-  - "Deleting keys makes PostgreSQL skip the WAL"
-  answer: 0
-  explanation: Updating the cache in place sounds fresher, which makes it tempting. Under concurrent updates, the slower request can overwrite the cache with older data, whereas deleting lets the next read populate the latest value.
-
+  - prompt: Why do you add a small random time to the TTL?
+    choices:
+      - So that the rules of the database aren't checked
+      - So that many values don't expire at the same moment and overload the database
+      - So that Redis needs no memory
+    answer: 1
+    explanation: If many values are stored at the same moment with the same TTL, they also expire at the same moment. With random times, the misses are spread out.
+  - prompt: If the data changes, why do you usually delete the value from the cache and don't write the new one into it?
+    choices:
+      - Two changes at the same time could leave the older value in the cache
+      - Redis can't change stored text
+      - Then PostgreSQL doesn't need its log
+    answer: 0
+    explanation: Two changes can arrive in the cache in the wrong order, and then the older value stays there. After deleting, the next request loads the current value from the database.
 deck:
-- level: core
-  question: How does cache-aside work, and how do you handle stale data?
-  weak: You check Redis before PostgreSQL.
-  s15: "Reads check the cache first; on a miss, the app queries the database and stores the result with a TTL. Writes update the database and delete the cache key."
-  s45: |-
-    In cache-aside, the application manages both stores. On a read hit, it skips PostgreSQL completely. On a miss, it loads from the database and writes to the cache with a TTL as a safety net. On writes, it updates PostgreSQL and deletes the cached key so the next read fetches fresh state instead of risking out-of-order cache overwrites.
-  followup:
-    question: What is the difference between `allkeys-lru` and `volatile-lru` in Redis?
-    answer: "`allkeys-lru` can evict any least-recently-used key when memory is full; `volatile-lru` only evicts keys that have an expiration TTL set."
-- level: tradeoff
-  question: What is a cache stampede, and how do you stop it?
-  weak: Too many requests hit the cache at once.
-  s15: "When a hot key expires, many concurrent requests miss and hit the database together. Prevent it with a per-key rebuild lock (mutex), TTL jitter, or early refresh."
-  s45: |-
-    A single hot key serves thousands of reads per second while cached. The instant it expires, every in-flight request sees a miss and runs the heavy query simultaneously, which can knock over the database. You mitigate it by adding random jitter to TTLs, using a short mutex so only one request queries and refills the cache, or refreshing before expiry.
-  followup:
-    question: Why shouldn't caching be your first fix for a slow query?
-    answer: A cache hides the slow query only on hits; cold starts, misses and uncached filters still hit PostgreSQL, so fix indexes and SQL first.
-
+  - level: core
+    question: How does cache-aside work, and how do you handle stale data?
+    weak: You check Redis before PostgreSQL.
+    s15: Reads check the cache first; on a miss, the app queries the database and stores the result with a TTL. Writes update the database and delete the cache key.
+    s45: In cache-aside, the application manages both stores. On a read hit, it skips PostgreSQL completely. On a miss, it loads from the database and writes to the cache with a TTL as a safety net. On writes, it updates PostgreSQL and deletes the cached key so the next read fetches fresh state instead of risking out-of-order cache overwrites.
+    followup:
+      question: What is the difference between `allkeys-lru` and `volatile-lru` in Redis?
+      answer: '`allkeys-lru` can evict any least-recently-used key when memory is full; `volatile-lru` only evicts keys that have an expiration TTL set.'
+  - level: tradeoff
+    question: What is a cache stampede, and how do you stop it?
+    weak: Too many requests hit the cache at once.
+    s15: When a hot key expires, many concurrent requests miss and hit the database together. Prevent it with a per-key rebuild lock (mutex), TTL jitter, or early refresh.
+    s45: A single hot key serves thousands of reads per second while cached. The instant it expires, every in-flight request sees a miss and runs the heavy query simultaneously, which can knock over the database. You mitigate it by adding random jitter to TTLs, using a short mutex so only one request queries and refills the cache, or refreshing before expiry.
+    followup:
+      question: Why shouldn't caching be your first fix for a slow query?
+      answer: A cache hides the slow query only on hits; cold starts, misses and uncached filters still hit PostgreSQL, so fix indexes and SQL first.
 resources:
-- title: 'Redis docs, "Key eviction" (read 17 Dec 2026)'
-  url: https://redis.io/docs/latest/develop/reference/eviction/
-  kind: docs
-  level: builder
-  minutes: 10
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Redis docs, "Key eviction" (read 17 Dec 2026)
+    url: https://redis.io/docs/latest/develop/reference/eviction/
+    kind: docs
+    level: builder
+    minutes: 10
 format: v3.1
 worked_scenario:
   domain: product catalogue
   story:
     label: illustrative
     text: |-
-      This is the lesson's own example. A product page is cached with a 60-second TTL in front of the database. An admin then changes the price, and later the hot key expires under load.
+      The example from above: a product page is stored for 60 seconds. Then the price changes, and later the value expires while many requests arrive.
 
-      The cache is a Python dict and the clock is a number of seconds, so the run is the same every time. In the stampede part, 20 requests arrive together (the lesson's 200, cut down so the trace stays short).
-  goal: "Show cache hits, a stale read, a delete that fixes it, and how many queries a hot expiry sends with and without a rebuild lock."
+      A dictionary in Python is used as the cache, and the time is just a number. In the last part, 20 requests arrive at once.
+  goal: Show hits, an old price, and the new price after deleting the value. Then count the queries without and with a lock.
   code: |-
     import sqlite3
 
@@ -201,35 +223,39 @@ worked_scenario:
         storm = [hot_expiry(cache, 101, 20, m) for m in [0, 1]]
         return [first, stale, fresh, stats["queries"], storm]
   walkthrough:
-  - line: 6
-    note: "A hit is a value whose expiry hasn't passed and skips the database. A miss reads the database and stores the value for 60 seconds."
-  - line: 16
-    note: "A small model: every request sees the expired key before the first refill lands. With the lock, only the request holding it queries."
-  - line: 26
-    note: "Three reads, one query: the first misses, and the reads at 5 and 30 seconds are hits."
-  - line: 28
-    note: "The price is now 450, but the cached 500 hasn't expired, so the read is stale."
-  - line: 30
-    note: "The write path deleted the key, so this read misses and loads 450."
-  - line: 31
-    note: "At expiry, 20 requests send 20 queries without a lock and 1 with it."
+    - line: 6
+      note: 'Hit: the value is there and hasn''t expired. If not, the program asks the database and stores the value for 60 seconds.'
+    - line: 16
+      note: All 20 requests arrive before the new value is stored. With the lock, only the first one asks the database.
+    - line: 26
+      note: 'Three requests, but only one query: the first one is a miss, and the ones after 5 and 30 seconds are hits.'
+    - line: 28
+      note: The new price is 450, but the cache still has 500. So the request gets the old price.
+    - line: 30
+      note: The value was deleted, so this request is a miss and loads 450.
+    - line: 31
+      note: '20 requests at once: 20 queries without a lock, and 1 with it.'
 practice_scenario:
   domain: user profiles
   story:
     label: illustrative
     text: |-
-      A social app caches each user's city with cache-aside. A user changed their city, and their friends kept seeing the old one for minutes.
+      An app stores the city of each user in a cache. A user changed their city, but for several minutes, their friends still saw the old one.
 
-      The write path updated the database but left the cached copy in place until its TTL ran out.
+      The app had saved the new city in the database but had not deleted the old value from the cache.
   task: |-
-    Write `profile_reads(db, events, ttl)`. `db` maps a user to their city. Each event is `["read", user, t]` or `["write", user, city, t]`, in time order.
+    Write `profile_reads(db, events, ttl)`. `db` contains the city of each user. Each event is `["read", user, t]` or `["write", user, city, t]`, in the order of time.
 
-    A read returns the cached city while `t` is before its expiry, else it loads from `db` and caches it until `t + ttl`. A write updates `db` and deletes that user's cached city.
+    - **read:** if there is a value in the cache and `t` is before its end, use it. If not, load the city from `db` and store it until `t + ttl`.
+    - **write:** change the city in `db` and delete the value of this user from the cache.
 
-    Return `[cities read, number of loads]`. Don't change the `db` you were given.
+    Return `[cities that were read, number of loads from db]`. Don't change the `db` that you were given.
   function:
     name: profile_reads
-    params: [db, events, ttl]
+    params:
+      - db
+      - events
+      - ttl
   starter: |-
     def profile_reads(db, events, ttl):
         db = dict(db)
@@ -246,27 +272,96 @@ practice_scenario:
                 cities.append(db[user])
         return [cities, loads]
   tests:
-  - name: "a repeat read within the TTL is a hit"
-    args: [{"ana": "Pune"}, [["read", "ana", 0], ["read", "ana", 10]], 60]
-    expected: [["Pune", "Pune"], 1]
-  - name: "a read at the expiry time loads again"
-    args: [{"ana": "Pune"}, [["read", "ana", 0], ["read", "ana", 60]], 60]
-    expected: [["Pune", "Pune"], 2]
-  - name: "a write deletes the cached city"
-    args: [{"ana": "Pune"}, [["read", "ana", 0], ["write", "ana", "Goa", 5], ["read", "ana", 6]], 60]
-    expected: [["Pune", "Goa"], 2]
-  - name: "a write to another user keeps this one"
-    args: [{"ana": "Pune", "raj": "Delhi"}, [["read", "ana", 0], ["write", "raj", "Agra", 1], ["read", "ana", 2]], 60]
-    expected: [["Pune", "Pune"], 1]
-  - name: "a write before any read"
-    args: [{"ana": "Pune"}, [["write", "ana", "Goa", 0], ["read", "ana", 1]], 60]
-    expected: [["Goa"], 1]
-  - name: "no events"
-    args: [{"ana": "Pune"}, [], 60]
-    expected: [[], 0]
+    - name: a repeat read within the TTL is a hit
+      args:
+        - ana: Pune
+        - - - read
+            - ana
+            - 0
+          - - read
+            - ana
+            - 10
+        - 60
+      expected:
+        - - Pune
+          - Pune
+        - 1
+    - name: a read at the expiry time loads again
+      args:
+        - ana: Pune
+        - - - read
+            - ana
+            - 0
+          - - read
+            - ana
+            - 60
+        - 60
+      expected:
+        - - Pune
+          - Pune
+        - 2
+    - name: a write deletes the cached city
+      args:
+        - ana: Pune
+        - - - read
+            - ana
+            - 0
+          - - write
+            - ana
+            - Goa
+            - 5
+          - - read
+            - ana
+            - 6
+        - 60
+      expected:
+        - - Pune
+          - Goa
+        - 2
+    - name: a write to another user keeps this one
+      args:
+        - ana: Pune
+          raj: Delhi
+        - - - read
+            - ana
+            - 0
+          - - write
+            - raj
+            - Agra
+            - 1
+          - - read
+            - ana
+            - 2
+        - 60
+      expected:
+        - - Pune
+          - Pune
+        - 1
+    - name: a write before any read
+      args:
+        - ana: Pune
+        - - - write
+            - ana
+            - Goa
+            - 0
+          - - read
+            - ana
+            - 1
+        - 60
+      expected:
+        - - Goa
+        - 1
+    - name: no events
+      args:
+        - ana: Pune
+        - []
+        - 60
+      expected:
+        - []
+        - 0
   hints:
-  - "Cache-aside doesn't watch the database. If the write path leaves the cached city, reads keep it until the TTL ends."
-  - "On a write, update `db` and remove that user's key from the cache, so the next read loads the new city."
+    - The cache doesn't notice a change in the database. If you don't delete the old value, it is used until the end of its TTL.
+    - 'For a write, do two things: change `db`, and remove the user from the cache.'
   solution: |-
     def profile_reads(db, events, ttl):
         db = dict(db)

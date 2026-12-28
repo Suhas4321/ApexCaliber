@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch IDOR, cross-tenant leakage, and client-body privilege escalation bugs in a legal contract portal PR."
-  brute_force: "Testing only that an owner can read their own contract and an admin can approve it."
+  problem_it_solves: "Find three errors: a user can read contracts of colleagues, a user can read contracts of another firm, and a user can make themselves an admin through the request."
+  brute_force: "Test only that the owner can read their own contract, and that an admin can approve it. The errors appear only when the wrong person tries it."
   brute_force_complexity: "Exposes private contracts across users and tenants and lets regular members approve contracts by sending role='admin' in JSON."
-  key_insight: "Filter by caller tenant (`404` on mismatch), check owner or server `admin` role on reads (`403`), and authorize mutations against server-side user roles only."
+  key_insight: "Compare the firm first and answer with 404 if it is different. Then allow reading only for the owner or an admin of the same firm, and answer all others with 403. For approving, use the role from the server and not the one from the request."
   real_world: "Legal document and e-signature portals where confidential contracts span isolated client firms."
 statement:
-  clean: |-
-    An AI-assisted pull request implements authorization checks for a legal contract portal (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    Several law firms store their contracts in one legal contract portal (an invented example). An AI wrote a pull request with the checks for authorization, so for the question who may do what. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: security testing discovered any signed-in lawyer at one firm could read opposing firms' drafts by ID and self-approve contracts by passing `"role": "admin"` in the request JSON.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /contracts/c-2 as peer_maya (firm_a member) or external_leo (firm_b admin)'
     output: 'peer_maya -> 403; external_leo -> 404'
-    explanation: Same-firm peers lack ownership (403) while outside firms receive 404.
+    explanation: "Maya works in the same firm, but doesn't own the contract: 403. Leo is an admin, but in another firm: 404, so he doesn't learn that the contract exists."
   constraints:
-  - "Same-firm peers who are neither owner nor admin get 403 on private contract reads"
-  - "Callers from other firms get 404 even if they are admins in their own firm"
-  - "Only server-verified same-firm admins can approve contracts regardless of JSON body fields"
+  - "A colleague from the same firm who is neither the owner nor an admin gets 403 when reading a contract"
+  - "Users of another firm get 404, even if they are admins in their own firm"
+  - "Only an admin of the same firm can approve a contract. The role comes from the server, not from the JSON body"
 constraint_quiz:
   prompt: "Why was `peer_maya` (`role: member`) able to approve contract `c-1` in the broken PR?"
   options:
@@ -92,9 +92,9 @@ starter_code: |
       doc["approved"] = True
       return {"id": cid, **doc}
 hints:
-- "Test reads by a same-firm peer and a cross-firm admin, and test approval with a forged role field in the body."
-- "Verify both firm scope and record ownership on reads, and never rely on client-sent fields to decide authorization roles; check the Docs tab."
-- "Guard `read_contract` with `doc[\"firm\"] != user[\"firm\"]` (`404`) and `doc[\"owner\"] != user[\"id\"] and user[\"role\"] != \"admin\"` (`403`), and compare `user[\"role\"] != \"admin\"` instead of `body.role` in `approve_contract`."
+  - "Try to read a contract as a colleague from the same firm and as an admin of another firm. Then try to approve one with a wrong role in the request."
+  - "When somebody reads a contract, both the firm and the owner must be checked. And a field that the client sends must never decide about its role. See the Docs tab."
+  - "In read_contract, answer with 404 if doc[\"firm\"] is not user[\"firm\"], and with 403 if the user is neither the owner nor an admin. In approve_contract, check user[\"role\"] and not body.role."
 solution:
   code: |
     from fastapi import Depends, FastAPI, Header, HTTPException
@@ -146,7 +146,8 @@ solution:
             raise HTTPException(403, detail="admin role required")
         doc["approved"] = True
         return {"id": cid, **doc}
-  explanation: "Filtering `read_contract` by firm (`404`) and owner/admin (`403`) fixes both IDOR leaks, and checking `user['role']` closes client-body privilege escalation."
+  explanation: |
+    `read_contract` didn't check the firm and the owner, so everybody could read every contract by trying IDs. This error is called IDOR (insecure direct object reference). `approve_contract` believed the role from the request. Now both routes use only the data of the user on the server.
   time: O(1)
   space: O(1)
 pitch_script: "I caught two authorization bugs in the contract portal PR: `GET /contracts/{cid}` omitted both firm isolation (`404`) and owner/admin checks (`403`), and `POST /approve` checked untrusted `body.role` instead of server-side `user['role']`."

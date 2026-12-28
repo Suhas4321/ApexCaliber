@@ -4,41 +4,38 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: >-
-    Prevent read-your-writes bugs cleanly by selecting a healthy follower that has already replayed at least
-    the client's write token, falling back to the primary only when no follower qualifies.
-  brute_force: >-
-    Always routing reads to the first follower in the list (`followers[0]['id']`) or sending every read directly
-    to `"primary"`.
+  problem_it_solves: "A user saves a change and loads the page again. The read goes to a copy of the database (**replica**) that doesn't have the change yet, so the change seems to be lost. You need a replica that is new enough."
+  brute_force: "Always take the first replica in the list. It could be broken or too far behind. Or read everything from the main server (**primary**), but then the replicas don't help."
   brute_force_complexity: "O(1) bug: stale reads when follower 0 lags, or lost read scalability if always hitting primary."
-  key_insight: >-
-    Filter followers to healthy nodes whose `applied_pos >= write_token`, pick the freshest qualifying node
-    (highest `applied_pos`, breaking ties by input order), and return `"primary"` when none qualify.
+  key_insight: "After saving, the app remembers the position of the change in the log. This number is the **token**. A replica is good enough if it works and has reached at least this position. If there is none, read from the primary, which always has the newest data."
   real_world: >-
     Token-aware database proxies, LSN-gated read pools, and DynamoDB/PostgreSQL read-after-write routing layers.
 statement:
   clean: |
-    Implement a replica router:
-    `choose_replica(write_token: int, followers: list[dict]) -> str`.
+    Write a replica router: a function that decides which server a read goes to. Its name is `choose_replica(write_token, followers)`.
 
-    Given a non-negative integer `write_token` representing a client's minimum required WAL position, and a list of follower descriptors `{"id": str, "applied_pos": int, "healthy": bool}`:
-    - A follower is eligible only if it is healthy and has replayed at least `write_token`.
-    - Return the `"id"` of the eligible follower that is furthest ahead (`applied_pos` largest); if two eligible followers tie for highest `applied_pos`, return the one appearing earlier in `followers`.
-    - If no follower qualifies (or `followers` is empty), return `"primary"`.
+    - `write_token`: the position in the log that the replica must have reached.
+    - `followers`: the list of replicas, such as `{"id": "f1", "applied_pos": 108, "healthy": True}`. `applied_pos` is the position that the replica has reached. `healthy` tells you if it works.
+
+    The rules:
+
+    - A replica is possible if `healthy` is `True` and `applied_pos` is at least `write_token`.
+    - If several are possible, return the `id` of the one with the largest `applied_pos`. If two are equal, the first one in the list wins.
+    - If none is possible, return `"primary"`.
   oa_story: |
     Illustrative production bug: a hard-coded router kept sending profile refreshes to the first configured standby, ignoring both health flags and replication lag, causing users to see outdated records right after saving.
   trigger_keywords: ["replica router", "choose_replica", "write_token"]
   examples:
     - input: 'write_token=105, followers=[{"id": "f1", "applied_pos": 108, "healthy": False}, {"id": "f2", "applied_pos": 102, "healthy": True}, {"id": "f3", "applied_pos": 106, "healthy": True}]'
       output: '"f3"'
-      explanation: f1 is unhealthy, f2 lags below 105, so f3 is the only eligible replica.
+      explanation: "f1 has reached the position but doesn't work. f2 has only reached 102, which is less than 105. So only f3 is possible."
     - input: 'write_token=200, followers=[{"id": "f1", "applied_pos": 195, "healthy": True}, {"id": "f2", "applied_pos": 199, "healthy": True}]'
       output: '"primary"'
-      explanation: Every healthy follower lags behind token 200, so reads fall back safely to primary.
+      explanation: "Both replicas have reached less than 200. So the read goes to the primary."
   constraints:
-    - "Return a follower id string or 'primary'"
-    - "Unhealthy followers are never eligible regardless of applied_pos"
-    - "Break ties in highest applied_pos by preferring the earlier entry in followers"
+  - "Return the id of a replica or 'primary'"
+  - "Never choose a replica with healthy = False"
+  - "If two have the same applied_pos, choose the first one in the list"
 constraint_quiz:
   prompt: Why must `choose_replica` return `"primary"` when all healthy followers sit below `write_token` instead of returning the closest lagging follower?
   options:
@@ -67,9 +64,9 @@ starter_code: |
           #       breaking ties by input order, or fall back to "primary".
           pass
 hints:
-  - "Test what happens when the very first follower is either unhealthy or lagging behind the requested position while later followers qualify."
-  - "Exclude unhealthy and lagging candidates first, then select the remaining candidate with the highest applied log position while keeping earlier list items ahead on ties."
-  - "Filter `[f for f in followers if f['healthy'] and f['applied_pos'] >= write_token]`; if empty return `'primary'`, otherwise return `max(eligible, key=lambda f: f['applied_pos'])['id']`."
+  - "Which two conditions must a replica fulfill? First make a list of all possible ones."
+  - "If the list is empty, return `\"primary\"`. If not, look for the largest `applied_pos`."
+  - "`max(eligible, key=lambda f: f[\"applied_pos\"])[\"id\"]`. If several values are equal, `max` returns the first one."
 solution:
   code: |
     class Solution:
@@ -80,9 +77,12 @@ solution:
             if not eligible:
                 return "primary"
             return max(eligible, key=lambda f: f["applied_pos"])["id"]
-  explanation: >-
-    Filtering out unhealthy and lagging standbys before taking `max(..., key=applied_pos)` selects the
-    freshest safe follower (preserving earlier order on ties in Python's `max`) or falls back to `"primary"`.
+  explanation: |
+    First the program creates a list of all replicas that work and have reached the position. In the first example, only f3 with 106 is left.
+
+    `max` with `key` returns the replica with the largest position. If two are equal, it returns the first one, exactly as in the task.
+
+    If the list is empty, the primary answers. It is always up to date, because all changes are made there.
   time: O(F)
   space: O(F)
 pitch_script: >-

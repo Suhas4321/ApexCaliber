@@ -25,23 +25,38 @@ hidden_seeds:
   INSERT INTO customers (id, name) VALUES (5, 'Eli'), (6, 'Fay');
   INSERT INTO orders (id, customer_id, amount) VALUES (8, 5, 0), (9, 5, 10), (10, 6, NULL), (11, 4, 99);
 concept:
-  problem_it_solves: A per-customer average must cover every customer, skip orders with no amount, and
-    show 0 instead of an empty value for customers with nothing to average.
-  brute_force: '`AVG(COALESCE(amount, 0))`. It turns a cancelled order with no amount into a real order
-    worth 0, which drags the average down.'
+  problem_it_solves: |-
+    You need the average order of every customer. But some orders have no amount (`NULL`), and some customers have no orders at all.
+
+    - Orders without an amount must not count.
+    - Customers without any amount should show 0 and not an empty value.
+  brute_force: |-
+    Write `AVG(COALESCE(amount, 0))`. This changes each missing amount into 0. So a cancelled order counts as an order of 0, and the average is too low.
+
+    With the amounts 300, 450 and NULL, you get (300 + 450 + 0) / 3 = 250 and not 375.
   brute_force_complexity: O(C + O), but every customer with a cancelled order gets a lower average than
     they really have.
-  key_insight: '`AVG` already skips `NULL` amounts. Put `COALESCE` around the result of `AVG`, not around
-    each amount, so only an empty average becomes 0.'
+  key_insight: |-
+    `AVG` ignores `NULL` by itself: (300 + 450) / 2 = 375. Only if a customer has no amount at all is the result `NULL`.
+
+    So use `COALESCE` for the result and not for each amount: `COALESCE(AVG(amount), 0)`.
   real_world: Average basket size, average ticket price, average response time per account. Each needs
     a clear rule for missing values and for accounts with no activity.
 statement:
   clean: |
-    `customers(id, name)` lists the members of a tea subscription shop. `orders(id, customer_id, amount)` lists their orders. An order cancelled before payment has `amount` `NULL`.
+    A club for tea has two tables:
 
-    Return the average order value per customer, rounded to 2 decimal places. Orders with a `NULL` amount are not part of the average. Every customer appears, and a customer with no paid order gets 0. Make it `NULL`-safe with `COALESCE`, applied to the average and not to each amount.
+    - `customers(id, name)`: the customers.
+    - `orders(id, customer_id, amount)`: their orders. If an order was cancelled before the payment, `amount` is `NULL`.
 
-    Return `name` and `avg_order_value`, ordered by `name`.
+    Return the average order value per customer, rounded to 2 decimal places:
+
+    - Orders with the amount `NULL` don't count.
+    - Every customer appears in the result. If there is no paid order, the average is 0.
+
+    Use `COALESCE` for the finished average and not for each amount.
+
+    Return the columns `name` and `avg_order_value`, sorted by `name`.
   oa_story: |
     **Kettle Lane Tea Club: loyalty tiers**
 
@@ -55,10 +70,10 @@ statement:
   examples:
   - input: 'orders for Ana: 100, 200, NULL'
     output: Ana | 150.0
-    explanation: The `NULL` order is left out, so the average is (100 + 200) / 2.
+    explanation: "The order with NULL doesn't count. So the average is (100 + 200) / 2 = 150."
   - input: 'customer Bo with no orders'
     output: Bo | 0.0
-    explanation: '`AVG` over no amounts is `NULL`, and `COALESCE` turns it into 0.'
+    explanation: "Bo has no orders, so AVG returns NULL. COALESCE replaces it with 0."
   constraints:
   - customers and orders each hold between 0 and 10^5 rows
   - amount is a positive integer or NULL
@@ -215,11 +230,9 @@ drills:
     ORDER BY c.name;
   hint: Move `COALESCE` outside `AVG`.
 hints:
-- Which customers would an inner join lose, and what does `AVG` do with a `NULL` amount?
-- Keep every customer with a left join, average the amounts as they are, then replace an empty average
-  with 0.
-- '`LEFT JOIN orders o ON o.customer_id = c.id`, `ROUND(COALESCE(AVG(o.amount), 0), 2)`, `GROUP BY c.id,
-  c.name`'
+  - "Which customers are missing with an `INNER JOIN`? And what does `AVG` do with an amount that is `NULL`?"
+  - "Use a `LEFT JOIN`, so that all customers stay. Calculate the average, and then replace `NULL` with 0."
+  - "`LEFT JOIN orders o ON o.customer_id = c.id`, then `ROUND(COALESCE(AVG(o.amount), 0), 2)` and `GROUP BY c.id, c.name`."
 solution:
   code: |
     SELECT c.name, ROUND(COALESCE(AVG(o.amount), 0), 2) AS avg_order_value
@@ -228,11 +241,17 @@ solution:
     GROUP BY c.id, c.name
     ORDER BY c.name;
   explanation: |
-    The left join keeps Dev, who has no orders. `AVG(o.amount)` skips `NULL` amounts, so Asha's average is (300 + 450) / 2 = 375 and Bram's is 455 / 3, rounded to 151.67.
+    The `LEFT JOIN` also keeps customers without orders, such as Dev.
 
-    Cleo has only a cancelled order and Dev has none, so their `AVG` is `NULL`. `COALESCE(..., 0)` turns that into 0. Putting `COALESCE` inside `AVG` instead would count the cancelled order as a 0 order and give Asha 250.
+    `AVG(o.amount)` ignores `NULL`:
 
-    On PostgreSQL, `AVG` of an integer column is `numeric`, so `ROUND(..., 2)` works unchanged.
+    - Asha: (300 + 450) / 2 = 375.
+    - Bram: 455 / 3 = 151.67.
+    - Cleo has only a cancelled order, and Dev has none. So `AVG` returns `NULL`, and `COALESCE` changes it to 0.
+
+    With `AVG(COALESCE(o.amount, 0))`, the cancelled order of Asha would count as 0, and the result would be 250.
+
+    In PostgreSQL, the same query works without a change.
   time: O(C + O) with a hash join
   space: O(C) for one group per customer
 pitch_script: |

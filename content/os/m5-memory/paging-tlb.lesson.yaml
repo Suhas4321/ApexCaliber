@@ -1,134 +1,150 @@
 id: os-m5-paging-tlb
 track: os
 module: os-m5
-title: Paging, page tables and the TLB
-summary: Memory is mapped in fixed-size pages, so an address splits into a page number and an offset. The TLB caches recent lookups so translation is almost free.
+title: 'Paging: from a virtual to a physical address'
+summary: Memory is divided into pages of the same size. An address is a page number plus a position in the page, and you can calculate both with one division.
 tier: B
 level: builder
 position: 2
 minutes: 7
-prereqs: [os-m5-virtual-memory]
+prereqs:
+  - os-m5-virtual-memory
 sources:
-- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (Paging, TLBs) (read 18 Dec 2026)'
-  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: 'Linux kernel docs, "Concepts overview" (memory management) (read 18 Dec 2026)'
-  url: https://www.kernel.org/doc/html/latest/admin-guide/mm/concepts.html
-
-question: Mapping every single byte to a physical address would need a map bigger than memory itself. So how does the kernel keep the map small?
-
+  - title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (Paging, TLBs) (read 18 Dec 2026)'
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  - title: Linux kernel docs, "Concepts overview" (memory management) (read 18 Dec 2026)
+    url: https://www.kernel.org/doc/html/latest/admin-guide/mm/concepts.html
+question: A table with an entry for every single byte would be larger than the memory itself. How does the kernel keep this table small?
 idea:
   text: |-
-    It maps memory in fixed-size blocks. Virtual memory is cut into **pages**, physical memory into **frames** of the same size, usually 4 KB on Linux.
+    The table has one entry for a whole block and not for each byte:
 
-    An address then splits in two: the **page number** (which page) and the **offset** (which byte inside it). The page table maps page numbers to frame numbers, and the offset is copied across unchanged.
+    - Virtual memory is divided into **pages**. On Linux, a page usually has 4 KB (4,096 bytes).
+    - Physical memory is divided into **frames** of the same size. A page is stored in a frame.
 
-    Looking up the page table in memory on every access would be slow. So the CPU keeps a small cache of recent translations, the **TLB** (translation lookaside buffer).
+    So an address has two parts: the **page number** and the **offset** (the position inside the page). The page table gives the frame for the page. The offset stays the same.
+
+    The page table is in memory, so reading it each time would be slow. The CPU stores the last translations in a small and very fast memory, the **TLB** (translation lookaside buffer).
   figure:
     kind: flow
-    alt: "A virtual address splits into page number and offset. The TLB is checked first; on a miss, the page table is read. The frame number joins the offset to form the physical address."
-    caption: TLB hit means no trip to the page table.
+    alt: A virtual address splits into page number and offset. The TLB is checked first; on a miss, the page table is read. The frame number joins the offset to form the physical address.
+    caption: If the translation is in the TLB, the CPU doesn't need the page table.
     motion: dot
     nodes:
-    - {id: va, label: Page + offset}
-    - {id: tlb, label: TLB, sub: recent lookups, accent: true}
-    - {id: pt, label: Page table, sub: only on a miss}
-    - {id: pa, label: Frame + offset}
+      - id: va
+        label: Page + offset
+      - id: tlb
+        label: TLB
+        sub: last translations
+        accent: true
+      - id: pt
+        label: Page table
+        sub: if not in the TLB
+      - id: pa
+        label: Frame + offset
     edges:
-    - {from: va, to: tlb}
-    - {from: tlb, to: pt, label: miss}
-    - {from: pt, to: pa}
-
+      - from: va
+        to: tlb
+      - from: tlb
+        to: pt
+        label: not found
+      - from: pt
+        to: pa
 analogy:
   text: |-
-    A big book's index says which shelf each chapter is on, not where each word is. You find the chapter's shelf, then count to the page you need.
+    The table of contents of a book says on which page a chapter starts. It doesn't list every word. You go to the chapter and count from there.
 
-    The TLB is your memory of the last few shelves you visited. Most of the time you don't need the index at all.
-  breaks: |-
-    Your memory of shelves stays valid. The TLB must be partly flushed when the kernel switches to another process's page table, which is one hidden cost of a context switch.
-
+    The TLB is like remembering the last chapters that you looked up. Then you don't need the table of contents.
+  breaks: What you remember about a book stays correct. The TLB doesn't always. When the kernel switches to another process, there is another page table, so old entries can't be used for it.
 example:
   text: |-
-    Pages are 4 KB, which is 4,096 bytes, so the offset is the low 12 bits. Take virtual address 20,500.
+    A page has 4,096 bytes. The program uses the virtual address 20,500:
 
-    Page number = 20,500 ÷ 4,096 = 5, remainder 20, so offset = 20. If the page table says page 5 is in frame 9, the physical address is 9 × 4,096 + 20 = 36,884.
-
+    - Page number: 20,500 / 4,096 = 5, because 5 × 4,096 = 20,480.
+    - Offset: 20,500 - 20,480 = 20.
+    - The page table says that page 5 is in frame 9.
+    - Physical address: 9 × 4,096 + 20 = 36,864 + 20 = **36,884**.
 visual:
-  intro: Why the page table has levels.
+  intro: A page table for the whole address space would be very large. So it is divided into several levels, like a tree.
   figure:
     kind: flow
-    alt: "A flat page table for a 32-bit address space with 4 KB pages has about one million entries per process. A multi-level table only creates the parts that are used."
-    caption: Most of an address space is empty, so most of the table never needs to exist.
+    alt: A flat page table for a 32-bit address space with 4 KB pages has about one million entries per process. A multi-level table only creates the parts that are used.
+    caption: Most virtual addresses are never used, so most parts of the table don't have to exist.
     nodes:
-    - {id: flat, label: Flat table, sub: 1M entries each}
-    - {id: tree, label: Multi-level table, sub: a tree of tables, accent: true}
-    - {id: small, label: Only used parts, sub: are ever created}
+      - id: flat
+        label: One large table
+        sub: an entry per page
+      - id: tree
+        label: Several levels
+        sub: a tree of tables
+        accent: true
+      - id: small
+        label: Only used parts
+        sub: are created
     edges:
-    - {from: flat, to: tree, label: split it up}
-    - {from: tree, to: small}
+      - from: flat
+        to: tree
+        label: divide it
+      - from: tree
+        to: small
   predict:
-  - prompt: "With 4 KB pages, what are the page number and offset of virtual address 8,200?"
-    choices:
-    - Page 2, offset 8
-    - Page 8, offset 200
-    - Page 2, offset 200
-    answer: 0
-    reveal: 2 × 4,096 = 8,192, and 8,200 − 8,192 = 8. So page 2, offset 8. Splitting the decimal digits doesn't work; the split is in binary, at 4,096.
-
+    - prompt: A page has 4 KB (4,096 bytes). What are the page number and the offset of the virtual address 8,200?
+      choices:
+        - Page 2, offset 8
+        - Page 8, offset 200
+        - Page 2, offset 200
+      answer: 0
+      reveal: 2 × 4,096 = 8,192, so it is page 2. The remainder is 8,200 - 8,192 = 8, so the offset is 8.
 real_life:
   use: |-
-    TLB misses matter for programs that touch huge amounts of memory at random, such as databases and in-memory caches. **Huge pages** (2 MB instead of 4 KB) let one TLB entry cover far more memory. Databases like PostgreSQL can use them; for others, such as Redis, the docs advise turning transparent huge pages off, because they interact badly with `fork`.
+    This matters for programs that jump around in very much memory, such as databases. They often need a translation that isn't in the TLB (a **TLB miss**).
+
+    **Huge pages** can help: with 2 MB instead of 4 KB per page, one entry in the TLB covers much more memory. PostgreSQL can use them. For Redis, the documentation says that you should switch off "transparent huge pages" (Linux then uses them automatically), because they cause problems with `fork`.
   story:
     label: illustrative
     text: |-
-      A team running a large in-memory cache saw high CPU with no obvious hot code. Profiling showed many cycles spent on TLB misses, because the cache touched gigabytes of memory at random.
+      A team had a large cache in memory, and the CPU was very busy. No function in the code explained it. A measurement showed many TLB misses, because the program jumped around in many gigabytes.
 
-      Turning on huge pages for that process cut the misses, and CPU use dropped. The code didn't change.
-
-engineer_note: Page size and TLBs are invisible until you work with very large memory. Then huge pages are the first knob, but read your database's docs before turning them on.
-
+      The team switched on huge pages for this process. After that, there were fewer misses, and the CPU was less busy.
+engineer_note: You need this only for programs with very much memory. Huge pages can help there, but first read the documentation of your database.
 checks:
-- prompt: "Pages are 4 KB (4,096 bytes). Virtual address 12,300 is on page 3, and page 3 maps to frame 5. What is the physical address?"
-  choices:
-  - 12,300
-  - 5,012
-  - 20,492
-  answer: 2
-  explanation: "Keeping the same address is the trap: only the offset is kept. 3 × 4,096 = 12,288, so the offset is 12,300 − 12,288 = 12. Physical address = 5 × 4,096 + 12 = 20,480 + 12 = 20,492."
-
+  - prompt: A page has 4,096 bytes. The virtual address 12,300 is on page 3, and page 3 is in frame 5. What is the physical address?
+    choices:
+      - 12,300
+      - 5,012
+      - 20,492
+    answer: 2
+    explanation: 3 × 4,096 = 12,288, so the offset is 12,300 - 12,288 = 12. The frame starts at 5 × 4,096 = 20,480. So the physical address is 20,480 + 12 = 20,492.
 deck:
-- level: core
-  question: What does the TLB do?
-  weak: It stores pages.
-  s15: The TLB is a small, fast CPU cache of recent virtual-to-physical page translations. A hit skips the page table walk; a miss reads the page table from memory, which is much slower.
-  s45: |-
-    Translating an address means finding the page number's entry in the page table, which on x86-64 is usually a walk through four levels in memory. Doing that on every access would multiply the cost of every load. The TLB caches recent translations, so most accesses hit and translation is nearly free. Misses cost a page table walk. Switching processes means a new page table, so TLB entries for the old process become useless; tagged TLBs reduce that cost. Huge pages help programs with large, random working sets because each entry covers more memory.
-  followup:
-    question: Why are page tables multi-level?
-    answer: A flat table needs an entry for every page in the address space, even unused ones. A tree of tables only creates the parts that are actually used, so mostly-empty address spaces stay cheap.
-
+  - level: core
+    question: What does the TLB do?
+    weak: It stores pages.
+    s15: The TLB is a small, fast CPU cache of recent virtual-to-physical page translations. A hit skips the page table walk; a miss reads the page table from memory, which is much slower.
+    s45: Translating an address means finding the page number's entry in the page table, which on x86-64 is usually a walk through four levels in memory. Doing that on every access would multiply the cost of every load. The TLB caches recent translations, so most accesses hit and translation is nearly free. Misses cost a page table walk. Switching processes means a new page table, so TLB entries for the old process become useless; tagged TLBs reduce that cost. Huge pages help programs with large, random working sets because each entry covers more memory.
+    followup:
+      question: Why are page tables multi-level?
+      answer: A flat table needs an entry for every page in the address space, even unused ones. A tree of tables only creates the parts that are actually used, so mostly-empty address spaces stay cheap.
 resources:
-- title: 'Tech With Nikola, "But, what is Virtual Memory?" (read 18 Dec 2026)'
-  url: https://www.youtube.com/watch?v=A9WLYbE0p-I
-  kind: video
-  level: beginner
-  minutes: 21
-- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (free book) (read 18 Dec 2026)'
-  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-  kind: article
-  level: builder
-  minutes: 30
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Tech With Nikola, "But, what is Virtual Memory?" (read 18 Dec 2026)
+    url: https://www.youtube.com/watch?v=A9WLYbE0p-I
+    kind: video
+    level: beginner
+    minutes: 21
+  - title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (free book) (read 18 Dec 2026)'
+    url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+    kind: article
+    level: builder
+    minutes: 30
 format: v3.1
 worked_scenario:
   domain: address translation
   story:
     label: illustrative
     text: |-
-      This is the lesson's example: 4 KB pages, and virtual address 20,500 in page 5, which the page table maps to frame 9. A TLB with room for 2 translations sits in front of the page table.
+      The example from above: the address 20,500 is on page 5, and page 5 is in frame 9. The TLB in this program has room for only 2 translations. The other frame numbers are invented.
 
-      The program translates addresses close together, then addresses spread over several pages, and counts TLB hits and misses. Frame numbers other than 9 are made up.
-  goal: Translate two runs of addresses through a 2-entry TLB and count its hits and misses.
+      The program first translates addresses that are close together, then addresses on several pages. It counts how often the translation is already in the TLB (**hit**) and how often not (**miss**).
+  goal: Translate two lists of addresses with a TLB for 2 entries, and count the hits and misses.
   code: |-
     PAGE = 4096
     TABLE = {0: 3, 1: 7, 5: 9}           # page -> frame
@@ -154,32 +170,36 @@ worked_scenario:
         spread = run([100, 4196, 20500, 200])
         return [close, spread]
   walkthrough:
-  - line: 5
-    note: 20,500 is page 5, offset 20. The offset is copied across unchanged.
-  - line: 7
-    note: 'A TLB hit skips the page table: the translation is already cached.'
-  - line: 11
-    note: The TLB is tiny. A new translation pushes out an old one.
-  - line: 22
-    note: Addresses spread over 3 pages miss every time; close ones mostly hit.
+    - line: 5
+      note: 20,500 is page 5 with the offset 20. The offset stays the same in the physical address.
+    - line: 7
+      note: If the page is in the TLB, the CPU doesn't have to read the page table.
+    - line: 11
+      note: The TLB is very small. A new entry replaces the oldest one.
+    - line: 22
+      note: 'Close addresses: 3 hits and 2 misses. Addresses on 3 different pages: 0 hits and 4 misses.'
 practice_scenario:
   domain: a sensor with 1 KB pages
   story:
     label: illustrative
     text: |-
-      A small sensor board uses 1 KB pages, and its page table is a list where entry `n` is the frame for page `n`, or `None` if page `n` is not mapped.
+      A small computer for sensors has pages of 1 KB (1,024 bytes). Its page table is a list: the entry at position `n` is the frame of page `n`. `None` means that the page has no frame.
 
-      The team's translator adds the whole virtual address to the frame's start, instead of only the offset.
+      The code of the team adds the whole virtual address to the start of the frame. Only the offset would be correct.
   task: |-
-    Write `translate_all(addresses, page_size, table)`. For each virtual address, split it into page number and offset using `page_size`. If the page is past the end of `table` or its entry is `None`, the answer is `"fault"`.
+    Write `translate_all(addresses, page_size, table)`. For each virtual address:
 
-    Otherwise the answer is `frame * page_size + offset`. Return the list of answers.
+    - Calculate the page number and the offset with `page_size`.
+    - If the page is not in `table`, or its entry is `None`, the result is `"fault"`.
+    - If not, the result is `frame * page_size + offset`.
+
+    Return a list with all results.
   function:
     name: translate_all
     params:
-    - addresses
-    - page_size
-    - table
+      - addresses
+      - page_size
+      - table
   starter: |-
     def translate_all(addresses, page_size, table):
         out = []
@@ -191,53 +211,53 @@ practice_scenario:
                 out.append(table[page] * page_size + vaddr)
         return out
   tests:
-  - name: page 1, offset 6
-    args:
-    - - 1030
-    - 1024
-    - - 4
-      - 6
-    expected:
-    - 6150
-  - name: page 0 keeps its offset
-    args:
-    - - 10
-    - 1024
-    - - 4
-      - 6
-    expected:
-    - 4106
-  - name: past the table
-    args:
-    - - 5000
-    - 1024
-    - - 4
-      - 6
-    expected:
-    - fault
-  - name: an unmapped page
-    args:
-    - - 1500
-    - 1024
-    - - 4
-      - null
-    expected:
-    - fault
-  - name: several at once
-    args:
-    - - 0
-      - 1023
-      - 1024
-    - 1024
-    - - 2
-      - 3
-    expected:
-    - 2048
-    - 3071
-    - 3072
+    - name: page 1, offset 6
+      args:
+        - - 1030
+        - 1024
+        - - 4
+          - 6
+      expected:
+        - 6150
+    - name: page 0 keeps its offset
+      args:
+        - - 10
+        - 1024
+        - - 4
+          - 6
+      expected:
+        - 4106
+    - name: past the table
+      args:
+        - - 5000
+        - 1024
+        - - 4
+          - 6
+      expected:
+        - fault
+    - name: an unmapped page
+      args:
+        - - 1500
+        - 1024
+        - - 4
+          - null
+      expected:
+        - fault
+    - name: several at once
+      args:
+        - - 0
+          - 1023
+          - 1024
+        - 1024
+        - - 2
+          - 3
+      expected:
+        - 2048
+        - 3071
+        - 3072
   hints:
-  - Only the offset (the remainder) is added to the frame's start.
-  - '`divmod(vaddr, page_size)` gives the page and the offset together.'
+    - Add only the offset, so the remainder of the division, to the start of the frame.
+    - '`divmod(vaddr, page_size)` returns the page number and the offset.'
   solution: |-
     def translate_all(addresses, page_size, table):
         out = []

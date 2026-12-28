@@ -38,7 +38,7 @@ All code is real Python. The worked example is run and traced line by line, and 
 
 | # | Lesson | Opens with | The rules | Lab |
 |---|---|---|---|---|
-| **M1** | **Python: the basics, and what surprises you** | | | |
+| **M1** | **Python: the basics and common surprises** | | | |
 | 0 | `python-basics` | What does a shopping bill program need? | All basics in one short lesson (owner, 22 Dec 2026): variables, lists, `if`, loops, dictionaries, functions | |
 | 1 | `function-arguments` | A function changed your list | The parameter is a second name; changing the object shows outside; giving the name a new object doesn't | |
 | 2 | `default-arguments` | An empty cart already has items | The default is made once; every call shares it; use `None` | `mutability-and-default-args` |
@@ -46,7 +46,7 @@ All code is real Python. The worked example is run and traced line by line, and 
 | 4 | `decorators` | The same 5 lines in ten functions | A function goes in; a wrapped one comes out; `@` is short for that | `retry-with-backoff-decorator`, `retry-backoff-injected-sleep` |
 | 5 | `generators` | A big file fills the memory | `yield` hands over one item and pauses; nothing runs until asked; one use only | `generators-memory-streaming` |
 | 6 | `context-managers` | A crash leaves the file open | Enter, do the work, always leave | `custom-context-manager` |
-| **M2** | **Classes** | | | |
+| **M2** | **Classes: data and methods together** | | | |
 | 7 | `classes-objects` | Three lists that must stay in step | A class is the form; an object is a filled form; `self` is this one | |
 | 8 | `encapsulation` | A balance goes below zero | Change data only through methods; the method checks; don't hand out your own list | `bank-ledger-encapsulation-guard` |
 | 9 | `dunder-methods` | `print(order)` shows an address | Python calls `__str__`, `__eq__`, `__lt__` for you | `dunder-methods-evaluator` |
@@ -54,7 +54,7 @@ All code is real Python. The worked example is run and traced line by line, and 
 | 11 | `abstract-classes` | A missing method fails on a customer | An ABC lists what must exist; Python refuses an unfinished class | `abstract-document-parser` |
 | 12 | `composition` | 3 sizes and 4 add-ons need 12 classes | "Is a" or "has a"; keep the parts as objects inside | `composition-food-addon-pricing`, `solid-llm-refactor` |
 | 13 | `dataclasses` (card) | Writing `__init__` again | | |
-| **M3** | **Design patterns** | | | |
+| **M3** | **Design patterns: known solutions for common problems** | | | |
 | 14 | `strategy` | The discount rule changes every week | Put each rule in its own object; pass one in; swap it freely | `oop-llm-provider-strategy`, `rate-limiter-strategy-sliding-window` |
 | 15 | `factory` | The same `if` to create an object in five files | Creating happens in one place; look the name up; unknown name, clear error | `llm-provider-factory` |
 | 16 | `observer` | Placing an order must also do four other things | Others sign up; you announce; you don't know who listens | `oop-observer-event-bus` |
@@ -62,12 +62,12 @@ All code is real Python. The worked example is run and traced line by line, and 
 | 18 | `command` | Undo | Each action is an object with do and undo; keep a stack | `command-undo-history-editor` |
 | 19 | `wrapper` | Extra toppings on a chai | Wrap an object in another with the same methods | `composition-food-addon-pricing` |
 | 20 | `singleton` (card) | One shared object | | |
-| **M4** | **Files and messy data** | | | |
+| **M4** | **Files and data with errors** | | | |
 | 21 | `exceptions` | `except: pass` hides the real bug | Catch the one error you can handle; keep `try` small; raise with a clear message | |
 | 22 | `nested-json` | `KeyError` deep inside a reply | JSON is dicts and lists; one step at a time; stop at the first missing one | `safe-nested-json-resolver`, `flatten-nested-json-telemetry` |
 | 23 | `csv-streaming` | One bad row stops the whole import | One row at a time; everything is text; keep the bad rows aside | `resilient-csv-stream-pipeline` |
 | 24 | `xml-trees` | Deeply nested tags | An element has a tag, attributes, text and children; walk it with recursion | `xml-lca-sibling-pruning` |
-| **M5** | **pandas** | | | |
+| **M5** | **pandas: filter, clean, group and join tables** | | | |
 | 25 | `filter-rows` | A loop over a million rows | A column is one thing; a comparison gives True or False per row; `loc` keeps the True ones | `pandas-loc-boolean-filtering` |
 | 26 | `clean-data` | The average is wrong and nobody notices | Look first; duplicates, types, then gaps; decide what a gap means | `pandas-cleaning-and-imputation` |
 | 27 | `groupby` | Sales for each shop | Split, calculate, put together | `pandas-groupby-aggregations` |

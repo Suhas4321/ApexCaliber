@@ -5,44 +5,37 @@ brick_layer: 3
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does my query do a Full Table Scan even though an index exists on the columns in my WHERE clause?"
-    If you create a composite index on `(dept_id, salary, hire_date)`, the database sorts rows primarily by `dept_id`,
-    secondarily by `salary`, and tertiarily by `hire_date`.
-    If your query executes `WHERE salary > 90000`, the index is completely useless!
-    This is identical to trying to find all people named 'Alice' in a phone book sorted by Last Name:
-    without the Last Name (the leftmost prefix), you must scan every single page.
-  brute_force: >-
-    Adding composite indexes randomly without considering column order, or creating redundant single-column indexes
-    on every column. Redundant indexes slow down INSERT/UPDATE/DELETE operations and waste storage without accelerating queries.
+  problem_it_solves: |-
+    A **composite index** contains several columns, for example department and salary. It is sorted by the first column, and only rows with the same first value are sorted by the second one.
+
+    So a query for the salary alone can't use the order of the index. In this task, you check if a query can use such an index.
+  brute_force: "Create an index for each column, or put the columns in any order. Too many indexes make every insert slower, and with the wrong order, an index doesn't help."
   brute_force_complexity: O(1) syntax, but causes index skip scans or table scans at runtime.
-  key_insight: >-
-    The Leftmost Prefix Rule dictates that a composite index on `(A, B, C)` can only be used by the query optimizer
-    if the WHERE clause filters on a contiguous prefix starting from the first column: `(A)`, `(A, B)`, or `(A, B, C)`.
-    Queries filtering by `(B)`, `(C)`, or `(B, C)` cannot navigate the index tree from the root.
+  key_insight: |-
+    Think of a phone book: it is sorted by last name and then by first name. You find all people with the last name Rao quickly. But for the first name Alice, you must read every page.
+
+    It is the same with an index on `(A, B, C)`: it can be used well only if the query filters by the first column, A. This is called the **leftmost prefix rule**.
   real_world: >-
     Database index optimization across PostgreSQL, MySQL InnoDB, and CockroachDB, avoiding slow query warnings in production APIs.
 
 statement:
   clean: |
-    Implement a query planner index advisor that verifies the composite leftmost prefix rule:
-    `can_use_composite_index(index_cols: list[str], where_cols: list[str]) -> bool`.
-    
-    Given:
-    1. `index_cols`: an ordered list of column names defining a composite index (e.g. `["dept_id", "salary", "hire_date"]`).
-    2. `where_cols`: an unordered list of columns present in the query's `WHERE` clause (e.g. `["salary", "dept_id"]`).
-    
-    Rules for composite index usage:
-    1. If `index_cols` or `where_cols` is empty, return `False`.
-    2. The first column of the composite index (`index_cols[0]`) **must** be present in `where_cols`.
-       If `index_cols[0]` is missing, the query engine cannot enter the B-Tree root, so return `False`.
-    3. The query can use the index if `where_cols` contains a contiguous prefix of `index_cols` starting at position 0.
-       For instance, for `["A", "B", "C"]`:
-       - `["A"]` -> `True`
-       - `["A", "B"]` -> `True`
-       - `["A", "B", "C"]` -> `True`
-       - `["A", "C"]` -> `True` (uses column A of the index, even though C cannot be used for index filtering)
-       - `["B"]` or `["B", "C"]` -> `False` (fails the leftmost prefix rule)
+    Check if a query can use an index with several columns (composite leftmost prefix rule). Write `can_use_composite_index(index_cols, where_cols)`.
+
+    - `index_cols`: the columns of the index in their order, such as `["dept_id", "salary", "hire_date"]`.
+    - `where_cols`: the columns in the `WHERE` part of the query, in any order.
+
+    The rules:
+
+    - If one of the lists is empty, return `False`.
+    - If the first column of the index is in `where_cols`, return `True`.
+    - If it isn't, return `False`.
+
+    For an index on `["A", "B", "C"]`:
+
+    - `["A"]`, `["A", "B"]` and `["A", "B", "C"]`: `True`
+    - `["A", "C"]`: `True`. The index finds the rows for A, and the database then checks C for each of them.
+    - `["B"]` and `["B", "C"]`: `False`
   oa_story: |
     **DynamoDB to PostgreSQL Migration — Index Tuning**
     
@@ -57,10 +50,10 @@ statement:
   examples:
     - input: "index_cols = ['dept_id', 'salary'], where_cols = ['dept_id']"
       output: "True"
-      explanation: "dept_id is index_cols[0], satisfying the leftmost prefix rule."
+      explanation: "dept_id is the first column of the index, so the query can use it."
     - input: "index_cols = ['dept_id', 'salary'], where_cols = ['salary']"
       output: "False"
-      explanation: "Omitting dept_id prevents using the index; requires full table scan."
+      explanation: "The first column, dept_id, is missing. The salaries are sorted only inside each department, so the database must read everything."
   constraints:
     - "index_cols contains between 0 and 10 column names"
     - "where_cols contains between 0 and 10 column names"
@@ -196,9 +189,9 @@ drills:
     hint: "Loop over seq; increment count while item in s, break on first miss."
 
 hints:
-  - "Check if `not index_cols` or `not where_cols`; if so, return `False`."
-  - "Convert `where_cols` to a set for O(1) membership lookups."
-  - "Check if `index_cols[0]` is in the set; if it is, the query can use the leftmost prefix of the index."
+  - "Which column of the index decides if it can be used?"
+  - "First check if one of the lists is empty. If not, `index_cols[0]` would cause an error."
+  - "`return index_cols[0] in where_cols`"
 
 solution:
   code: |
@@ -211,11 +204,11 @@ solution:
             # The Leftmost Prefix Rule mandates that index_cols[0] must be present
             return index_cols[0] in where_set
   explanation: |
-    In relational database B-Trees, an index on `(A, B, C)` sorts first by A.
-    If column A is absent from the query's WHERE clause, the database cannot perform an index range scan
-    because it cannot traverse from the root node.
-    
-    Therefore, the query planner can only use the index if `index_cols[0]` is specified in `where_cols`.
+    An index on `(dept_id, salary)` looks like this: (1, 50), (1, 90), (2, 40), (2, 95). The departments are sorted, but the salaries aren't: 50, 90, 40, 95. So for `salary = 90`, the database can't know where to look.
+
+    Therefore only the first column is important. The order in `WHERE` isn't, because the database sorts this out itself.
+
+    This is the simple rule. Some databases can also use the index without the first column if it has only a few different values. They search the index once for each of these values (**skip scan**). PostgreSQL can do this since version 18.
   time: O(W) where W is number of WHERE columns
   space: O(W) for the lookup set
 

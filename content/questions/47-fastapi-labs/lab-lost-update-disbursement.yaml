@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent concurrent loan disbursements from exceeding a borrower's credit limit across every coroutine interleaving."
-  brute_force: "Reading the current used balance in Read Committed without locking (`tx.get` without `for_update=True`), checking in Python, then writing back."
+  problem_it_solves: "Make sure that two requests at the same moment can't exceed a limit together."
+  brute_force: "Read the used amount, check it in Python, and write the new value. Between reading and writing, another request can read the same old value."
   brute_force_complexity: "Allows both concurrent disbursements to pass the limit check on stale reads, exceeding the credit ceiling and losing updates."
-  key_insight: "Acquire `for_update=True` inside a single `db.begin(\"read_committed\")` transaction so concurrent readers wait until the first disbursement commits."
+  key_insight: "Read the row with for_update=True inside a transaction. This locks the row: a second request has to wait until the first one is finished. Then it reads the new value."
   real_world: "Fintech credit-line disbursements and ledger caps where parallel API calls must never overspend a limit."
 statement:
-  clean: |-
-    A fintech lending API (illustrative) tracks credit lines in the `limits` table using the `mvcc` transactional store. Fill in the `core` slot to implement `POST /disburse` so concurrent loan disbursement requests stay within each borrower's credit limit across every interleaving, missing borrowers return `404`, and non-positive amounts return `422`.
+  clean: |
+    A bank pays out loans, and each customer has a credit limit (an invented example). Two requests for the same customer can arrive at the same moment. If both read the old value, both think that there is enough left, and one change is lost. This is called a **lost update**. In the `core` slot, write `POST /disburse` (a disbursement is a payment of a loan). The limit must hold for every possible order of the steps. The data is in the table `limits`, in the store `mvcc`. Answer with `404` for an unknown customer, and with `422` if the amount is 0 or less.
   oa_story: |-
     Illustrative incident: a small-business lending endpoint under `READ COMMITTED` processed two simultaneous 30,000 draw requests against a 50,000 credit limit and approved both.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Concurrent A & B: POST /disburse {"borrower_id": "acme", "amount": 30000} (limit=50000, used=0)'
     output: 'One returns 201, the other returns 409; final used == 30000'
-    explanation: Pessimistic locking serializes concurrent draws so total disbursed never exceeds 50000.
+    explanation: "The first request uses 30,000 of 50,000. For the second one, 30,000 + 30,000 = 60,000 is too much, so it gets 409."
   - input: 'Concurrent A & B: POST /disburse 20000 and 25000 (limit=50000, used=0)'
     output: 'Both return 201; final used == 45000'
-    explanation: Disjoint sums within the ceiling both commit cleanly without losing either update.
+    explanation: "20,000 + 25,000 = 45,000 is less than 50,000. So both are allowed, and no change is lost."
   constraints:
-  - "Reject amount <= 0 with 422 before modifying state"
-  - "Return 404 when borrower_id does not exist in limits"
-  - "Return 409 when used + amount > limit, leaving used unchanged"
-  - "Under concurrent requests, never lose updates or exceed limit under any schedule interleaving"
+  - "If the amount is 0 or less, answer with 422 and change nothing"
+  - "If borrower_id is not in limits, answer with 404"
+  - "If used + amount is greater than limit, answer with 409 and don't change used"
+  - "If several requests arrive at the same time, no change is lost and the limit is never exceeded, in every possible order of the steps"
 constraint_quiz:
   prompt: Why did two concurrent `POST /disburse` calls of `30000` both succeed under plain `db.begin("read_committed")`?
   options:
@@ -66,9 +66,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Inspect `tx.get` interleavings when two concurrent 30,000 disbursements hit a 50,000 limit."
-- "Read the MVCC `tx.get(..., for_update=True)` entry in the Docs tab."
-- "Use `async with db.begin(\"read_committed\") as tx:` and read `acct = await tx.get(\"limits\", req.borrower_id, for_update=True)` before checking `acct[\"used\"] + req.amount > acct[\"limit\"]`."
+  - "Two requests want 30,000 each, and the limit is 50,000. Go through the steps with tx.get. What does each one read?"
+  - "Read about tx.get(..., for_update=True) in the MVCC part of the Docs tab."
+  - "Use async with db.begin(\"read_committed\") as tx. Read the row with await tx.get(\"limits\", req.borrower_id, for_update=True). Only then check if acct[\"used\"] + req.amount is greater than acct[\"limit\"]."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -102,7 +102,8 @@ solution:
             "remaining": acct["limit"] - new_used,
         }
     # TODO-END core
-  explanation: "Locking the borrower record on read with `for_update=True` forces overlapping transactions to wait for commit/rollback, eliminating stale reads and lost updates across every interleaving."
+  explanation: |
+    With `for_update=True`, the first request locks the row of the customer. The second request waits until the first one has saved its change. Then it reads 30,000 and not 0. 30,000 + 30,000 = 60,000 is more than 50,000, so it gets `409`.
   time: O(1)
   space: O(1)
 pitch_script: "I handled concurrent credit disbursements inside one `db.begin(\"read_committed\")` transaction with `tx.get(..., for_update=True)`, forcing overlapping callers to serialize at the read so the second caller always observes the updated `used` balance and returns `409` cleanly when over limit."

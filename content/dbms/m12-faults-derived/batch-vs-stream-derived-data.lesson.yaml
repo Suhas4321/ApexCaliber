@@ -1,82 +1,99 @@
 id: dbms-m12-batch-vs-stream-derived-data
 track: dbms
 module: dbms-m12
-title: "Batch, stream and derived data: rebuild, do not repair"
-summary: A batch job reads a fixed input and can be rerun. A stream job reads an unbounded log and must handle late events. Both derive data from a system of record, so a derived copy can be rebuilt instead of patched.
+title: 'Batch and stream: two ways to process data'
+summary: A batch job processes a fixed amount of data, for example every night. A stream job processes each event soon after it happens. Both create data that you can calculate again.
 tier: C
 level: advanced
 position: 7
 minutes: 4
-prereqs: [dbms-m12-cdc-and-change-streams]
+prereqs:
+  - dbms-m12-cdc-and-change-streams
 as_of: 2026-12
 sources:
-- title: 'Apache Flink docs, "Timely Stream Processing" and "Windows" (read 21 Dec 2026)'
-  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/
-- title: 'Apache Flink docs, "Concepts: Overview" (read 18 Dec 2026)'
-  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
-- title: 'PostgreSQL docs, "Logical Decoding Concepts" (read 18 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
-
+  - title: Apache Flink docs, "Timely Stream Processing" and "Windows" (read 21 Dec 2026)
+    url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/
+  - title: 'Apache Flink docs, "Concepts: Overview" (read 18 Dec 2026)'
+    url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
+  - title: PostgreSQL docs, "Logical Decoding Concepts" (read 18 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
 reference:
-  intro: Reports, search indexes and caches are derived from a system of record. The choice is how fresh they must be and how you fix them when they are wrong.
+  intro: |-
+    A report, a search index and a cache are **derived data**: they are calculated from the original data. If they are wrong, you don't repair them but calculate them again. There are two ways to do this:
+
+    - **Batch:** a program runs at fixed times and processes a fixed amount of data, for example all orders of yesterday.
+    - **Stream:** a program runs all the time and processes each event soon after it happens.
   table:
-    columns: [Topic, Batch, Stream]
+    columns:
+      - Topic
+      - Batch
+      - Stream
     rows:
-    - [Input, "A bounded set, such as yesterday's files", "An unbounded log that keeps growing"]
-    - [Freshness, "As old as the last run", "Seconds behind the log"]
-    - [Rerun after a bug, "Run the job again on the same input", "Replay the log from an earlier position"]
-    - [Late data, "Arrives with the next run", "Needs rules for events that arrive after their window"]
-    - [Typical use, "Nightly reports, reconciliation, model training", "Alerts, live dashboards, keeping caches and indexes current"]
-    - [Main risk, "A rerun that double counts if the load is not idempotent", "Repeats and out-of-order events"]
-    - [Which time counts, "The event time stored in each record", "Event time (when it happened), not processing time (when it arrived)"]
-    - [Windows, "The whole run, such as one day", "Tumbling (fixed, no overlap) or sliding (overlapping); a window closes when the watermark passes its end"]
-
-engineer_note: 'Say "a derived view is rebuilt from the system of record, by rerunning a batch job or replaying a log, and the load step must be idempotent so a rerun does not double count."'
-
+      - - Data
+        - A fixed amount, for example the files of yesterday
+        - New events all the time
+      - - How current
+        - As old as the last run
+        - A few seconds behind
+      - - After an error in the program
+        - Run it again with the same data
+        - Repeat the events from an earlier position
+      - - Late events
+        - They are included in the next run
+        - You need a rule for them
+      - - Typical use
+        - Reports every night, training of models
+        - Alerts, live numbers, caches
+      - - Typical mistake
+        - After a second run, everything is counted twice
+        - Events arrive twice or in the wrong order
+      - - Which time counts
+        - The time in the data
+        - The time when the event happened, and not when it arrived
+      - - Windows (groups by time)
+        - The whole run, for example one day
+        - Fixed windows, such as each minute, or overlapping ones. A **watermark** decides when a window is finished
+engineer_note: Use batch if a result once per day is enough, and stream if you need it after seconds. Write the results so that a second run doesn't count anything twice.
 checks:
-- prompt: "A nightly job adds yesterday's totals to a summary table. It fails halfway and is rerun. What goes wrong if the load is not idempotent?"
-  choices:
-  - "The first half is counted twice"
-  - "Nothing, reruns are always safe"
-  - "The input is deleted"
-  answer: 0
-  explanation: Batch reruns look safe because the input is fixed. The output is not, so write by replacing a partition or upserting on a key, not by blind addition.
-- prompt: "A stream job sums events per minute. An event for 10:01 arrives at 10:03. What must the job decide?"
-  choices:
-  - "Whether to accept late events into a closed window, and for how long"
-  - "Nothing, it is added automatically"
-  - "To drop all events"
-  answer: 0
-  explanation: Event time and arrival time differ. Every windowed job needs a rule for events that arrive after their window, such as a grace period.
-
+  - prompt: Every night, a program adds the numbers of yesterday to a table. It stops halfway and is started again. What can go wrong?
+    choices:
+      - The first half is counted twice
+      - Nothing, you can always start it again
+      - The original data is deleted
+    answer: 0
+    explanation: 'The first half was already added. So write the results in a way that a second run replaces the old ones: delete the day first, or use an upsert.'
+  - prompt: A stream job adds up the events of each minute. An event from 10:01 arrives at 10:03. What must be decided?
+    choices:
+      - If late events are still accepted, and for how long
+      - Nothing, the event is added automatically
+      - That all events are deleted
+    answer: 0
+    explanation: 'The window for 10:01 may already be finished. So you need a rule, for example: accept late events for 5 more minutes and correct the result.'
 deck:
-- level: core
-  question: What is the difference between batch and stream processing?
-  weak: Batch is old and stream is new.
-  s15: "Batch processes a bounded input in runs. Stream processes an unbounded log continuously."
-  s45: |-
-    A batch job reads a fixed set of data, writes a new output and can be rerun on the same input. A stream job reads events as they arrive and keeps its results up to date, and it must handle late and repeated events. Both turn a source of truth into derived data.
-  followup:
-    question: Which is simpler to reason about?
-    answer: Batch, because the input does not change during a run.
-- level: tradeoff
-  question: How do you fix a derived table that is wrong?
-  weak: Patch the bad rows.
-  s15: "Fix the code and rebuild it from the source, by rerunning the batch or replaying the log."
-  s45: |-
-    Patching rows leaves you unsure what else is wrong. If the derived data comes from a system of record, you can fix the logic and recompute, which gives a clean result you can compare with the old one. That needs the source or log to be retained and the rebuild to be idempotent.
-  followup:
-    question: What do you need to keep?
-    answer: The input or the change log long enough to replay it, or snapshots plus the log after them.
-
+  - level: core
+    question: What is the difference between batch and stream processing?
+    weak: Batch is old and stream is new.
+    s15: Batch processes a bounded input in runs. Stream processes an unbounded log continuously.
+    s45: A batch job reads a fixed set of data, writes a new output and can be rerun on the same input. A stream job reads events as they arrive and keeps its results up to date, and it must handle late and repeated events. Both turn a source of truth into derived data.
+    followup:
+      question: Which is simpler to reason about?
+      answer: Batch, because the input does not change during a run.
+  - level: tradeoff
+    question: How do you fix a derived table that is wrong?
+    weak: Patch the bad rows.
+    s15: Fix the code and rebuild it from the source, by rerunning the batch or replaying the log.
+    s45: Patching rows leaves you unsure what else is wrong. If the derived data comes from a system of record, you can fix the logic and recompute, which gives a clean result you can compare with the old one. That needs the source or log to be retained and the rebuild to be idempotent.
+    followup:
+      question: What do you need to keep?
+      answer: The input or the change log long enough to replay it, or snapshots plus the log after them.
 resources:
-- title: 'Apache Flink docs, "Concepts: Overview" (read 18 Dec 2026)'
-  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
-  kind: docs
-  level: advanced
-  minutes: 10
-- title: 'PostgreSQL docs, "Logical Decoding Concepts" (read 18 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
-  kind: docs
-  level: advanced
-  minutes: 10
+  - title: 'Apache Flink docs, "Concepts: Overview" (read 18 Dec 2026)'
+    url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
+    kind: docs
+    level: advanced
+    minutes: 10
+  - title: PostgreSQL docs, "Logical Decoding Concepts" (read 18 Dec 2026)
+    url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+    kind: docs
+    level: advanced
+    minutes: 10

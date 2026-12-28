@@ -4,28 +4,28 @@ citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Scattering `if self.status == "IDLE": ... elif self.status == "HAS_COIN": ...` across 5 methods causes missed state checks (`dispense()` while empty or refunding twice). Encapsulating behavior per state (`IdleState`, `HasMoneyState`, `SoldOutState`) makes illegal transitions impossible.'
-  brute_force: Duplicating status strings and `if/elif` checks across every user action (`insert_coin`, `select_item`, `cancel`).
+  problem_it_solves: "The same button of a machine does different things, depending on what happened before. With one class per state, each class says what every action does in this state. So you don't forget a case."
+  brute_force: "Check the state with `if` and `elif` in every action. With more states and actions, it is easy to forget a case, for example giving the money back twice."
   brute_force_complexity: Adding one new state (`OUT_OF_STOCK` or `MAINTENANCE`) breaks every un-updated method.
-  key_insight: Each State object owns all legal actions (`insert_coin`, `select_item`, `cancel`) and returns or transitions to the next State explicitly, rejecting invalid actions cleanly.
+  key_insight: "Write one class per state, and give each one the methods `insert`, `select` and `cancel`. The machine stores the current state object and passes each action on to it. So every combination of state and action has its own place in the code."
   real_world: Vending machines, Elevator controllers, Jira/Atlassian workflow transitions, and Ride/Order lifecycles.
 statement:
   clean: |
-    Implement a State-Pattern Vending Machine controller:
-    `run_vending(self, inventory: dict[str, dict], events: list[dict]) -> dict`.
+    Write `run_vending(self, inventory: dict[str, dict], events: list[dict]) -> dict`. It simulates a **vending machine** (a machine that sells drinks and snacks). Use the **state pattern**: one class for each situation of the machine.
 
-    Inputs:
-    - `inventory`: maps `item_id -> {"price": int, "stock": int}`.
-    - `events`: sequential user actions:
-      - `{"type": "insert", "amount": int}`: add `amount` to current balance (only valid when `amount > 0`). Transitions `"IDLE"` -> `"HAS_MONEY"`.
-      - `{"type": "select", "item": str}`:
-        - If state is `"IDLE"` -> error `"insert_money_first"`.
-        - If item unknown or `stock <= 0` -> error `"out_of_stock"` (balance unchanged, stays in `"HAS_MONEY"`).
-        - If `balance < price` -> error `"insufficient_balance"`.
-        - Else deduct `1` stock, subtract `price`, refund change `(balance - price)` to `refunded`, append `item` to `dispensed`, reset `balance = 0`, and transition to `"IDLE"`.
-      - `{"type": "cancel"}`:
-        - If `"HAS_MONEY"`: add `balance` to `refunded`, reset `balance = 0`, transition to `"IDLE"`.
-        - If `"IDLE"`: error `"nothing_to_cancel"`.
+    `inventory` contains the items: `item_id -> {"price": int, "stock": int}`. `stock` is the number of pieces that are left.
+
+    The machine has two states. `"IDLE"` means that no money was inserted, and `"HAS_MONEY"` means that there is some. It starts with `"IDLE"` and a balance of 0. `events` contains the actions of the users:
+
+    - `{"type": "insert", "amount": int}` adds `amount` to the balance, and the state becomes `"HAS_MONEY"`. If `amount` is not above 0, nothing happens.
+    - `{"type": "select", "item": str}` chooses an item. Check in this order:
+      - In the state `"IDLE"`, the error is `"insert_money_first"`.
+      - If the item is unknown or none is left, the error is `"out_of_stock"`.
+      - If the balance is lower than the price, the error is `"insufficient_balance"`.
+      - Otherwise, the machine sells the item. Subtract 1 from the stock, add the change (balance minus price) to `refunded`, and add the item to `dispensed`. The balance becomes 0, and the state becomes `"IDLE"`.
+    - `{"type": "cancel"}` gives the money back. In the state `"HAS_MONEY"`, add the balance to `refunded`. The balance becomes 0, and the state becomes `"IDLE"`. In the state `"IDLE"`, the error is `"nothing_to_cancel"`.
+
+    An error goes into the list `errors` and changes nothing else.
 
     Return `{"state": current_state, "balance": balance, "dispensed": dispensed, "refunded": refunded, "errors": errors}`.
   oa_story: |
@@ -41,7 +41,7 @@ statement:
   examples:
   - input: 'inventory = {"cola": {"price": 40, "stock": 2}}, events = [{"type": "select", "item": "cola"}, {"type": "insert", "amount": 50}, {"type": "select", "item": "cola"}]'
     output: '{"state": "IDLE", "balance": 0, "dispensed": ["cola"], "refunded": 10, "errors": ["insert_money_first"]}'
-    explanation: Rejects select while IDLE, then accepts 50, dispenses cola (price 40), and refunds 10 change.
+    explanation: "The first select comes before the money, so it is an error. Then 50 is inserted. Cola costs 40, so the machine gives back 50 - 40 = 10."
   constraints:
   - 0 <= len(events) <= 100
   - 1 <= len(inventory) <= 20
@@ -257,9 +257,9 @@ drills:
             return balance - price
   hint: Subtract price from inserted balance.
 hints:
-- Create `IdleState` and `HasMoneyState` classes owning `insert()`, `select()`, and `cancel()` methods on a `VendingMachine` context.
-- Deep-copy or clone `inventory` stock values inside `__init__` so input mutation never surprises callers.
-- Reset `balance = 0` and transition back to `IdleState` immediately upon dispensing or cancelling.
+  - "Make a table: two states and three actions give 2 × 3 = 6 cells. What happens in each one?"
+  - "Each cell is one method. The methods get the machine as a parameter, so that they can change its balance, its lists and its state."
+  - "Write `IdleState` and `HasMoneyState`, each with `insert`, `select` and `cancel`. Copy the inventory in `__init__`, so that the input of the caller doesn't change. After selling or cancelling, set the balance to 0 and the state to idle."
 solution:
   code: |
     class IdleState:
@@ -334,7 +334,12 @@ solution:
                 "refunded": vm.refunded,
                 "errors": vm.errors,
             }
-  explanation: Delegates every vending action to explicit `IdleState` and `HasMoneyState` objects, eliminating scattered status checks.
+  explanation: |
+    `VendingMachine` stores all the data and the current state. `handle` passes each action on to the state object, for example with `self.state.select(...)`.
+
+    In `IdleState`, `select` and `cancel` only add an error. In `HasMoneyState`, they check the stock and the price, sell the item or give the money back.
+
+    A state changes the situation by storing another object in `machine.state`. The next action then runs the methods of this object.
   time: O(E) over E input events
   space: O(I + E) for inventory copy and history
 pitch_script: |

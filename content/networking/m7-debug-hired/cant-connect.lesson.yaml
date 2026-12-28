@@ -1,184 +1,185 @@
 id: net-m7-cant-connect
 track: networking
 module: net-m7
-title: "Can't connect: DNS -> TCP -> TLS -> HTTP"
-summary: "How to isolate a broken endpoint one layer at a time with `dig`, `nc -vz`, `openssl s_client` and `curl -v`, and why 'Connection refused' means the opposite of 'Timed out'."
+title: 'No connection: find the error in four steps'
+summary: A request fails, and the reason can be in many places. Learn four commands that show you step by step where it is.
 tier: B
 level: builder
 fast_track: true
 position: 1
 minutes: 8
-prereqs: [net-m5-type-a-url, net-m4-curl-debugging]
-see_also: [os-m8-slow-server-first-minute]
+prereqs:
+  - net-m5-type-a-url
+  - net-m4-curl-debugging
+see_also:
+  - os-m8-slow-server-first-minute
 sources:
-- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
-  url: https://bind9.readthedocs.io/en/latest/manpages.html
-- title: 'OpenBSD manual pages, nc(1) (read 18 Dec 2026)'
-  url: https://man.openbsd.org/nc.1
-- title: 'OpenSSL docs, "openssl-s_client" (read 18 Dec 2026)'
-  url: https://docs.openssl.org/master/man1/openssl-s_client
-- title: 'curl, "curl man page" (read 18 Dec 2026)'
-  url: https://curl.se/docs/manpage.html
-
-question: "You curl `https://api.example.com/health` from a terminal and get an error. Before guessing app bugs or rebooting the host, how do you pinpoint DNS, TCP, TLS or HTTP in four fast checks?"
-
+  - title: BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)
+    url: https://bind9.readthedocs.io/en/latest/manpages.html
+  - title: OpenBSD manual pages, nc(1) (read 18 Dec 2026)
+    url: https://man.openbsd.org/nc.1
+  - title: OpenSSL docs, "openssl-s_client" (read 18 Dec 2026)
+    url: https://docs.openssl.org/master/man1/openssl-s_client
+  - title: curl, "curl man page" (read 18 Dec 2026)
+    url: https://curl.se/docs/manpage.html
+question: You open `https://api.example.com/health` and get an error. It can be the name, the network, the certificate or the app. How do you find out which one, without guessing?
 idea:
   text: |-
-    When a request fails, check one layer at a time from bottom to top. Start with **DNS**: run `dig` to confirm the name maps to the right IP.
+    Check the steps in the order in which a request uses them. The first step that fails shows you the place of the error:
 
-    Next, test **TCP** reachability on the target port (`443`) using `nc -vz` or `curl -v`. Here two errors tell completely different stories on the wire.
+    - **DNS:** does the name lead to the right IP address? Command: `dig`
+    - **TCP:** can you connect to the port? Command: `nc -vz`
+    - **TLS:** is the certificate valid? Command: `openssl s_client`
+    - **HTTP:** what does the app answer? Command: `curl -v`
 
-    **"Connection refused"** means the machine answered fast. It is saying nobody listens on that port.
+    At TCP, there are two different errors, and the difference is important:
 
-    **"Timed out"** means your packets vanished with no reply. A firewall or security group usually dropped them.
-
-    Once TCP connects, test **TLS** (`openssl s_client` or `curl -v`) to verify the certificate. Last, inspect the **HTTP** status code to read what your app returned.
+    - **`Connection refused`:** the computer answered immediately, but no program uses this port. So the network works.
+    - **`timed out`:** no answer came. Usually, a firewall has thrown your packets away.
   figure:
     kind: flow
-    alt: "Four-step isolation checklist from DNS to HTTP: dig for DNS, nc -vz for TCP reachability, openssl s_client for TLS certificate check, and curl -I or curl -v for HTTP status."
-    caption: Test layers in strict order so the first failure names the broken layer.
+    alt: 'Four-step isolation checklist from DNS to HTTP: dig for DNS, nc -vz for TCP reachability, openssl s_client for TLS certificate check, and curl -I or curl -v for HTTP status.'
+    caption: Stop at the first step that fails. The ones after it can't work anyway.
     motion: dot
     nodes:
-    - {id: dns, label: "1 DNS (dig)", sub: "Name -> IP?"}
-    - {id: tcp, label: "2 TCP (nc -vz)", sub: Refused vs Timeout}
-    - {id: tls, label: "3 TLS (s_client)", sub: "Cert + SNI ok?"}
-    - {id: http, label: "4 HTTP (curl -v)", sub: Status 200/5xx, accent: true}
+      - id: dns
+        label: 1 DNS
+        sub: dig
+      - id: tcp
+        label: 2 TCP
+        sub: nc -vz
+      - id: tls
+        label: 3 TLS
+        sub: openssl s_client
+      - id: http
+        label: 4 HTTP
+        sub: curl -v
+        accent: true
     edges:
-    - {from: dns, to: tcp}
-    - {from: tcp, to: tls}
-    - {from: tls, to: http}
-
+      - from: dns
+        to: tcp
+      - from: tcp
+        to: tls
+      - from: tls
+        to: http
 analogy:
   text: |-
-    Think of calling a locked office building before an urgent meeting. First you look up the street address, then test whether the front door opens.
+    You want to visit somebody in an office. First you look up the address (DNS). Then you try the door of the building (TCP), show your ID (TLS), and ask at the reception (HTTP).
 
-    Only inside the lobby do you flash your badge and ask reception for your file. Checking the street address first saves you from blaming reception when the road is closed.
-  breaks: |-
-    You can still phone reception even if the building's front lock sticks. Over the network, **HTTP** cannot send a single byte if **DNS**, **TCP** or **TLS** stops first.
-
+    If the door doesn't open, it makes no sense to complain about the reception. `Connection refused` means that somebody calls: "Nobody works here!" With `timed out`, you knock and hear nothing.
+  breaks: 'If the door of an office is locked, you can still call. In the network, there is no other way: without DNS, TCP and TLS, HTTPS can''t send anything.'
 example:
   text: |-
-    Step one checks whether DNS resolves `api.example.com` to your server's IP (`198.51.100.10`). If `dig` fails with `NXDOMAIN` or the wrong IP, stop debugging the server and fix DNS.
-  figure:
-    kind: command
-    alt: "Simulated output of dig +short api.example.com returning 198.51.100.10."
-    caption: "Simulated output: DNS resolves `api.example.com` to `198.51.100.10`."
-    cmd: "dig +short api.example.com"
-    output: |-
-      198.51.100.10
-    look: "Seeing `198.51.100.10` confirms DNS answered; blank output points to a missing record or wrong resolver."
+    Step 1: does the name lead to the right address? `dig +short` shows only the address.
 
-visual:
-  intro: "Step two probes TCP port `443` directly with `nc -vz` (zero-I/O scan mode with a 3-second timeout)."
+    If nothing comes, or if the address is wrong, repair DNS first. The server itself doesn't matter yet.
   figure:
     kind: command
-    alt: "Simulated output of nc -vz -w 3 198.51.100.10 443 returning Connection refused immediately."
-    caption: "Simulated output: instant `Connection refused` shows the host replied with TCP RST."
-    cmd: "nc -vz -w 3 198.51.100.10 443"
+    alt: Simulated output of dig +short api.example.com returning 198.51.100.10.
+    caption: Example of the output of `dig +short`.
+    cmd: dig +short api.example.com
+    output: 198.51.100.10
+    look: The name leads to `198.51.100.10`. DNS works, so continue with step 2.
+visual:
+  intro: 'Step 2: `nc -vz` only tests if it can connect to the port. `-w 3` means that it waits for at most 3 seconds.'
+  figure:
+    kind: command
+    alt: Simulated output of nc -vz -w 3 198.51.100.10 443 returning Connection refused immediately.
+    caption: Example of the output of `nc -vz -w 3`.
+    cmd: nc -vz -w 3 198.51.100.10 443
     output: |-
       nc: connect to 198.51.100.10 port 443 (tcp) failed:
         Connection refused
-    look: "`Connection refused` returns within milliseconds, proving packets reached `198.51.100.10` and no process bound port `443`."
+    look: '`Connection refused` came immediately. The computer can be reached, but no program uses port 443.'
   predict:
-  - prompt: "You run `nc -vz -w 3 198.51.100.10 443` from your app box and it hangs for 3 full seconds before printing `Operation timed out`. What is the most likely culprit?"
-    choices:
-    - "Packets are being silently dropped on the path, typically by a firewall or security group"
-    - "The web process on port `443` returned HTTP `404`"
-    - "Nginx bound to `0.0.0.0:443` instead of `127.0.0.1:443`"
-    answer: 0
-    reveal: "When packets vanish with no reply, `nc` waits until the 3-second timeout fires. That silence usually means a security group, NACL, or host firewall dropped your SYN."
-
+    - prompt: '`nc -vz -w 3 198.51.100.10 443` waits for 3 seconds and then shows `Operation timed out`. What is probably the reason?'
+      choices:
+        - A firewall throws the packets away
+        - The app answered with `404`
+        - Nginx uses `0.0.0.0:443`
+      answer: 0
+      reveal: No answer came, not even a refusal. Usually, a firewall or a security group has thrown the packets away. If no program used the port, `Connection refused` would come immediately.
 real_life:
-  use: |-
-    When TCP connects but HTTPS fails, pass `-servername` to `openssl s_client` so the server picks the right cert via **SNI**. Add `</dev/null` so it exits right away, and check for `Verify return code: 0 (ok)`.
+  use: 'Step 3: with `openssl s_client`, you see the certificate. With `-servername`, you tell the server which website you want (SNI). `Verify return code: 0 (ok)` means that everything is fine.'
   figure:
     kind: command
-    alt: "Simulated output of openssl s_client -connect 192.0.2.1:443 -servername example.com showing CONNECTED, TLSv1.3 cipher, and Verify return code 0 (ok)."
-    caption: "Simulated output: `openssl s_client` checking TLS chain and SNI on `192.0.2.1:443`."
-    cmd: "openssl s_client -connect 192.0.2.1:443 -servername example.com"
+    alt: Simulated output of openssl s_client -connect 192.0.2.1:443 -servername example.com showing CONNECTED, TLSv1.3 cipher, and Verify return code 0 (ok).
+    caption: Example of the output of `openssl s_client`.
+    cmd: openssl s_client -connect 192.0.2.1:443 -servername example.com
     output: |-
       CONNECTED(00000003)
       depth=0 CN = example.com
       verify return:1
       New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
       Verify return code: 0 (ok)
-    look: "Add `</dev/null` in a real shell so it exits right away; `Verify return code: 0 (ok)` clears TLS."
+    look: 'The last line shows `0 (ok)`: the certificate is valid. Add `</dev/null` at the end of the command, so that it stops by itself.'
   story:
     label: illustrative
     text: |-
-      During a staging rollout, health checks against `api.example.com:443` failed right after a deploy. The on-call engineer started inspecting security groups, assuming a firewall change had blocked traffic.
+      After an update, a service could no longer be reached. The person in charge thought of the firewall and searched there for a long time. But `nc` showed `Connection refused` after only 2 milliseconds.
 
-      Running `nc -vz 198.51.100.10 443` returned `"Connection refused"` in two milliseconds instead of hanging. That instant reset proved packets reached the host, and logs confirmed Nginx had failed to bind `:443` because of a typo in a reloaded config file.
-
-engineer_note: "If `nc -vz` hangs, check routing and firewalls; if it fails instantly with `Connection refused`, log onto that server and check which process owns the port (`ss -tlnp`)."
-
+      If a firewall throws packets away, there is no answer at all. Here, the computer had answered, so the network was fine. The web server Nginx hadn't started, because there was a typing mistake in its settings.
+engineer_note: If the command waits and then stops, look at firewalls and routes. If `Connection refused` comes immediately, look on the server which programs use which ports, with `ss -tlnp`.
 checks:
-- prompt: "A caller runs `curl -v https://api.example.com/health` and sees `* Connection refused` after resolving `198.51.100.10`. What does that tell you immediately?"
-  choices:
-  - "A security group silently dropped the inbound TCP SYN packet"
-  - "DNS could not resolve `api.example.com`"
-  - "The host `198.51.100.10` was reached and rejected the connection because nothing listens on port `443`"
-  answer: 2
-  explanation: "Instant `Connection refused` means DNS succeeded and the target OS sent back a TCP `RST` packet because no socket is listening on port `443` (or the app bound only `127.0.0.1`)."
-- prompt: "You test port `443` with `curl -v` and see TCP connect succeed, followed by an expired certificate warning. Which command inspects the exact leaf and intermediate certificates presented for that hostname?"
-  choices:
-  - "`dig +trace api.example.com`"
-  - "`openssl s_client -connect 198.51.100.10:443 -servername api.example.com </dev/null`"
-  - "`ping -c 3 198.51.100.10`"
-  answer: 1
-  explanation: "`openssl s_client` with `-servername` prints the full certificate chain, expiry dates, and `Verify return code`, whereas `dig` tests DNS and `ping` tests ICMP reachability."
-
+  - prompt: '`curl -v` finds the address `198.51.100.10` and then shows `Connection refused`. What do you know now?'
+    choices:
+      - A firewall has thrown the packet away
+      - DNS couldn't find the name
+      - The computer can be reached, but no program uses port 443
+    answer: 2
+    explanation: DNS works, because the address was found. The computer can be reached, because it answered. But no program accepts connections at port 443.
+  - prompt: The TCP connection works, but then a warning says that the certificate is too old. Which command shows you the certificate?
+    choices:
+      - '`dig +trace api.example.com`'
+      - '`openssl s_client -connect 198.51.100.10:443 -servername api.example.com`'
+      - '`ping -c 3 198.51.100.10`'
+    answer: 1
+    explanation: '`openssl s_client` shows the certificates that the server sends, and their dates. `dig` tests only DNS, and `ping` tests only if the computer can be reached.'
 deck:
-- level: core
-  question: "When an endpoint stops working, in what order should you test layers and how do you tell 'Connection refused' from 'Timed out'?"
-  weak: "Check application logs first and restart Nginx if curl fails."
-  s15: "Test DNS (`dig`), TCP (`nc -vz`), TLS (`openssl s_client`), and HTTP (`curl -v`) in order. 'Connection refused' means the host answered with TCP RST because nothing listens on the port; 'Timed out' means packets vanished, usually a firewall drop."
-  s45: |-
-    Work bottom-up through the four layers because each step requires the one below it. First run `dig` to confirm the domain resolves to the expected IP. Next run `nc -vz -w 3 <ip> <port>` or inspect `curl -v` connection lines: an instant `Connection refused` means packets arrived and the OS sent a TCP `RST` because the service is down or bound to localhost, while a timeout means SYN packets were dropped by a firewall or dead route. After TCP connects, check TLS with `openssl s_client -servername` and finally inspect HTTP headers and status with `curl -v`.
-  followup:
-    question: "Which command shows what process is actually listening on the host once you see Connection refused?"
-    answer: "Run `ss -tlnp` on Linux (`sudo ss -tlnp` to see process names) to inspect listening TCP sockets and verify whether the daemon bound `0.0.0.0:port` or only `127.0.0.1:port`."
-- level: tradeoff
-  question: "Why start with `nc -vz -w 3` and `curl -v` before opening packet captures?"
-  weak: "`nc` gives more detail than packet captures."
-  s15: "Targeted probes take seconds, run safely without root privileges, and separate DNS, TCP, TLS, and HTTP cleanly; packet captures require root and noisy trace inspection, so save them for ambiguous wire drops."
-  s45: |-
-    Layer probes like `dig`, `nc -vz`, and `curl -v` require no elevated OS permissions and pinpoint broken DNS records, dead listeners, or expired certificates in seconds. Dropping directly to `tcpdump` captures huge streams of raw frames that slow down diagnosis unless you already narrowed the symptom to subtle packet loss, retransmissions, or asymmetric routing.
-  followup:
-    question: "Why pass `-servername api.example.com` when probing an IP directly with `openssl s_client`?"
-    answer: "Many hosts serve dozens of TLS domains behind one IP address; without `-servername` (SNI), the server may return the wrong default certificate and fail hostname checks."
-
+  - level: core
+    question: When an endpoint stops working, in what order should you test layers and how do you tell 'Connection refused' from 'Timed out'?
+    weak: Check application logs first and restart Nginx if curl fails.
+    s15: Test DNS (`dig`), TCP (`nc -vz`), TLS (`openssl s_client`), and HTTP (`curl -v`) in order. 'Connection refused' means the host answered with TCP RST because nothing listens on the port; 'Timed out' means packets vanished, usually a firewall drop.
+    s45: 'Work bottom-up through the four layers because each step requires the one below it. First run `dig` to confirm the domain resolves to the expected IP. Next run `nc -vz -w 3 <ip> <port>` or inspect `curl -v` connection lines: an instant `Connection refused` means packets arrived and the OS sent a TCP `RST` because the service is down or bound to localhost, while a timeout means SYN packets were dropped by a firewall or dead route. After TCP connects, check TLS with `openssl s_client -servername` and finally inspect HTTP headers and status with `curl -v`.'
+    followup:
+      question: Which command shows what process is actually listening on the host once you see Connection refused?
+      answer: Run `ss -tlnp` on Linux (`sudo ss -tlnp` to see process names) to inspect listening TCP sockets and verify whether the daemon bound `0.0.0.0:port` or only `127.0.0.1:port`.
+  - level: tradeoff
+    question: Why start with `nc -vz -w 3` and `curl -v` before opening packet captures?
+    weak: '`nc` gives more detail than packet captures.'
+    s15: Targeted probes take seconds, run safely without root privileges, and separate DNS, TCP, TLS, and HTTP cleanly; packet captures require root and noisy trace inspection, so save them for ambiguous wire drops.
+    s45: Layer probes like `dig`, `nc -vz`, and `curl -v` require no elevated OS permissions and pinpoint broken DNS records, dead listeners, or expired certificates in seconds. Dropping directly to `tcpdump` captures huge streams of raw frames that slow down diagnosis unless you already narrowed the symptom to subtle packet loss, retransmissions, or asymmetric routing.
+    followup:
+      question: Why pass `-servername api.example.com` when probing an IP directly with `openssl s_client`?
+      answer: Many hosts serve dozens of TLS domains behind one IP address; without `-servername` (SNI), the server may return the wrong default certificate and fail hostname checks.
 resources:
-- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
-  url: https://bind9.readthedocs.io/en/latest/manpages.html
-  kind: docs
-  level: builder
-  minutes: 15
-- title: 'curl, "curl man page" (read 18 Dec 2026)'
-  url: https://curl.se/docs/manpage.html
-  kind: docs
-  level: builder
-  minutes: 20
-
+  - title: BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)
+    url: https://bind9.readthedocs.io/en/latest/manpages.html
+    kind: docs
+    level: builder
+    minutes: 15
+  - title: curl, "curl man page" (read 18 Dec 2026)
+    url: https://curl.se/docs/manpage.html
+    kind: docs
+    level: builder
+    minutes: 20
 deeper:
-  summary: How `curl -v` splits all four checks into one trace when debugging HTTPS.
+  summary: How curl -v shows all four steps at once.
   minutes: 2
   text: |-
-    In a hurry, **`curl -v https://api.example.com/health`** prints DNS + TCP (`* Connected to ... port 443`), TLS negotiation (`* Server certificate:`), sent HTTP headers (`>`), and response headers (`<`) in a single run.
+    If you have little time, start with `curl -v`. It goes through all four steps and shows how far it gets: first the address, then the connection, then the certificate, and at the end the request (`>`) and the answer (`<`).
 
-    Keep `dig`, `nc -vz -w 3`, and `openssl s_client` nearby for when `curl` times out silently or proxies obscure which IP failed.
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+    Use the single commands if `curl` only waits and shows no reason.
 format: v3.1
 worked_scenario:
   domain: a failed health check after a deploy
   story:
     label: illustrative
     text: |-
-      This is the lesson's staging story. The on-call engineer suspected the firewall, but `nc -vz` said "Connection refused" in 2 ms. A refusal is a reply: the host is reachable and nothing listens on the port.
+      This is the story with the web server that hadn't started. The program gets the results of the four tests and goes through them in order. At the first error, it says what it means.
 
-      The program reads each check's result in order, DNS, TCP, TLS, HTTP, and says what it means. The results are made up.
-  goal: Read the four checks in order and turn the first bad result into a diagnosis.
+      It checks three cases: a refused connection, one without an answer, and one in which everything works. The results are invented.
+  goal: Go through the four tests in order, and explain the first error.
   code: |-
     MEANING = {
         "NXDOMAIN": "DNS: the name does not exist; fix the record",
@@ -202,57 +203,62 @@ worked_scenario:
         firewall = dict(ok, tcp="timed out")
         return [diagnose(staging), diagnose(firewall), diagnose(ok)]
   walkthrough:
-  - line: 3
-    note: 'A refusal means the host sent back a reset: the network works, and no program listens there.'
-  - line: 4
-    note: Silence means something dropped the packets on the way, which is what firewalls do.
-  - line: 10
-    note: 'Check in order and stop at the first failure: a later step cannot work if an earlier one fails.'
-  - line: 21
-    note: Staging was refused, so the app was not running. The firewall was never the problem.
+    - line: 3
+      note: 'Refused means: the computer has answered, but no program uses this port.'
+    - line: 4
+      note: 'Timed out means: no answer at all. Something on the way has thrown the packets away.'
+    - line: 10
+      note: Stop at the first error. The later steps can't work without this one.
+    - line: 21
+      note: In the story, it was refused. So the firewall was not the problem.
 practice_scenario:
   domain: reading nc and curl errors
   story:
     label: illustrative
     text: |-
-      An on-call bot reads the error text from `nc` or `curl` and suggests the layer to look at. Each message has a phrase that gives it away.
+      A program reads the error text of `nc` or `curl` and should say where to search. Certain words show the place.
 
-      The team's bot sends every failure to "network", even when DNS or TLS is at fault.
+      The team's program always answers `network`, also if DNS or the certificate is the problem.
   task: |-
-    Write `layer_for(error)`. Return `"dns"` if the text contains `"Could not resolve host"`, `"app"` if it contains `"Connection refused"`, `"network"` if it contains `"timed out"`, and `"tls"` if it contains `"certificate"`.
+    Write `layer_for(error)`. Return:
 
-    Return `"unknown"` otherwise. Matching ignores upper and lower case.
+    - `"dns"` if the text contains `Could not resolve host`
+    - `"app"` for `Connection refused`
+    - `"network"` for `timed out`
+    - `"tls"` for `certificate`
+
+    If nothing fits, return `"unknown"`. It doesn't matter if the letters are capital or small.
   function:
     name: layer_for
     params:
-    - error
+      - error
   starter: |-
     def layer_for(error):
         return "network"
   tests:
-  - name: a typo in the name
-    args:
-    - 'curl: (6) Could not resolve host: api.exmaple.com'
-    expected: dns
-  - name: nothing listening
-    args:
-    - 'nc: connect to 198.51.100.10 port 443 (tcp) failed: Connection refused'
-    expected: app
-  - name: a firewall
-    args:
-    - 'curl: (28) Connection timed out after 3001 ms'
-    expected: network
-  - name: an old cert
-    args:
-    - 'curl: (60) SSL certificate problem: certificate has expired'
-    expected: tls
-  - name: something else
-    args:
-    - 'curl: (52) Empty reply from server'
-    expected: unknown
+    - name: a typo in the name
+      args:
+        - 'curl: (6) Could not resolve host: api.exmaple.com'
+      expected: dns
+    - name: nothing listening
+      args:
+        - 'nc: connect to 198.51.100.10 port 443 (tcp) failed: Connection refused'
+      expected: app
+    - name: a firewall
+      args:
+        - 'curl: (28) Connection timed out after 3001 ms'
+      expected: network
+    - name: an old cert
+      args:
+        - 'curl: (60) SSL certificate problem: certificate has expired'
+      expected: tls
+    - name: something else
+      args:
+        - 'curl: (52) Empty reply from server'
+      expected: unknown
   hints:
-  - Lower-case both the error and each phrase before comparing.
-  - Check the phrases one by one with `in`.
+    - First write everything in small letters with `error.lower()`.
+    - Check with `in` if the words are in the text.
   solution: |-
     RULES = [("could not resolve host", "dns"),
              ("connection refused", "app"),

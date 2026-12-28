@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent wedged payout worker locks, lock theft on release, and stalled zombie double-payouts using TTL leases, monotonic fencing tokens, and owner-checked lock deletion."
-  brute_force: "Taking a Redis lock without `ex`, blindly calling `r.delete(lease_key)` on release, and updating SQL without comparing a fencing token."
+  problem_it_solves: "Make sure that a worker whose lock has expired can't save anything and can't delete the lock of another worker."
+  brute_force: "Take a lock without a lifetime, delete it at the end without checking who has it, and save without the number. If a worker crashes, the lock stays forever. If it is only slow, it pays although the lock belongs to somebody else."
   brute_force_complexity: "Crashed workers lock payouts forever, slow workers steal active peers' locks, and zombie commits double-pay batches."
-  key_insight: "Acquire `lease:payout` atomically with `nx=True, ex=30` storing `{worker}:{fence}` (`r.incr`), enforce `WHERE id = 'payout' AND last_fence < ?` inside `labdb.transaction()`, and check exact `{worker}:{fence}` equality before deleting `lease:payout`."
+  key_insight: "When a worker takes the lock, r.incr creates the next number, and SET with nx=True and ex=30 stores the worker and the number. Saving works only if the number is greater than last_fence in the database. Giving back works only if the lock still contains exactly this worker and this number."
   real_world: "Scheduled disbursement workers requiring single-writer mutual exclusion and crash/pause safety."
 statement:
-  clean: |-
-    A fintech payout coordinator (illustrative) uses Redis (`lease:payout`, `fence:payout`) for worker leases and SQLite (`payout_state`) for committed totals. Fill in the `core` slot to implement lease acquire, fenced payout commit, and owner-checked lease release so expired holders cannot commit stale writes or delete another worker's active lock.
+  clean: |
+    A payout coordinator (an invented example) makes sure that only one worker pays out money at a time. A worker takes a **lock** in Redis before it starts. The lock expires by itself after some time, and such locks are called leases. But a worker can be stopped for longer than this time, and then continue although another worker already has the lock. So each lock also gets a number that always grows, the **fencing token**. In the `core` slot, write the routes for taking the lock, for saving a payout with its number, and for giving the lock back. The keys in Redis are `lease:payout` and `fence:payout`, and the table is `payout_state`.
   oa_story: |-
     Illustrative incident: a payout worker paused for garbage collection past its lease TTL; a backup worker ran the batch cleanly, yet the paused worker woke up and committed a second payout with zero storage rejection.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Worker A acquires lease (fence 1), advance 35s, Worker B acquires (fence 2) and commits 100, then stale Worker A sends commit (fence 1)'
     output: 'B commits 200 OK (total_paid=100); stale A receives 409 Conflict (total_paid remains 100)'
-    explanation: Storage validates last_fence < incoming fence_token atomically, blocking stale writes from zombie workers.
+    explanation: "After 35 seconds, the lock of A has expired, and B gets number 2. B saves 100. A still has number 1, and 1 is not greater than 2, so A gets 409."
   - input: 'Worker A calls release (fence 1) while Worker B holds lease (fence 2)'
     output: '409 Conflict; Worker B keeps exclusive hold of the lease'
-    explanation: Owner-checked release refuses deleting another worker's active lock.
+    explanation: "The lock contains worker B and number 2. A sends number 1, so the lock isn't deleted."
   constraints:
-  - "POST /locks/payout/acquire sets a 30s TTL lease with a monotonically increasing integer fence_token, returning 201 or 409 if currently held"
-  - "After 30s elapses without release, a second worker can acquire a higher fence_token cleanly"
-  - "POST /payouts/commit updates total_paid only if incoming fence_token > last_fence stored in payout_state, returning 409 on stale tokens"
-  - "POST /locks/payout/release removes lease:payout only when stored holder matches {worker}:{fence_token}, returning 409 otherwise"
+  - "POST /locks/payout/acquire creates a lock for 30 seconds with a fence_token that grows each time. It answers with 201, or with 409 if somebody has the lock"
+  - "If a worker doesn't give the lock back, another one can take it after 30 seconds and gets a greater fence_token"
+  - "POST /payouts/commit changes total_paid only if the sent fence_token is greater than last_fence in payout_state. If not, it answers with 409"
+  - "POST /locks/payout/release deletes lease:payout only if it contains {worker}:{fence_token}. If not, it answers with 409"
 constraint_quiz:
   prompt: "Why must `POST /payouts/commit` reject `fence_token: 1` after `fence_token: 2` already committed even if `lease:payout` expired?"
   options:
@@ -79,9 +79,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Test what happens when Worker A stalls past 30s, Worker B acquires token 2 and commits, and then stale Worker A tries both commit and release with token 1."
-- "Keep lease acquisition atomic with bounded TTL and an increasing token counter, validate monotonicity at storage write time, and compare the holder value before releasing; see the Docs tab."
-- "In acquire, fail `409` if `await r.exists(\"lease:payout\")`, get `fence = await r.incr(\"fence:payout\")`, and acquire `await r.set(\"lease:payout\", f\"{body.worker}:{fence}\", nx=True, ex=LEASE_TTL)` (`409` if lost). In commit, execute `UPDATE payout_state SET last_fence = ?, total_paid = total_paid + ? WHERE id = 'payout' AND last_fence < ?` (`409` if `rc == 0`)."
+  - "Play it through: worker A stops for more than 30 seconds. Worker B takes the lock with number 2 and saves. Then A wakes up and tries to save and to give back with number 1. What must happen?"
+  - "Take the lock in one step and with a lifetime. Let the database compare the numbers when it saves. And before you delete the lock, check who has it. See the Docs tab."
+  - "To take it: answer with 409 if lease:payout exists. Get the number with r.incr(\"fence:payout\"), and store worker:number with nx=True and ex=LEASE_TTL. To save: UPDATE payout_state SET last_fence = ?, total_paid = total_paid + ? WHERE id = 'payout' AND last_fence < ?, and answer with 409 if no row was changed."
 solution:
   code: |
     import redis.asyncio as redis
@@ -141,7 +141,8 @@ solution:
         await r.delete("lease:payout")
         return {"released": True}
     # TODO-END core
-  explanation: "Combining TTL leases (`ex=30`), monotonic `fence:payout` increments enforced atomically in SQL (`WHERE last_fence < ?`), and owner-checked lock deletion stops wedged locks, zombie writes, and accidental lock theft."
+  explanation: |
+    There are three protections. `ex=30` removes the lock if a worker crashes. The number stops an old worker: its number 1 is not greater than the stored 2, so the `UPDATE` changes no row, and the answer is `409`. And before the lock is deleted, the code compares the worker and the number, so nobody deletes the lock of another worker.
   time: O(1)
   space: O(1)
 pitch_script: "I implemented `acquire`, `commit`, and `release` with TTL-bounded Redis leases (`ex=30`), storage-enforced monotonic fencing checks (`WHERE id = 'payout' AND last_fence < ?` returning `409` for stale zombies), and exact `{worker}:{fence_token}` comparisons before `r.delete`."

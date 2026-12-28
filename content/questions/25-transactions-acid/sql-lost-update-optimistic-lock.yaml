@@ -4,24 +4,45 @@ citadel_id: sql_dbms
 brick_layer: 4
 runner_type: sql_sqlite
 concept:
-  problem_it_solves: When two concurrent transactions read the same inventory item at stock = 10, both subtract 1 and write
-    stock = 9 back, losing one update! Optimistic Concurrency Control (OCC) solves this by appending a `version` column to
-    the record. When updating, the client specifies the version it read (`WHERE id = 1 AND version = client_version`). If
-    another transaction incremented the version first, the update affects 0 rows, preventing the lost update.
-  brute_force: Pessimistic table locking (`LOCK TABLES Inventory WRITE`), serializing all reads and crippling database throughput.
+  problem_it_solves: "Two customers see a stock of 10 at the same moment. Each one buys one item, and both write 9. But the correct number is 8. One change was lost. This is called a **lost update**."
+  brute_force: "Lock the whole table for each purchase. Then nothing can be lost, but all others must wait, also if they buy a different product."
   brute_force_complexity: High lock contention and severe latency bottlenecks under concurrent traffic.
-  key_insight: Checking `client_version = current_version` verifies that no intervening transaction modified the row since
-    it was read, allowing safe commits while rejecting stale versions.
+  key_insight: |-
+    Each row has a **version**, a number that increases with every change. Whoever wants to change the row sends the version that they have read.
+
+    - If it is still the current one, nobody has changed the row, and the change is saved.
+    - If not, somebody was faster, and the change is refused.
+
+    This is called **optimistic locking**, because nothing is locked: you expect that there is rarely a conflict.
   real_world: E-commerce checkout stock decrements, flight seat reservation, and Google Docs collaborative editing.
 statement:
-  clean: "Write a SQL query to simulate optimistic locking and lost update detection on inventory purchase orders.\n\nTable\
-    \ schemas:\n```sql\nCREATE TABLE Inventory (\n    id INTEGER PRIMARY KEY,\n    product TEXT,\n    stock INTEGER,\n   \
-    \ version INTEGER\n);\n\nCREATE TABLE PurchaseOrders (\n    order_id INTEGER PRIMARY KEY,\n    product_id INTEGER,\n \
-    \   quantity INTEGER,\n    client_version INTEGER\n);\n```\n\nEvaluation Rules:\n1. Join `PurchaseOrders po` with `Inventory\
-    \ i` on `po.product_id = i.id`.\n2. Compare `po.client_version` against `i.version`:\n   - If `po.client_version = i.version`:\
-    \ update is safe, `outcome = 'SUCCESS_COMMITTED'`.\n   - If `po.client_version != i.version`: lost update collision detected,\
-    \ `outcome = 'REJECTED_STALE_VERSION'`.\n3. Return columns:\n   - `order_id`\n   - `product`\n   - `quantity`\n   - `client_version`\n\
-    \   - `current_version`: aliased from `i.version`\n   - `outcome`\n\nOrder by `po.order_id` ascending."
+  clean: |
+    This task is about optimistic locking and lost update detection. Check for each order if it was made with the current version of the product.
+
+    ```sql
+    CREATE TABLE Inventory (
+        id INTEGER PRIMARY KEY,
+        product TEXT,
+        stock INTEGER,
+        version INTEGER
+    );
+
+    CREATE TABLE PurchaseOrders (
+        order_id INTEGER PRIMARY KEY,
+        product_id INTEGER,
+        quantity INTEGER,
+        client_version INTEGER
+    );
+    ```
+
+    `client_version` is the version that the customer saw. Join each order with its product (`product_id` is the id in `Inventory`) and compare the two versions:
+
+    - **Equal:** `outcome` is `'SUCCESS_COMMITTED'`.
+    - **Different:** `outcome` is `'REJECTED_STALE_VERSION'`. Stale means that the version is out of date.
+
+    Only compare. Don't change the stock or the version.
+
+    Return the columns `order_id`, `product`, `quantity`, `client_version`, `current_version` (the version in `Inventory`) and `outcome`, sorted by `order_id`.
   oa_story: '**KiranaKart Flash Sale — Concurrency Collision Audit**
 
 
@@ -39,7 +60,7 @@ statement:
   examples:
   - input: 'Inventory: [(1, ''Laptop'', 10, 1)]; PurchaseOrders: [(101, 1, 1, 1), (102, 1, 1, 2)]'
     output: '[(101, ''Laptop'', 1, 1, 1, ''SUCCESS_COMMITTED''), (102, ''Laptop'', 1, 1, 2, ''REJECTED_STALE_VERSION'')]'
-    explanation: Order 101 matches current version 1 (committed). Order 102 expects version 2 when current is 1 (rejected).
+    explanation: "The current version is 1. Order 101 was made with version 1, so it is accepted. Order 102 has version 2, which is different, so it is refused."
   constraints:
   - 1 <= len(Inventory) <= 1000
   - 1 <= len(PurchaseOrders) <= 1000
@@ -179,28 +200,21 @@ drills:
     '
   hint: Alias `i.version AS current_version`.
 hints:
-- Join `PurchaseOrders po` to `Inventory i` on `po.product_id = i.id`.
-- 'Use a CASE statement: `WHEN po.client_version = i.version THEN ''SUCCESS_COMMITTED'' ELSE ''REJECTED_STALE_VERSION''`.'
-- '| # Pseudocode Blueprint
-
-  | SELECT po.order_id, i.product, po.quantity, po.client_version,
-
-  |        i.version AS current_version,
-
-  |        CASE WHEN po.client_version = i.version THEN ''SUCCESS_COMMITTED''
-
-  |             ELSE ''REJECTED_STALE_VERSION'' END AS outcome
-
-  | FROM PurchaseOrders po JOIN Inventory i ON po.product_id = i.id
-
-  | ORDER BY po.order_id;'
+  - "You need the version of the order and the version of the product in one row. Join both tables with `po.product_id = i.id`."
+  - "Use `CASE` to compare `po.client_version` with `i.version`."
+  - "`CASE WHEN po.client_version = i.version THEN 'SUCCESS_COMMITTED' ELSE 'REJECTED_STALE_VERSION' END AS outcome`. The other version is `i.version AS current_version`."
 solution:
   code: "SELECT\n    po.order_id,\n    i.product,\n    po.quantity,\n    po.client_version,\n    i.version AS current_version,\n\
     \    CASE\n        WHEN po.client_version = i.version THEN 'SUCCESS_COMMITTED'\n        ELSE 'REJECTED_STALE_VERSION'\n\
     \    END AS outcome\nFROM PurchaseOrders po\nJOIN Inventory i ON po.product_id = i.id\nORDER BY po.order_id;\n"
-  explanation: Joining the purchase orders with the inventory records compares the client's cached version against the live
-    row version. Orders matching the current database version commit safely, while orders carrying stale versions are flagged
-    as concurrency conflicts, preventing lost updates.
+  explanation: |
+    After the join, each row contains the version that the customer saw and the current one. `CASE` compares them.
+
+    In a real app, you do the check directly in the change:
+
+    `UPDATE Inventory SET stock = stock - 1, version = version + 1 WHERE id = 1 AND version = 1`
+
+    If somebody was faster, the version is already 2, and this command changes 0 rows. Then the app loads the product again and repeats the purchase.
   time: O(P + I) hash join
   space: O(I) for in-memory inventory hash table
 pitch_script: '**(Clarify)** "We need to evaluate incoming purchase orders against live inventory versions to identify which

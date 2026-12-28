@@ -5,40 +5,30 @@ brick_layer: 2
 runner_type: sql_sqlite
 
 concept:
-  problem_it_solves: >-
-    "How do we query the top 3 highest unique earners in every department when salaries can have ties?"
-    Standard RANK() or ROW_NUMBER() skips rank numbers on ties (e.g. if two engineers earn $120k, ROW_NUMBER assigns 1 and 2,
-    while RANK assigns 1, 1, 3).
-    DENSE_RANK() ensures tied salaries share the same tier (1, 1, 2) without skipping numbers,
-    ensuring all top-3 salary bands and all employees in those bands are captured.
-  brute_force: >-
-    Correlated subqueries counting how many distinct salaries in the same department are strictly greater than the current employee:
-    `WHERE (SELECT COUNT(DISTINCT e2.salary) FROM Employee e2 WHERE e2.departmentId = e1.departmentId AND e2.salary > e1.salary) < 3`.
-    This executes an O(N) subquery for every single row in the table, resulting in quadratic O(N^2) complexity.
+  problem_it_solves: "You need everybody whose salary is one of the three highest in their department. If several people earn the same, they count as one place, and all of them should be in the result."
+  brute_force: "For each person, count in a subquery how many different salaries in the department are higher. If there are fewer than 3, the person is in the result. This is correct, but for a large table it is slow, because the subquery runs again for each row."
   brute_force_complexity: O(N^2) time due to correlated subquery scans per row.
-  key_insight: >-
-    Using a Common Table Expression (CTE) with `DENSE_RANK() OVER (PARTITION BY departmentId ORDER BY salary DESC)`
-    partitions the dataset by department and ranks rows in a single sorted pass. Slicing with `WHERE rk <= 3`
-    filters the top 3 tiers in linearithmic O(N log N) time.
+  key_insight: |-
+    There are three functions for a rank. For the salaries 90, 85, 85, 70, they give:
+
+    - `ROW_NUMBER`: 1, 2, 3, 4. Equal salaries get different numbers.
+    - `RANK`: 1, 2, 2, 4. After equal salaries, a number is missing.
+    - `DENSE_RANK`: 1, 2, 2, 3. Equal salaries have the same number, and no number is missing.
+
+    "The three highest different salaries" is exactly `DENSE_RANK <= 3`.
   real_world: >-
     LeetCode 185 (Department Top Three Salaries), sales leaderboard generation, and cloud resource consumption top-talker reports.
 
 statement:
   clean: |
-    Write a SQL query to find the department top salaries for the top three unique earners in each department.
-    
-    A company's executives want to see who earns the most money in each of the company's departments.
-    A high earner in a department is an employee who has a salary in the **top three unique salaries** for that department.
-    
-    Return the result table with columns: `Department`, `Employee`, `Salary`.
-    
-    Table schemas:
+    Find the department top salaries: for each department, all employees whose salary is one of the **three highest different salaries** there.
+
     ```sql
     CREATE TABLE Department (
       id INTEGER PRIMARY KEY,
       name TEXT
     );
-    
+
     CREATE TABLE Employee (
       id INTEGER PRIMARY KEY,
       name TEXT,
@@ -46,6 +36,10 @@ statement:
       departmentId INTEGER
     );
     ```
+
+    If several people have the same salary, all of them are in the result. So there can be more than three people per department.
+
+    Return the columns `Department`, `Employee` and `Salary`.
   oa_story: |
     **Compensation & Engineering Leadership — Executive Review**
     
@@ -58,7 +52,7 @@ statement:
   examples:
     - input: "Employee table has IT employees [Max: 90k, Joe: 85k, Randy: 85k, Will: 70k, Janet: 69k]"
       output: "IT high earners are Max (90k, rank 1), Joe & Randy (85k, rank 2), and Will (70k, rank 3)"
-      explanation: "Max is rank 1. Joe and Randy tie for rank 2. Will is rank 3. Janet is rank 4 and excluded."
+      explanation: "The different salaries are 90k, 85k, 70k and 69k. The three highest are 90k, 85k and 70k. Joe and Randy both earn 85k, so four people are in the result. Janet with 69k isn't."
   constraints:
     - "Employee table contains between 0 and 10^5 rows"
     - "Department table contains between 1 and 100 rows"
@@ -218,9 +212,9 @@ drills:
     hint: "Filter with `WHERE rk <= 3` in the outer query."
 
 hints:
-  - "Join `Employee e` with `Department d` on `e.departmentId = d.id`."
-  - "Use `DENSE_RANK() OVER (PARTITION BY e.departmentId ORDER BY e.salary DESC) AS rk` inside a CTE."
-  - "In the outer SELECT query, filter `WHERE rk <= 3`."
+  - "The ranking must start again in each department, and equal salaries must have the same rank. Which window function doesn't leave out a number after that?"
+  - "In a query with `WITH`, join both tables and calculate `DENSE_RANK() OVER (PARTITION BY e.departmentId ORDER BY e.salary DESC) AS rk`."
+  - "In the main query, use `WHERE rk <= 3`. This isn't possible in the first query, because `WHERE` runs before the window functions."
 
 solution:
   code: |
@@ -237,10 +231,16 @@ solution:
     FROM Ranked
     WHERE rk <= 3;
   explanation: |
-    1. The CTE `Ranked` performs an inner join between `Employee` and `Department`.
-    2. `DENSE_RANK() OVER (PARTITION BY e.departmentId ORDER BY e.salary DESC)` partitions calculations by department.
-       Because it uses dense ranking, employees with identical salaries share the exact same rank tier without creating gaps.
-    3. The outer query filters `WHERE rk <= 3`, capturing all employees whose salary falls within the top three unique tiers.
+    The query `Ranked` joins each employee with the department and calculates the rank. `PARTITION BY` starts again with 1 in each department.
+
+    For IT:
+
+    - Max, 90k: 1
+    - Joe and Randy, 85k: 2
+    - Will, 70k: 3
+    - Janet, 69k: 4
+
+    The main query keeps the ranks 1 to 3, so Janet isn't in the result.
   time: O(N log N) for sorting partitioned windows
   space: O(N) for CTE intermediate table state
 

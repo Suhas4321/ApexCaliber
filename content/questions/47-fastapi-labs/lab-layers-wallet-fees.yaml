@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Separate HTTP routing from business fee rules and repository persistence so both HTTP requests and direct service callers share one fee calculation."
-  brute_force: "Computing fees and mutating WALLETS directly inside the FastAPI route handler."
+  problem_it_solves: "Write a rule, such as a fee, only once, so that every part of the program uses the same one."
+  brute_force: "Calculate the fee and change WALLETS directly in the route. Every other part of the program that needs the fee then has to copy the calculation."
   brute_force_complexity: "Duplicates fee logic across endpoints/workers and forces unit tests through HTTP."
-  key_insight: "Implement fee calculation and transfer orchestration inside WalletService(repo), raise domain errors on invalid state, and map them to 404/409/422 in the router."
+  key_insight: "WalletService(repo) calculates the fee and does the transfer. If something is wrong, it raises its own errors and knows nothing about HTTP. The route catches them and answers with 404, 409 or 422."
   real_world: "Fintech wallet APIs where transfer fees must stay identical across HTTP endpoints, scheduled payouts, and unit tests."
 statement:
-  clean: |-
-    A fintech wallet service (illustrative) exposes an internal check route `/_service-check` that calls `WalletService` directly without HTTP, alongside a public `POST /transfers` endpoint. Fill in the `core` slot to implement the service layer, its dependency provider, and the transfer route so fees live in the service and errors map cleanly at the HTTP edge.
+  clean: |
+    A wallet service moves money between customers and takes a fee (an invented example). There are two ways to use it: the public route `POST /transfers`, and the internal route `/_service-check`, which calls the class `WalletService` directly. In the `core` slot, write this class, the function that provides it, and the route. The fees live in the service, so both ways calculate the same fee. Errors become HTTP status codes only in the route.
   oa_story: |-
     Illustrative scenario: a wallet team calculated transfer fees inside the HTTP route handler, so a background payout job imported a stale copy of the formula and undercharged fees.
   trigger_keywords:
@@ -20,14 +20,14 @@ statement:
   examples:
   - input: 'POST /transfers {"src": "w1", "dst": "w2", "amount": 1000}'
     output: '200 OK {"src": "w1", "dst": "w2", "amount": 1000, "fee": 20, "total_debit": 1020, "src_balance": 3980}'
-    explanation: WalletService computes a 2% fee (minimum 1) and debits amount + fee atomically via WalletRepo.
+    explanation: "The fee is 1,000 × 2 / 100 = 20, so `w1` pays 1,020. Its new balance is 5,000 − 1,020 = 3,980."
   - input: 'GET /_service-check'
     output: '200 OK {"fee": 20, "total_debit": 1020}'
-    explanation: Non-HTTP callers invoke WalletService directly without FastAPI Request or HTTPException.
+    explanation: "The internal check calls the class directly and gets the same fee as the route."
   constraints:
-  - "The service calculates a 2% fee (integer floor amount * 2 // 100, minimum 1) and debits amount + fee from src while crediting amount to dst"
-  - "Calling WalletService directly via /_service-check works without HTTP parameters and reports fee == 20 and total_debit == 1020 for amount 1000"
-  - "An unknown wallet answers 404; insufficient balance answers 409; non-positive amount answers 422"
+  - "The fee is 2% of the amount, amount * 2 // 100, rounded down, but at least 1. src pays amount + fee, and dst gets amount"
+  - "/_service-check calls WalletService without HTTP. For the amount 1000, it returns fee == 20 and total_debit == 1020"
+  - "Answer with 404 for an unknown wallet, with 409 if there isn't enough money, and with 422 if the amount is 0 or less"
 constraint_quiz:
   prompt: Why does `/_service-check` instantiate `WalletService(WalletRepo())` directly rather than calling the FastAPI route?
   options:
@@ -92,9 +92,9 @@ starter_code: |
       svc = WalletService(WalletRepo())
       return svc.transfer("w1", "w2", 1000)
 hints:
-- "Which class does `/_service-check` instantiate directly, and which domain exceptions are already defined in the scaffold?"
-- "Keep arithmetic and `WalletRepo` calls inside `WalletService`, and keep `HTTPException` only in the router; check the Docs tab on Dependencies."
-- "In `WalletService`, compute `max(1, (amount * 2) // 100)` inside `calculate_fee(amount)`, validate positive amount (`InvalidAmount`), check both wallets exist (`WalletNotFound`), check `src_bal >= amount + fee` (`InsufficientFunds`), update balances via `self.repo`, and map those three exceptions to 422, 404, and 409 in `POST /transfers`."
+  - "Which class does /_service-check use directly? Which errors are already defined in the given code?"
+  - "The calculation and the calls to WalletRepo belong into WalletService. HTTPException belongs only into the route. Read about Dependencies in the Docs tab."
+  - "In calculate_fee(amount), return max(1, (amount * 2) // 100). In transfer, check the amount (InvalidAmount), both wallets (WalletNotFound), and the balance, which must be at least amount + fee (InsufficientFunds). Then change the balances with self.repo. In the route, turn these errors into 422, 404 and 409."
 solution:
   code: |
     from fastapi import Depends, FastAPI, HTTPException
@@ -173,7 +173,8 @@ solution:
     async def service_check():
         svc = WalletService(WalletRepo())
         return svc.transfer("w1", "w2", 1000)
-  explanation: "Putting `calculate_fee` and `transfer` in `WalletService` decouples domain rules from HTTP, while the router injects the service with `Depends` and translates domain exceptions to `422`, `404`, and `409`."
+  explanation: |
+    `calculate_fee` and `transfer` are in `WalletService` and don't use HTTP. So the internal check can call them directly. The route gets the service with `Depends` and turns each error into its status code: `422` for a wrong amount, `404` for a missing wallet, and `409` if there isn't enough money.
   time: O(1)
   space: O(1)
 pitch_script: "I placed the 2% fee calculation and balance checks inside `WalletService`, kept `WalletRepo` focused purely on storage reads/writes, and wired `POST /transfers` as a thin router mapping domain errors to 422, 404, and 409."

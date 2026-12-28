@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Prevent double transfers under client retries and parallel duplicate requests using atomic Idempotency-Key claims, stored response replay, and payload mismatch checks."
-  brute_force: "Checking Redis after SQL execution or calling r.get without an upfront SET NX in_progress lock."
+  problem_it_solves: "Make sure that a repeated request, or two requests at the same moment, move the money only once."
+  brute_force: "Move the money first and store the key afterwards. Or look for the key and store it in a second step. In both cases, two requests at the same moment both find no key."
   brute_force_complexity: "Double-debits accounts on parallel clicks and fails to reject altered bodies reusing an old key."
-  key_insight: "Atomically claim `idem:{key}` with `SET ... NX EX` holding `in_progress` and `sha256(body)`, execute SQL once, save `done` + serialized response, replay exact body on matching retry, and raise `422` on payload mismatch."
+  key_insight: "Reserve the key idem:{key} with SET, NX and EX before anything else, together with a hash of the data. Then move the money once, and store the state done with the complete answer. A second request returns this answer if the hash is the same, or gets 422 if it is different."
   real_world: "Payment and wire transfer endpoints preventing double charges on shaky mobile networks."
 statement:
-  clean: |-
-    A fintech transfers API (illustrative) credits accounts in SQLite (`accounts` and `transfers` tables) and tracks client retries in Redis via the `Idempotency-Key` header. Fill in the `core` slot to implement `POST /transfers` so matching retries replay the original response without duplicating SQL writes, altered bodies return `422`, and parallel duplicate requests transfer money only once.
+  clean: |
+    An API moves money between accounts (an invented example of fintech transfers, so transfers in a financial app). If a client gets no answer, it sends the request again with the same `Idempotency-Key`. The accounts and transfers are in SQLite (`accounts` and `transfers`), and the keys are in Redis. In the `core` slot, write `POST /transfers`. A repeated request gets the first answer again and moves no money, the same key with other data gets `422`, and even two requests at the same moment move the money only once.
   oa_story: |-
     Illustrative incident: mobile users double-tapping Transfer Pay and retrying timed-out requests created duplicate wire entries because `/transfers` ran SQL unconditionally and checked Redis only after committing.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Two POST /transfers with Idempotency-Key: k-1 and {"to": "bob", "amount": 250}'
     output: 'Both return 201 with identical JSON body; SQLite transfers count == 1, bob balance == 250'
-    explanation: Matching retries replay the stored response directly with zero extra DB transfers.
+    explanation: "The second request gets the stored answer. There is only one transfer, so Bob has 250 and not 500."
   - input: 'POST /transfers with Idempotency-Key: k-1 and {"to": "bob", "amount": 900}'
     output: '422 Unprocessable Entity'
-    explanation: Reusing an active idempotency key with a different payload is rejected cleanly.
+    explanation: "The key `k-1` belongs to the amount 250. Now the amount is 900, so the hash is different, and the answer is 422."
   constraints:
-  - "POST /transfers requires Idempotency-Key header (422 if missing) and positive amount (422 if <= 0)"
-  - "Matching retry with the same Idempotency-Key replays the exact saved response JSON without running another SQL transfer"
-  - "Reusing an Idempotency-Key with a different payload returns 422 without modifying SQL state"
-  - "Concurrent duplicate calls sharing one Idempotency-Key execute the SQL transfer only once"
+  - "POST /transfers needs the header Idempotency-Key (422 if it is missing) and an amount greater than 0 (422 if not)"
+  - "If the same key comes again with the same data, return exactly the stored answer, and don't move money again"
+  - "If the same key comes with other data, answer with 422 and change nothing in the database"
+  - "If several requests with the same key arrive at the same time, the transfer is done only once"
 constraint_quiz:
   prompt: Why must `POST /transfers` run `SET ... NX EX` *before* executing SQL instead of checking `r.get(key)` and calling `r.set` afterward?
   options:
@@ -76,9 +76,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Test four cases: missing/invalid header or amount, repeat same key + same body (1 SQL row total), repeat same key + different body (`422`), and two concurrent requests sharing one key (1 SQL row total)."
-- "Claim the key atomically as in-progress with the canonical request hash before modifying SQLite, persist the complete serialized response once done, and let concurrent waiters poll briefly or detect hash mismatches; see the Atomic Claims & Payload Hashing entries in the Docs tab."
-- "Use `claim = json.dumps({\"state\": \"in_progress\", \"hash\": h})` with `await r.set(k, claim, nx=True, ex=IDEMP_TTL)`. On win, inside `async with labdb.transaction() as tx:` update `accounts` (`rc == 0 -> 404`) and insert into `transfers`, save `{\"state\": \"done\", \"hash\": h, \"body\": res}`, deleting `k` inside `except:` before re-raising. On lose, poll `r.get(k)` up to 30 `asyncio.sleep(0)` steps checking hash (`422`) and `state == \"done\"` (`409` timeout)."
+  - "Test four cases: a missing key or a wrong amount, the same key with the same data (1 transfer in total), the same key with other data (422), and two requests at the same moment (1 transfer in total)."
+  - "First reserve the key with the state in_progress and the hash. After the transfer, store the complete answer. A request that finds the key waits a short time for the answer. Read about Atomic Claims and Payload Hashing in the Docs tab."
+  - "Use claim = json.dumps({\"state\": \"in_progress\", \"hash\": h}) and r.set(k, claim, nx=True, ex=IDEMP_TTL). If you win: in one transaction, update accounts (404 if no row was changed) and insert the transfer, then store the state done with the body. Delete k if there is an error. If you lose: read k up to 30 times with asyncio.sleep(0). Raise 422 for another hash, return the body when it is done, and raise 409 if it takes too long."
 solution:
   code: |
     import asyncio
@@ -131,7 +131,8 @@ solution:
             await asyncio.sleep(0)
         raise HTTPException(409, detail="request in progress")
     # TODO-END core
-  explanation: "Atomic `SET NX EX` upfront locking + SHA-256 request hashing + full JSON caching ensures retries and concurrent duplicates execute SQL at most once while rejecting altered payloads with `422`."
+  explanation: |
+    `SET` with `NX` stores the key only if it doesn't exist yet. Redis does this in one step, so only one of two requests can win. The winner moves the money and stores the complete answer. The other one waits and returns this answer. The hash (SHA-256, a fixed-length value calculated from the data) shows if the data was changed.
   time: O(1)
   space: O(1)
 pitch_script: "I implemented `POST /transfers` with an atomic `SET NX EX` `in_progress` claim storing `hash_body(body)`, ran the SQL credit and ledger insert inside `labdb.transaction()`, saved the serialized response JSON for exact replays, rejected altered payloads with `422`, and cleared the claim key in `except:` on errors."

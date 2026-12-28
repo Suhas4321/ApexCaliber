@@ -5,34 +5,25 @@ brick_layer: 1
 runner_type: python_practical
 
 concept:
-  problem_it_solves: >-
-    "Why does my function remember items from previous calls?" In Python, function default arguments
-    are evaluated once at function definition time on the heap, NOT on each call. If you use a mutable
-    default like def log(item, store=[]):, every caller that omits store appends to the exact same heap list.
-  brute_force: >-
-    Using def log(item, store=[]): and hoping callers always pass an explicit empty list. In production,
-    one forgotten argument shares state across different HTTP requests, leaking user data across sessions.
+  problem_it_solves: "Why does a function still know the values of earlier calls? Python creates a default value only once, at the `def` line. If it is a list, all calls that don't pass their own list share this one."
+  brute_force: "Write `store=[]` and hope that every caller passes a list. One call without a list is enough to mix the data of different users."
   brute_force_complexity: O(1) invocation, but catastrophic state corruption across calls.
-  key_insight: >-
-    Use None as the sentinel default: def log(item, store=None):. Inside the function body, check
-    if store is None: store = []. This guarantees a freshly allocated list on the heap for every invocation.
+  key_insight: "Use `None` as the default value, and create the list inside the function: `if store is None: store = []`. The body of the function runs on every call, so each call gets its own list."
   real_world: >-
     Production API request loggers, session stores, and metric accumulators. In FastAPI or Flask, a mutable default
     in a route handler or helper function will share state across unrelated concurrent user requests.
 
 statement:
   clean: |
-    Implement a safe telemetry logger method `append_record(record: dict, store: list = None) -> list`
-    without suffering from a mutable default argument bug.
-    
-    A junior engineer previously wrote `def append_record(record, store=[]): store.append(record); return store`,
-    which caused a catastrophic state leak where independent user telemetry records merged into the same list.
-    
-    Your task:
-    1. If `store` is `None`, create and return a brand-new list containing a copy of `record`.
-    2. If an existing `store` list is provided, append a copy of `record` into it and return `store`.
-    3. Ensure records added to `store` are shallow copies (`record.copy()`), so subsequent external modifications
-       to the input dictionary do not mutate the history inside `store`.
+    Write `append_record(record: dict, store: list = None) -> list`. It adds a record to a list of records.
+
+    An earlier version was `def append_record(record, store=[])`. All calls without a list shared the same default list, so the data of different users ended up in one list. This is the problem of the **mutable default argument** (a default value that can be changed).
+
+    Rules:
+
+    - If `store` is `None`, create a new list, add a copy of `record`, and return the list.
+    - If the caller passes a list, add a copy of `record` to this list and return it.
+    - Create the copy with `record.copy()`. If the caller changes their dictionary later, the stored record must stay the same.
   oa_story: |
     **Drizz Telemetry Engine — P1 Production Post-Mortem**
     
@@ -46,10 +37,10 @@ statement:
   examples:
     - input: "record = {'event': 'click', 'id': 1}, store = None"
       output: "[{'event': 'click', 'id': 1}]"
-      explanation: "A fresh list is created since store was None."
+      explanation: "No list was passed, so the function creates a new one. It contains only this record."
     - input: "record = {'event': 'swipe'}, store = [{'event': 'tap'}]"
       output: "[{'event': 'tap'}, {'event': 'swipe'}]"
-      explanation: "Record is appended to the caller-supplied store."
+      explanation: "The caller passed a list with one record. The new record is added at the end."
   constraints:
     - "record is always a valid non-empty dictionary"
     - "store is either None or an existing Python list"
@@ -172,9 +163,9 @@ drills:
     hint: "Use the `is` operator to compare heap pointer addresses."
 
 hints:
-  - "Default parameter values are created once at definition time, not on every function call."
-  - "Use store = None in the method signature, and check `if store is None:` inside the method."
-  - "Append `record.copy()` to make sure the stored item cannot be mutated from outside."
+  - "When does Python create a default value: on every call, or once at the `def` line?"
+  - "Use `store = None` as the default. What do you have to do inside the function if `store is None`?"
+  - "Add `record.copy()` and not `record`. Without the copy, the list would contain the same dictionary object that the caller still has."
 
 solution:
   code: |
@@ -185,12 +176,9 @@ solution:
             store.append(record.copy())
             return store
   explanation: |
-    By setting `store = None` as the default argument, we avoid binding a single mutable list
-    to the function definition. Inside the function, `if store is None:` instantiates a brand new
-    list on the heap specifically for this invocation.
-    
-    Calling `record.copy()` ensures that if the caller mutates their local dictionary after passing
-    it into `append_record`, the internal record inside `store` remains intact.
+    The default is `None`, which can't be changed, so it is no problem that all calls share it. If `store` is `None`, the line `store = []` creates a new list in this call.
+
+    `record.copy()` creates a second dictionary with the same keys and values. If the caller later changes a value in their dictionary, the one in the list stays the same.
   time: O(1) — dictionary copy and list append are constant time
   space: O(1) extra space beyond the newly allocated copy
 

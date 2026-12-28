@@ -4,29 +4,29 @@ citadel_id: sql_dbms
 brick_layer: 2
 runner_type: python_practical
 concept:
-  problem_it_solves: A client retries a request after a timeout. Support needs to know how many times
-    the server actually ran the effect and whether the client ever saw success.
-  brute_force: Count one effect per successful reply. It ignores effects whose reply was lost, so it under-counts
-    duplicates.
+  problem_it_solves: "An app sends a payment, gets no answer in time and tries again. How often was the payment really made? No answer doesn't mean that nothing happened: maybe only the answer was lost."
+  brute_force: "Count only the attempts with a successful answer. Then you miss all payments that were made although the answer was lost."
   brute_force_complexity: O(N) time, and wrong whenever a reply is lost.
-  key_insight: The effect runs whenever the request reaches the server, whether or not the reply gets
-    back. Only `lost_request` means it never ran. A key stored with the effect caps the total at one.
+  key_insight: |-
+    Only if the request itself was lost has the server done nothing. In all other cases, it has made the payment.
+
+    With an **idempotency key** (a unique id that is the same for all attempts), the server recognizes a repeated request. So the payment is made at most once.
   real_world: Double charges after payment timeouts, and why payment APIs ask for an idempotency key.
 statement:
   clean: |
-    Model a client that retries a request: `count_effects(fates: list, idempotency_key: bool) -> dict`.
+    Simulate a client that tries a request several times. Write `count_effects(fates, idempotency_key)`. `fates` contains what happens to each attempt, in the correct order:
 
-    `fates` lists what happens to each try, in order:
-    - `"lost_request"`: the server never receives it;
-    - `"lost_reply"` or `"slow"`: the server runs the effect, but the client gets no answer in time;
-    - `"ok"`: the server runs the effect and the client gets the answer.
+    - `"lost_request"`: the request doesn't reach the server. Nothing happens there.
+    - `"lost_reply"` or `"slow"`: the server runs the action, but the client gets no answer in time.
+    - `"ok"`: the server runs the action, and the client gets the answer.
 
-    The client tries in order and stops after the first `"ok"`. It stops at the end of the list otherwise.
+    The client stops after the first `"ok"` or at the end of the list.
 
     Return a dictionary with:
-    - `"effects"`: how many times the effect ran. If `idempotency_key` is true, the server runs it at most once;
-    - `"attempts"`: how many tries the client made;
-    - `"client_saw_success"`: whether an `"ok"` happened.
+
+    - `effects`: how often the server has run the action. If `idempotency_key` is `True`, it is at most once.
+    - `attempts`: how many attempts the client has made.
+    - `client_saw_success`: `True` if there was an `"ok"`, else `False`.
   oa_story: |
     **Payments incident review: the double charge**
 
@@ -38,10 +38,10 @@ statement:
   examples:
   - input: fates = ['lost_reply','lost_reply','ok'], idempotency_key = False
     output: '{''effects'': 3, ''attempts'': 3, ''client_saw_success'': True}'
-    explanation: All three tries reached the server.
+    explanation: "All three requests have reached the server. Without a key, it runs the action three times."
   - input: the same fates, idempotency_key = True
     output: '{''effects'': 1, ''attempts'': 3, ''client_saw_success'': True}'
-    explanation: Repeats return the stored result.
+    explanation: "With a key, the server recognizes the second and the third request. It runs the action only once."
   constraints:
   - 0 <= len(fates) <= 50
   - each fate is one of the four strings above
@@ -135,9 +135,9 @@ tests:
     client_saw_success: false
 visualize_test: 0
 hints:
-- Only one of the four fates means the effect did not run.
-- Stop counting tries after the first success, but count the success itself.
-- Cap the effect count at 1 when the key is used, and only if it ran at all.
+  - "In which of the four cases does the server do nothing?"
+  - "Count each attempt, also the one with `\"ok\"`, and then stop."
+  - "With a key, `effects` is at most 1. But if no request has reached the server, it stays 0."
 solution:
   code: |
     class Solution:
@@ -155,8 +155,15 @@ solution:
             if idempotency_key and effects > 0:
                 effects = 1
             return {"effects": effects, "attempts": attempts, "client_saw_success": saw_success}
-  explanation: Walk the tries in order. Every fate except `lost_request` ran the effect. Stop at the first
-    `ok`. With a key the effect count is capped at 1, and stays 0 if no try reached the server.
+  explanation: |
+    The program goes through the attempts and counts each one. If it isn't `"lost_request"`, the server has run the action. At the first `"ok"`, the client stops.
+
+    For lost_reply, lost_reply, ok:
+
+    - Without a key: 1 + 1 + 1 = 3 actions, for example three payments.
+    - With a key: `effects` is limited to 1.
+
+    For only lost_request, no request has reached the server. So the result is 0, also with a key.
   time: O(N)
   space: O(1)
 pitch_script: |

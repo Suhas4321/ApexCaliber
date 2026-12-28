@@ -1,182 +1,197 @@
 id: dbms-m6-pagination
 track: dbms
 module: dbms-m6
-title: "Pagination: why OFFSET slows down and keyset does not"
-summary: OFFSET 4000 makes the database read and throw away 4,000 rows before returning yours, so deep pages get slower. Keyset pagination remembers the last row seen and seeks straight past it, so each page costs the same.
+title: Load a long list page by page
+summary: With OFFSET 4000, the database reads 4,000 rows and throws them away. If you remember the last row instead, each page is equally fast.
 tier: B
 level: builder
 position: 4
 minutes: 7
-prereqs: [dbms-m6-n-plus-one]
+prereqs:
+  - dbms-m6-n-plus-one
 sources:
-- title: 'Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)'
-  url: https://use-the-index-luke.com/no-offset
-- title: 'PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-limit.html
-- title: 'SQLite docs, "Row Values" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/rowvalue.html
-- title: 'SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/eqp.html
-- title: 'Markus Winand, "OFFSET is bad for skipping previous rows" (undated page, read 17 Dec 2026)'
-  url: https://use-the-index-luke.com/sql/partial-results/fetch-next-page
-- title: 'PostgreSQL docs, "Row and Array Comparisons" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/functions-comparisons.html
-- title: 'SQLite docs, "Query Planning" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/queryplanner.html
-- title: 'Python docs, "Data Structures" (Python 3.15.3 documentation, read 17 Dec 2026)'
-  url: https://docs.python.org/3/tutorial/datastructures.html
-
-question: "An infinite-scroll feed is quick on page 1 and crawls on page 400. Both pages return exactly 10 rows, so why does the database work harder for the later one?"
-
+  - title: Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)
+    url: https://use-the-index-luke.com/no-offset
+  - title: PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-limit.html
+  - title: SQLite docs, "Row Values" (read 17 Dec 2026)
+    url: https://www.sqlite.org/rowvalue.html
+  - title: SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)
+    url: https://www.sqlite.org/eqp.html
+  - title: Markus Winand, "OFFSET is bad for skipping previous rows" (undated page, read 17 Dec 2026)
+    url: https://use-the-index-luke.com/sql/partial-results/fetch-next-page
+  - title: PostgreSQL docs, "Row and Array Comparisons" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/functions-comparisons.html
+  - title: SQLite docs, "Query Planning" (read 17 Dec 2026)
+    url: https://www.sqlite.org/queryplanner.html
+  - title: Python docs, "Data Structures" (Python 3.15.3 documentation, read 17 Dec 2026)
+    url: https://docs.python.org/3/tutorial/datastructures.html
+question: In an app, you scroll through a long list. Page 1 is fast, but page 400 is slow, although both have exactly 10 rows. Why does the database have more work for page 400?
 idea:
   text: |-
-    `LIMIT 10 OFFSET 4000` means "skip 4,000 rows, then give me 10". The database cannot jump to row 4,001. It must **produce and discard** the first 4,000, so the work grows with the page number.
+    Dividing a long result into pages is called **pagination**. There are two ways:
 
-    **Keyset pagination**, also called the seek method, works differently. The client sends the last row it saw, such as `WHERE (created, id) > (last_created, last_id) ORDER BY created, id LIMIT 10`. With an index on those columns, the database **seeks** to that spot and reads 10 rows.
+    **With `OFFSET`:** `LIMIT 10 OFFSET 4000` means "skip 4,000 rows, then give me 10". The database can't jump to row 4,001.
 
-    The cost of each page stays the same, however deep you go.
+    It reads the first 4,000 rows and throws them away. So each later page is slower.
+
+    **With a key (keyset pagination):** the app remembers the last row that it has shown. Then it asks for the rows after it:
+
+    `WHERE (created, id) > (?, ?) ORDER BY created, id LIMIT 10`
+
+    With an index on `(created, id)`, the database goes directly to this place and reads 10 rows. So every page is equally fast.
   figure:
     kind: table
-    alt: "Two queries for page 401: OFFSET skips 4000 rows then returns 10, keyset seeks past the last seen key and returns 10."
-    caption: "Same 10 rows, different work."
+    alt: 'Two queries for page 401: OFFSET skips 4000 rows then returns 10, keyset seeks past the last seen key and returns 10.'
+    caption: Both queries return 10 rows, but one of them reads 4,010.
     tables:
-    - title: "page 401, two ways"
-      columns: [method, query, rows read]
-      highlight: [rows read]
-      rows:
-      - cells: [OFFSET, "ORDER BY created, id LIMIT 10 OFFSET 4000", "4010"]
-      - cells: [Keyset, "WHERE (created, id) > (?, ?) ... LIMIT 10", "10"]
-
+      - title: page 401, two ways
+        columns:
+          - method
+          - query
+          - rows read
+        highlight:
+          - rows read
+        rows:
+          - cells:
+              - OFFSET
+              - ORDER BY created, id LIMIT 10 OFFSET 4000
+              - '4010'
+          - cells:
+              - with a key
+              - WHERE (created, id) > (?, ?) ... LIMIT 10
+              - '10'
 analogy:
   text: |-
-    "Skip the first 10,000 books and give me the next 10" means someone has to count past 10,000 books, every time.
+    "Skip the first 4,000 books and give me the next 10." Somebody must count 4,000 books for this.
 
-    "Start after call number QA76.9" lets the librarian walk straight to that shelf. The count never matters.
-  breaks: A librarian remembers a number only if you tell them. Keyset paging needs the client to send back the last row's key, so you cannot jump to "page 37" directly.
-
+    "Give me the 10 books after number 4711." Here the librarian goes directly to the correct place on the shelf.
+  breaks: With a key, you can only go on from the last row. You can't jump directly to page 37, because nobody knows where it starts.
 example:
   text: |-
-    This ran in SQLite with 5,000 rows and an index on `(created, id)`. Both queries return 10 rows. The OFFSET version is an index scan from the start, and the keyset version is a search that begins at the last seen key.
+    Each page has 10 rows. How many rows does the database read with `OFFSET`?
 
-    The words in the plan are the point. SCAN walks from the start. SEARCH seeks into the index.
+    - Page 1: 0 + 10 = 10
+    - Page 10: 9 × 10 = 90 rows are skipped, so 90 + 10 = 100
+    - Page 401: 400 × 10 = 4,000 rows are skipped, so 4,000 + 10 = 4,010
+
+    With a key, it is 10 for every page.
+
+    You can also see it in the plan of SQLite: with `OFFSET`, it is `SCAN` (from the start of the index). With a key, it is `SEARCH` (directly to the place).
   figure:
     kind: table
-    alt: "SQLite plans: OFFSET 4000 shows SCAN posts USING INDEX ip; the keyset query shows SEARCH posts USING INDEX ip (created>?)."
-    caption: "Run in SQLite on 11 Dec 2026. Row-value comparison (a, b) > (x, y) also works in PostgreSQL."
+    alt: 'SQLite plans: OFFSET 4000 shows SCAN posts USING INDEX ip; the keyset query shows SEARCH posts USING INDEX ip (created>?).'
+    caption: '`SCAN` starts at the beginning. `SEARCH` goes directly to the correct place.'
     tables:
-    - title: "EXPLAIN QUERY PLAN"
-      columns: [query, plan]
-      highlight: [plan]
-      rows:
-      - cells: ["ORDER BY created, id LIMIT 10 OFFSET 4000", "SCAN posts USING INDEX ip"]
-      - cells: ["WHERE (created, id) > (?, ?) ... LIMIT 10", "SEARCH posts USING INDEX ip (created>?)"]
-
+      - title: EXPLAIN QUERY PLAN
+        columns:
+          - query
+          - plan
+        highlight:
+          - plan
+        rows:
+          - cells:
+              - ORDER BY created, id LIMIT 10 OFFSET 4000
+              - SCAN posts USING INDEX ip
+          - cells:
+              - WHERE (created, id) > (?, ?) ... LIMIT 10
+              - SEARCH posts USING INDEX ip (created>?)
 visual:
-  intro: The bars count rows the database must read to return one page of 10, from the OFFSET arithmetic. It is counting, not a stopwatch.
+  intro: How many rows must the database read for a page with 10 rows?
   figure:
     kind: bars
     unit: plain
-    caption: "Rows read for page 1, page 10 and page 401 (10 rows per page). Keyset reads 10 every time."
-    alt: "Bar chart: OFFSET reads 10 rows for page 1, 100 for page 10 and 4010 for page 401. Keyset reads 10 for each."
+    caption: Rows that are read for page 1, 10 and 401. With a key, there are always 10.
+    alt: 'Bar chart: OFFSET reads 10 rows for page 1, 100 for page 10 and 4010 for page 401. Keyset reads 10 for each.'
     bars:
-    - label: offset, p1
-      value: 10
-    - label: offset, p10
-      value: 100
-    - label: offset, p401
-      value: 4010
-    - label: keyset, any
-      value: 10
+      - label: OFFSET, page 1
+        value: 10
+      - label: OFFSET, page 10
+        value: 100
+      - label: OFFSET, page 401
+        value: 4010
+      - label: key, every page
+        value: 10
   predict:
-  - prompt: "With 10 rows per page, how many rows does `OFFSET` make the database read to return page 50?"
-    choices:
-    - "About 500 (490 skipped plus 10)"
-    - "10"
-    - "50"
-    answer: 0
-    reveal: "Page 50 skips 49 pages of 10, which is 490 rows, then returns 10. That is about 500 rows read, and it grows with every page."
-  - prompt: "Keyset pagination orders by `created` only, and several rows share the same `created` value. What can go wrong?"
-    choices:
-    - "Rows with the same value can be skipped or repeated between pages"
-    - "Nothing, ties never matter"
-    - "The query becomes slower"
-    answer: 0
-    reveal: "If the cursor is only `created`, the next page cannot tell which of the tied rows were already sent. Add a unique tie-breaker, such as `id`, so the order is total."
-
+    - prompt: Each page has 10 rows. How many rows does the database read with `OFFSET` for page 50?
+      choices:
+        - About 500 (490 skipped plus 10)
+        - '10'
+        - '50'
+      answer: 0
+      reveal: Before page 50, there are 49 pages with 10 rows, so 490 rows are skipped. 490 + 10 = 500.
+    - prompt: You use only `created` as the key, and several rows have the same time. What can happen?
+      choices:
+        - Some of these rows can be missing or appear twice
+        - Nothing, equal values are no problem
+        - The query becomes slower
+      answer: 0
+      reveal: If the last row has the time 10:15, there can be other rows with 10:15 that you haven't shown yet. The database can't tell them apart. So add a unique column, such as the id.
 real_life:
   use: |-
-    Use **keyset pagination** for feeds, logs and APIs where users scroll forward. Return a `next_cursor` holding the last row's sort key, and the client sends it back for the next page.
+    Use a **key** for long lists in which people only go forward, such as news, logs and APIs. The API returns the key of the last row as the `next_cursor`, and the app sends it back for the next page.
 
-    Keep `OFFSET` for small, bounded lists where users really need "page 7 of 12". Show only what you can afford to count.
+    Use **`OFFSET`** for short lists in which people want to jump to a page.
   story:
     label: illustrative
     text: |-
-      A notifications API used `OFFSET` and was fine at launch. Heavy users with thousands of notifications saw the deep pages time out.
+      An API for notifications used `OFFSET`. Users with thousands of notifications waited so long for the later pages that their requests were cancelled.
 
-      Switching to a cursor made every page cost the same. Old clients kept working because the response also kept a page field for a while.
-
-engineer_note: Say "OFFSET reads and discards every skipped row, so deep pages slow down; keyset pagination seeks past the last seen key on an index, with a unique tie-breaker, and costs the same on every page."
-
-# VERIFY: Use The Index, Luke documents keyset paging; row-value comparison (a, b) > (x, y) is supported by PostgreSQL and by SQLite 3.15 and later
+      The team changed it to a key, and every page was equally fast. For older apps, the old way worked for some more time.
+engineer_note: '`OFFSET` reads all skipped rows, so later pages are slower. With a key and an index, every page is equally fast, but the key needs a unique column such as the id.'
 checks:
-- prompt: "Why does `OFFSET 100000 LIMIT 10` get slow?"
-  choices:
-  - "The database must read and discard 100,000 rows before returning 10"
-  - "LIMIT 10 is slow by itself"
-  - "Indexes cannot be used with OFFSET"
-  answer: 0
-  explanation: The query only returns 10 rows, which makes it look cheap. But the skipped rows are still produced and thrown away, so the work follows the offset.
-- prompt: "What must a keyset cursor include besides the sort column?"
-  choices:
-  - "A unique tie-breaker such as the primary key"
-  - "The page number"
-  - "The total row count"
-  answer: 0
-  explanation: The page number feels natural, and it is exactly what keyset paging avoids. Without a unique tie-breaker, rows sharing the same sort value can be skipped or repeated.
-
+  - prompt: Why is `OFFSET 100000 LIMIT 10` slow?
+    choices:
+      - The database reads 100,000 rows and throws them away, before it returns 10
+      - LIMIT 10 is slow
+      - With OFFSET, the database can't use an index
+    answer: 0
+    explanation: The database must read the 100,000 skipped rows first and then throws them away. So the work depends on the OFFSET and not only on the 10 rows.
+  - prompt: You use keyset pagination and sort by time. What else must be in the key?
+    choices:
+      - A unique column, such as the primary key
+      - The number of the page
+      - The number of all rows
+    answer: 0
+    explanation: Several rows can have the same time. With a unique column, such as the primary key, each row has a clear place in the order.
 deck:
-- level: core
-  question: Why is OFFSET pagination slow on deep pages?
-  weak: Because OFFSET is bad.
-  s15: "The database must produce and discard every skipped row. Work grows with the offset, even though the page is always 10 rows."
-  s45: |-
-    `OFFSET n` has no shortcut to row n. The database walks through the ordered rows, counts and discards n of them, then returns the page. Page 1 is cheap, and page 400 reads 4,000 extra rows. Results can also shift between requests if rows are inserted, so users may see duplicates or gaps.
-  followup:
-    question: What other problem does OFFSET have?
-    answer: If rows are added or removed while a user pages, the pages shift. A row can appear twice or be skipped.
-- level: tradeoff
-  question: What is keyset pagination and what does it give up?
-  weak: Faster pagination.
-  s15: "It filters by the last row's key and uses an index to seek, so each page costs the same. It gives up jumping to an arbitrary page number."
-  s45: |-
-    The client sends back the last row's sort key, and the query says `WHERE (sort_col, id) > (last_sort, last_id) ORDER BY sort_col, id LIMIT n`. An index on those columns lets the database seek straight to that spot. The cost per page is flat, and results do not shift. The trade-off is that you can only go to the next or previous page, not to "page 37", and you must keep a unique tie-breaker in the order.
-  followup:
-    question: How do you go to the previous page?
-    answer: Flip the comparison and the order, fetch the rows, then reverse them in code. Or keep a stack of cursors in the client.
-
+  - level: core
+    question: Why is OFFSET pagination slow on deep pages?
+    weak: Because OFFSET is bad.
+    s15: The database must produce and discard every skipped row. Work grows with the offset, even though the page is always 10 rows.
+    s45: '`OFFSET n` has no shortcut to row n. The database walks through the ordered rows, counts and discards n of them, then returns the page. Page 1 is cheap, and page 400 reads 4,000 extra rows. Results can also shift between requests if rows are inserted, so users may see duplicates or gaps.'
+    followup:
+      question: What other problem does OFFSET have?
+      answer: If rows are added or removed while a user pages, the pages shift. A row can appear twice or be skipped.
+  - level: tradeoff
+    question: What is keyset pagination and what does it give up?
+    weak: Faster pagination.
+    s15: It filters by the last row's key and uses an index to seek, so each page costs the same. It gives up jumping to an arbitrary page number.
+    s45: The client sends back the last row's sort key, and the query says `WHERE (sort_col, id) > (last_sort, last_id) ORDER BY sort_col, id LIMIT n`. An index on those columns lets the database seek straight to that spot. The cost per page is flat, and results do not shift. The trade-off is that you can only go to the next or previous page, not to "page 37", and you must keep a unique tie-breaker in the order.
+    followup:
+      question: How do you go to the previous page?
+      answer: Flip the comparison and the order, fetch the rows, then reverse them in code. Or keep a stack of cursors in the client.
 resources:
-- title: 'Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)'
-  url: https://use-the-index-luke.com/no-offset
-  kind: article
-  level: builder
-  minutes: 10
-- title: 'PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/queries-limit.html
-  kind: docs
-  level: builder
-  minutes: 5
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)
+    url: https://use-the-index-luke.com/no-offset
+    kind: article
+    level: builder
+    minutes: 10
+  - title: PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/queries-limit.html
+    kind: docs
+    level: builder
+    minutes: 5
 format: v3.1
 worked_scenario:
   domain: feed pages
   story:
     label: illustrative
     text: |-
-      Take the lesson's feed, sorted by `(created, id)` with an index on both. Here it has 8 made-up posts, 3 to a page, and some posts share a `created` time.
+      A list with 8 invented posts is sorted by `(created, id)`. Each page has 3 posts, and some posts have the same time.
 
-      The program loads page 1, then a post on page 1 is deleted before page 2 loads. It fetches page 2 with OFFSET and with a keyset, then asks SQLite for both plans.
-  goal: "Show that OFFSET skips a post after a delete while a keyset does not, and that only the keyset query seeks into the index."
+      The program loads page 1. Then somebody deletes a post of page 1. After that, the program loads page 2 with `OFFSET` and with a key.
+  goal: Show that OFFSET misses a post after a delete, but a key doesn't. Then compare the two query plans.
   code: |-
     import sqlite3
 
@@ -208,33 +223,38 @@ worked_scenario:
                 ids(db, BY_KEY, last),
                 [plan(db, BY_OFFSET), plan(db, BY_KEY, last)]]
   walkthrough:
-  - line: 6
-    note: "Keyset pagination: the client sends the last row it saw, and the query asks for rows after it in the same order."
-  - line: 22
-    note: "Made-up posts 1 to 8. Posts 2 and 3 share a created time, so id breaks the tie and keeps the order total."
-  - line: 25
-    note: "Someone deletes post 2 after page 1 showed posts 1, 2 and 3."
-  - line: 26
-    note: "The cursor is the last row shown, created 101 and id 3. It does not depend on how many rows come before it."
-  - line: 28
-    note: "OFFSET 3 now starts at post 5, so post 4 is never shown. The keyset page starts right after post 3: 4, 5, 6."
-  - line: 29
-    note: "OFFSET walks the index from the start (SCAN). The keyset query seeks to the cursor (SEARCH), as in the lesson's plans."
+    - line: 6
+      note: With a key, the app sends the last row that it has shown. The query asks for the rows after it.
+    - line: 22
+      note: Posts 2 and 3 have the same time. The id decides which one comes first.
+    - line: 25
+      note: Page 1 has shown the posts 1, 2 and 3. Then somebody deletes post 2.
+    - line: 26
+      note: 'The key is the last row of page 1: the time 101 and the id 3.'
+    - line: 28
+      note: OFFSET 3 now starts at post 5, so nobody sees post 4. With the key, page 2 contains 4, 5 and 6.
+    - line: 29
+      note: With OFFSET, the plan is SCAN from the start. With the key, it is SEARCH, directly to the correct place.
 practice_scenario:
   domain: shop order history
   story:
     label: illustrative
     text: |-
-      A shop's order history pages through orders with a cursor. Orders are sorted by `[placed_at, id]`, and many orders share a `placed_at` time.
+      A shop shows old orders page by page, with a key. The orders are sorted by `[placed_at, id]`, and many orders have the same time.
 
-      The first version compared only `placed_at`, and orders went missing between pages.
+      The first version compared only the time, and some orders were missing.
   task: |-
-    Write `next_page(orders, cursor, size)`. `orders` is a list of `[placed_at, id]`, sorted by both. `cursor` is the last `[placed_at, id]` the customer saw, or `None` for the first page.
+    Write `next_page(orders, cursor, size)`. `orders` is a list of `[placed_at, id]`, sorted by both.
 
-    Return the next `size` orders that come after the cursor in that order. Compare `placed_at` first and `id` to break ties.
+    `cursor` is the last `[placed_at, id]` that the customer has seen. For the first page, it is `None`.
+
+    Return the next `size` orders after the cursor. Compare `placed_at` first, and then the `id` if the times are equal.
   function:
     name: next_page
-    params: [orders, cursor, size]
+    params:
+      - orders
+      - cursor
+      - size
   starter: |-
     def next_page(orders, cursor, size):
         if cursor is None:
@@ -242,24 +262,72 @@ practice_scenario:
         after = [o for o in orders if o[0] > cursor[0]]
         return after[:size]
   tests:
-  - name: "the first page"
-    args: [[[1, 10], [1, 11], [2, 12]], null, 2]
-    expected: [[1, 10], [1, 11]]
-  - name: "a tie on placed_at"
-    args: [[[1, 10], [1, 11], [1, 12], [2, 13]], [1, 11], 2]
-    expected: [[1, 12], [2, 13]]
-  - name: "the cursor's order was deleted"
-    args: [[[1, 10], [1, 12], [2, 13]], [1, 11], 5]
-    expected: [[1, 12], [2, 13]]
-  - name: "past the last order"
-    args: [[[1, 10]], [1, 10], 3]
-    expected: []
-  - name: "no orders"
-    args: [[], null, 3]
-    expected: []
+    - name: the first page
+      args:
+        - - - 1
+            - 10
+          - - 1
+            - 11
+          - - 2
+            - 12
+        - null
+        - 2
+      expected:
+        - - 1
+          - 10
+        - - 1
+          - 11
+    - name: a tie on placed_at
+      args:
+        - - - 1
+            - 10
+          - - 1
+            - 11
+          - - 1
+            - 12
+          - - 2
+            - 13
+        - - 1
+          - 11
+        - 2
+      expected:
+        - - 1
+          - 12
+        - - 2
+          - 13
+    - name: the cursor's order was deleted
+      args:
+        - - - 1
+            - 10
+          - - 1
+            - 12
+          - - 2
+            - 13
+        - - 1
+          - 11
+        - 5
+      expected:
+        - - 1
+          - 12
+        - - 2
+          - 13
+    - name: past the last order
+      args:
+        - - - 1
+            - 10
+        - - 1
+          - 10
+        - 3
+      expected: []
+    - name: no orders
+      args:
+        - []
+        - null
+        - 3
+      expected: []
   hints:
-  - "Orders with the same placed_at as the cursor can still come after it, if their id is larger."
-  - "Python compares tuples item by item, like the SQL row value `(placed_at, id) > (?, ?)`."
+    - An order with the same time can still come after the cursor, if its id is larger.
+    - Python compares tuples from left to right, like `(placed_at, id) > (?, ?)` in SQL.
   solution: |-
     def next_page(orders, cursor, size):
         if cursor is None:

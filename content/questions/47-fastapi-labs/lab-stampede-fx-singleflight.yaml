@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Coalesce 10 concurrent cold cache misses on FX currency quotes into 1 upstream fetch using Redis SET NX EX single-flight locking."
-  brute_force: "Letting every concurrent cache miss call fetch_fx_rate() independently before setting Redis."
+  problem_it_solves: "Many requests need the same missing copy. Let only one of them get the data, and let the others wait for it."
+  brute_force: "Every request that finds no copy calls fetch_fx_rate() itself. With ten requests, the other company gets ten calls for the same rate."
   brute_force_complexity: "Sends 10 redundant expensive upstream/DB FX lookups per burst instead of 1."
-  key_insight: "Guard misses with `await r.set(f'lock:fx:{pair}', '1', nx=True, ex=10)`: the single lock winner runs `fetch_fx_rate(pair)` once, stores the JSON with jittered TTL, and deletes the lock in `finally:`, while waiters yield and read from Redis."
+  key_insight: "Use a lock in Redis: SET lock:fx:{pair} with nx=True and ex=10. Only one request gets it. This one calls fetch_fx_rate, stores the copy with the lifetime from ttl_for(pair), and deletes the lock in finally. The others wait and read the copy. This is called single flight."
   real_world: "Foreign-exchange quoting APIs protecting rate providers from burst thundering herds."
 statement:
-  clean: |-
-    A fintech FX quoting service (illustrative) calls the upstream `fetch_fx_rate(pair)` helper on misses and caches rates in Redis. Fill in the `core` slot to implement `GET /rates/{pair}` so ten concurrent cold misses trigger only one upstream fetch while every caller returns `200`, and cached quotes expire cleanly with jitter.
+  clean: |
+    An FX quoting service returns exchange rates, for example from euro to US dollar (an invented example; FX means foreign exchange). The function `fetch_fx_rate(pair)` asks another company and is slow, so the rates are cached in Redis. What if ten requests arrive and there is no copy yet? These are concurrent cold misses, and all ten would ask the other company. In the `core` slot, write `GET /rates/{pair}` so that only one of them asks and all ten get `200`. The copies must not all expire at the same moment.
   oa_story: |-
     Illustrative incident: at market open, every FX rate cache expired while ten checkout pods asked for `EURUSD` concurrently—triggering ten upstream provider calls per pair and hitting external quotas.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: '10 concurrent GET /rates/EURUSD on cold Redis'
     output: 'All 10 return 200 OK {"pair": "EURUSD", "rate": "1.0850"}; metrics:fetches:EURUSD == 1'
-    explanation: Single-flight lock elects 1 loader while 9 waiters read the newly populated Redis entry.
+    explanation: "One request gets the lock and asks for the rate. The other 9 wait and read the copy, so there was only 1 call."
   - input: 'GET /rates/EURUSD after 100s elapsed'
     output: '200 OK; fresh reload after TTL expiration'
-    explanation: Cached quote expires cleanly within the bounded jittered TTL window.
+    explanation: "After 100 seconds, the copy has expired. So the rate is fetched again."
   constraints:
-  - "Concurrent burst of 10 cold GET /rates/{pair} calls invokes fetch_fx_rate at most once (metrics:fetches:{pair} == 1) and returns 200 to all 10"
-  - "Missing pairs return 404 without staying locked on retries"
-  - "Repeat sequential GET within TTL skips fetch_fx_rate completely"
-  - "Cached entries use TTL >= 60s via ttl_for(pair) and expire after 95s"
+  - "If 10 requests for the same pair arrive and there is no copy, fetch_fx_rate is called at most once (metrics:fetches:{pair} == 1), and all 10 get 200"
+  - "For an unknown pair, answer with 404. The lock must not stay, so the next attempt works normally"
+  - "If there is a copy, fetch_fx_rate is not called"
+  - "The lifetime of a copy comes from ttl_for(pair) and is at least 60 seconds. After 95 seconds, the copy has expired"
 constraint_quiz:
   prompt: Why do losers of `await r.set(lock_key, "1", nx=True, ex=10)` loop briefly calling `await asyncio.sleep(0)` and `await r.get(cache_key)`?
   options:
@@ -76,9 +76,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Test 10 concurrent misses on cold `EURUSD` and check the `metrics:fetches:EURUSD` counter in Redis."
-- "Use one atomic single-flight lock key with mutual exclusion and a short expiration so only one loader queries the upstream feed, and always release the lock on exit or error; check the Docs tab."
-- "Waiters lose `await r.set(lock_k, \"1\", nx=True, ex=10)` (`not got_lock`) and loop `for _ in range(30): await asyncio.sleep(0); hit = await r.get(cache_k)`. Remember if `pair not in UPSTREAM_RATES` waiters won't see `cache_k` written either—check or fall back once lock frees or raise `404` cleanly."
+  - "Send 10 requests at the same time without a copy, and look at the counter metrics:fetches:EURUSD in Redis."
+  - "Use one lock for each pair, with a short lifetime, so that it disappears even after a crash. Always release it, also after an error. See the Docs tab."
+  - "A request that doesn't get the lock repeats up to 30 times: await asyncio.sleep(0), then read the copy. Be careful with a pair that isn't in UPSTREAM_RATES: it never gets a copy. So after the waiting, check this case and raise 404."
 solution:
   code: |
     import asyncio
@@ -128,7 +128,8 @@ solution:
                 return json.loads(cached)
         raise HTTPException(503, detail="rate warmup timeout")
     # TODO-END core
-  explanation: "Electing one lock holder via `r.set(lock_k, '1', nx=True, ex=10)` and releasing in `finally:` limits 10 concurrent cold misses to 1 upstream fetch while `ttl_for(pair)` avoids lockstep expirations."
+  explanation: |
+    `SET` with `nx=True` works only for the first request, so there is one winner. It asks the other company and stores the rate. The other nine read the copy a moment later. `finally` always deletes the lock, even after an error, and `ex=10` removes it if the program crashes. `ttl_for(pair)` returns slightly different lifetimes, so not all copies expire together.
   time: O(1)
   space: O(1)
 pitch_script: "I coalesced concurrent cold FX quote misses with a Redis `SET lock:fx:{pair} 1 NX EX 10` single-flight loop so all 10 parallel callers share a single `fetch_fx_rate` call (`metrics:fetches == 1`), released the lock in `finally:` for 404 safety, and applied `ttl_for(pair)` jitter."

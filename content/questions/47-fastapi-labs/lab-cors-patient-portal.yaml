@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Configure CORS on a patient portal API with explicit origins, credentials, allowed request headers, exposed pagination headers, and preflight caching."
-  brute_force: "Using wildcard origins alongside credentials or leaving default CORS lists unchanged."
+  problem_it_solves: "Tell the browser exactly which website may use the API, with which methods and headers, and what its JavaScript may read."
+  brute_force: "Allow all origins with a star and also allow cookies. Browsers refuse a star together with cookies. Some libraries then send back the name of whichever website asks, so every website is allowed."
   brute_force_complexity: "Browsers reject credentialed calls, custom headers fail preflight, and frontend code cannot read X-Total-Count."
-  key_insight: "Mount CORSMiddleware with explicit trusted origins, allow_credentials=True, required methods/headers, expose_headers=['X-Total-Count'], and max_age=600."
+  key_insight: "Add the CORSMiddleware with the exact origin, allow_credentials=True for the cookies, the methods GET and POST, and the header X-Portal-Token. With expose_headers, JavaScript can read X-Total-Count. With max_age=600, the browser remembers the permission for 600 seconds."
   real_world: "Patient portals and authenticated SPAs hosted on a separate origin from the REST API."
 statement:
-  clean: |-
-    A healthcare patient portal web app (illustrative) hosted at `https://portal.example.com` calls `/records` on this API with cookies and an `X-Portal-Token` header. Fill in the `core` slot to set up cross-origin access, allow `GET` and `POST`, expose the total-count header, cache preflight approvals for ten minutes, and serve the `/records` routes. Untrusted origins must not receive an allow-origin header.
+  clean: |
+    A patient portal (an invented example) is a web app on `https://portal.example.com`. It calls `/records` on this API, which has another address. So the browser asks the API for permission first. The app sends cookies and the header `X-Portal-Token`. In the `core` slot, set up the cross-origin access (CORS): allow this one website, the methods `GET` and `POST`, and the header. The app must also be able to read the total number of records, and the browser may remember the permission for ten minutes. Then write the two routes for `/records`. Other websites must not get the header `Access-Control-Allow-Origin`.
   oa_story: |-
     Illustrative scenario: a clinic portal frontend moved onto its own subdomain and immediately started failing preflight checks and hiding pagination headers from the UI.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'OPTIONS /records with Origin: https://portal.example.com, Access-Control-Request-Method: POST, Access-Control-Request-Headers: X-Portal-Token'
     output: '200 OK with Access-Control-Allow-Origin: https://portal.example.com, Access-Control-Allow-Credentials: true, Access-Control-Max-Age: 600'
-    explanation: Trusted origin preflight succeeds and caches for 600 seconds.
+    explanation: "The origin, the method and the header are allowed, so the browser sends the real request. It remembers this for 600 seconds."
   - input: 'GET /records with Origin: https://portal.example.com'
     output: '200 OK with Access-Control-Expose-Headers: X-Total-Count and X-Total-Count: 2'
-    explanation: Browser JavaScript can read X-Total-Count from cross-origin responses.
+    explanation: "`X-Total-Count` is in `Access-Control-Expose-Headers`, so the JavaScript of the app can read the number 2."
   constraints:
-  - "Preflight OPTIONS from https://portal.example.com requesting POST and X-Portal-Token succeeds with 200 and Access-Control-Max-Age: 600"
-  - "Only https://portal.example.com is permitted; untrusted origins fail preflight without Access-Control-Allow-Origin"
-  - "Cookies/credentials are permitted without wildcard origins"
-  - "GET /records answers 200 with X-Total-Count equal to the record count and exposes X-Total-Count; POST /records adds a record and answers 201"
+  - "The preflight (OPTIONS) from https://portal.example.com for POST with X-Portal-Token gets 200 and Access-Control-Max-Age: 600"
+  - "Only https://portal.example.com is allowed. The preflight of other origins fails, and the answer doesn't contain Access-Control-Allow-Origin"
+  - "Cookies are allowed, and the allowed origin is never a star"
+  - "GET /records answers with 200. X-Total-Count contains the number of records, and JavaScript may read it. POST /records adds a record and answers with 201"
 constraint_quiz:
   prompt: Why must `https://portal.example.com` be listed explicitly when `allow_credentials=True`?
   options:
@@ -66,9 +66,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check every browser rule tested: explicit origin, credentials without `*`, allowed request methods/headers, exposed response header, and preflight cache age."
-- "Read the CORSMiddleware signature and parameter list in the Docs tab."
-- "Attach `CORSMiddleware` to `app` with the exact origin, methods, headers, `expose_headers`, and `max_age=600`, then implement `GET /records` (setting `response.headers['X-Total-Count']`) and `POST /records` (`201`)."
+  - "Go through what the browser checks: the origin, the cookies, the method, the header that is sent, the header that is read, and the time for remembering."
+  - "Read the parameters of CORSMiddleware in the Docs tab. One of them is for headers that the client sends, and another one for headers that it wants to read."
+  - "Add CORSMiddleware to app with the exact origin, the methods, the headers, expose_headers and max_age=600. In GET /records, set response.headers['X-Total-Count']. POST /records answers with 201."
 solution:
   code: |
     from fastapi import FastAPI, Response
@@ -103,7 +103,8 @@ solution:
         RECORDS.append(row)
         return row
     # TODO-END core
-  explanation: "Configuring `CORSMiddleware` with the explicit portal origin, `allow_credentials=True`, `allow_headers` including `X-Portal-Token`, `expose_headers=['X-Total-Count']`, and `max_age=600` satisfies preflight and browser header checks."
+  explanation: |
+    The browser sends an `OPTIONS` request first, the **preflight**. `CORSMiddleware` answers it with the allowed origin, methods and headers. Cookies work only if the origin is named exactly. By default, JavaScript can't read most headers of another origin, so `X-Total-Count` must be in `expose_headers`. 10 minutes × 60 = 600 seconds for `max_age`.
   time: O(1)
   space: O(1)
 pitch_script: "I configured `CORSMiddleware` with explicit `allow_origins=['https://portal.example.com']` instead of a wildcard so credentials work safely, listed `X-Portal-Token` in `allow_headers`, exposed `X-Total-Count` for pagination, and set `max_age=600` to cache preflight approvals."

@@ -1,67 +1,87 @@
 id: dbms-m11-event-sourcing-cqrs-ledger
 track: dbms
 module: dbms-m11
-title: "Event sourcing: the balance is a sum of what happened"
-summary: Instead of overwriting a balance column, store every change as an event in an append-only log. The current state is a fold over the events, and a read model can be rebuilt by replaying them.
+title: 'Event sourcing: store every change'
+summary: You don't store only the current balance but every deposit and withdrawal. So you can calculate the balance for any time and explain how it came about.
 tier: B
 level: advanced
 position: 4
 minutes: 7
-prereqs: [dbms-m4-views]
-as_of: "2026-12"
+prereqs:
+  - dbms-m4-views
+as_of: 2026-12
 sources:
-- title: 'Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)'
-  url: https://martinfowler.com/eaaDev/EventSourcing.html
-- title: 'Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)'
-  url: https://martinfowler.com/bliki/CQRS.html
-- title: 'Microsoft Learn, "Event Sourcing pattern" (read 17 Dec 2026)'
-  url: https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing
-- title: 'SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)'
-  url: https://www.sqlite.org/lang_createtrigger.html
-- title: 'PostgreSQL docs, "Trigger Functions" (read 17 Dec 2026)'
-  url: https://www.postgresql.org/docs/current/plpgsql-trigger.html
-
-question: "A support agent asks why a customer's balance is 550 and not 800. The table holds only the current number. How do you answer, and how would you have known, if every change had been kept?"
-
+  - title: Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)
+    url: https://martinfowler.com/eaaDev/EventSourcing.html
+  - title: Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)
+    url: https://martinfowler.com/bliki/CQRS.html
+  - title: Microsoft Learn, "Event Sourcing pattern" (read 17 Dec 2026)
+    url: https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing
+  - title: SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)
+    url: https://www.sqlite.org/lang_createtrigger.html
+  - title: PostgreSQL docs, "Trigger Functions" (read 17 Dec 2026)
+    url: https://www.postgresql.org/docs/current/plpgsql-trigger.html
+question: A customer asks why their balance is 550 and not 850. Your table contains only the current number. What would you need, so that you could answer?
 idea:
   text: |-
-    **Event sourcing** stores facts, not totals. Each change is a row in an append-only **event log**: "deposited 1000", "withdrawn 200". Rows are never updated or deleted.
+    With **event sourcing**, you don't store only the result but every change. Each change is an **event** in a list (**event log**): "deposited 1000", "withdrawn 200".
 
-    The balance is not stored as the truth. It is a **fold**: add up the events in order. You can fold up to any point to see the balance at that time.
+    New events are only added at the end. Old ones are never changed or deleted.
 
-    A **CQRS** design (command query responsibility segregation) goes one step further. Writes append events, and a separate read table, kept up to date from the log, serves queries. If it is wrong, drop it and rebuild it by replaying the log.
+    You calculate the balance by adding up all events in their order. This is called a **fold**. If you stop at an earlier event, you get the balance at that time.
+
+    Often there is also a normal table with the current balances, so that reading is fast. It is calculated from the log.
+
+    If it is wrong, you delete it and calculate it again. If writing (to the log) and reading (from the table) are separated like this, it is called **CQRS**.
   figure:
     kind: flow
-    alt: "A command appends an event to the event log. A projector reads the log and updates a balance table. Queries read the balance table. The balance table can be rebuilt by replaying the log."
-    caption: "Write side appends events. Read side is a table derived from them."
+    alt: A command appends an event to the event log. A projector reads the log and updates a balance table. Queries read the balance table. The balance table can be rebuilt by replaying the log.
+    caption: Changes go into the log. A program calculates the table from it.
     motion: dot
     nodes:
-    - {id: cmd, label: Command, sub: "deposit, withdraw"}
-    - {id: log, label: Event log, sub: append only, accent: true}
-    - {id: proj, label: Projector, sub: folds events}
-    - {id: view, label: Balance table, sub: read model}
+      - id: cmd
+        label: Change
+        sub: deposit, withdraw
+      - id: log
+        label: Event log
+        sub: only add at the end
+        accent: true
+      - id: proj
+        label: Program
+        sub: adds up the events
+      - id: view
+        label: Table
+        sub: current balances
     edges:
-    - {from: cmd, to: log, label: append}
-    - {from: log, to: proj, label: replay}
-    - {from: proj, to: view}
-
+      - from: cmd
+        to: log
+        label: add
+      - from: log
+        to: proj
+        label: read
+      - from: proj
+        to: view
 analogy:
   text: |-
-    A bank passbook lists every deposit and withdrawal, one line each. The closing balance is the sum of the lines.
+    A bank book has one line for each deposit and each withdrawal. If you add up all lines, you get the balance.
 
-    If a clerk notices a mistake, a new correcting line is added. The old lines stay, so anyone can see what happened and when.
-  breaks: A passbook is for one account and is added to by hand. A system has many writers, so it must also decide the order of events and what to do if one is added twice.
-
+    If there is a mistake, nobody erases the line. A new line corrects it, and you can still see what happened.
+  breaks: Only one person writes in a bank book. In a system, many programs write at once, so it must decide the order of the events and notice if one arrives twice.
 example:
   text: |-
-    This table holds seven events for two accounts. The query below folds them: deposits add, withdrawals subtract.
+    There are seven events for the accounts A and B. For account A:
 
-    With `id <= 5` it gives the balances as they were after event 5. With `id <= 7` it gives today's.
+    - Up to event 5: 1000 - 200 + 50 = **850**.
+    - Event 6: 300 are withdrawn. 850 - 300 = **550**.
+
+    This also answers the question from the start: because of event 6, the balance is 550 and not 850.
+
+    The query adds deposits and subtracts withdrawals. With `id <= 5`, you get the balances after event 5, and with `id <= 7`, the current ones.
   figure:
     kind: code
     lang: sql
-    alt: "SQL folds an events table into balances per account, limited to events up to a chosen id."
-    caption: "Run in SQLite for this lesson: id <= 5 gives A 850 and B 400, id <= 7 gives A 550 and B 1100."
+    alt: SQL folds an events table into balances per account, limited to events up to a chosen id.
+    caption: 'With id <= 5: A 850, B 400. With id <= 7: A 550, B 1100.'
     code: |-
       SELECT account,
              SUM(CASE kind WHEN 'deposited' THEN amount
@@ -70,129 +90,161 @@ example:
       WHERE id <= 5
       GROUP BY account
       ORDER BY account;
-
 visual:
-  intro: The events and the two folds side by side. The balance at event 5 is a question a balance column cannot answer.
+  intro: All events, and the balances after event 5 and after event 7.
   figure:
     kind: table
-    alt: "Seven events for accounts A and B with the running result after event 5 and after event 7."
-    caption: "Run in SQLite. Events 6 and 7 change A from 850 to 550 and B from 400 to 1100."
+    alt: Seven events for accounts A and B with the running result after event 5 and after event 7.
+    caption: Event 6 changes A from 850 to 550, and event 7 changes B from 400 to 1100.
     tables:
-    - title: "events"
-      columns: [id, account, kind, amount]
-      highlight: [kind]
-      rows:
-      - cells: ["1", "A", "deposited", "1000"]
-      - cells: ["2", "B", "deposited", "500"]
-      - cells: ["3", "A", "withdrawn", "200"]
-      - cells: ["4", "A", "deposited", "50"]
-      - cells: ["5", "B", "withdrawn", "100"]
-      - cells: ["6", "A", "withdrawn", "300"]
-      - cells: ["7", "B", "deposited", "700"]
-    - title: "balances"
-      columns: [as of, A, B]
-      highlight: [as of]
-      rows:
-      - cells: ["event 5", "850", "400"]
-      - cells: ["event 7", "550", "1100"]
+      - title: events
+        columns:
+          - id
+          - account
+          - kind
+          - amount
+        highlight:
+          - kind
+        rows:
+          - cells:
+              - '1'
+              - A
+              - deposited
+              - '1000'
+          - cells:
+              - '2'
+              - B
+              - deposited
+              - '500'
+          - cells:
+              - '3'
+              - A
+              - withdrawn
+              - '200'
+          - cells:
+              - '4'
+              - A
+              - deposited
+              - '50'
+          - cells:
+              - '5'
+              - B
+              - withdrawn
+              - '100'
+          - cells:
+              - '6'
+              - A
+              - withdrawn
+              - '300'
+          - cells:
+              - '7'
+              - B
+              - deposited
+              - '700'
+      - title: balances
+        columns:
+          - as of
+          - A
+          - B
+        highlight:
+          - as of
+        rows:
+          - cells:
+              - event 5
+              - '850'
+              - '400'
+          - cells:
+              - event 7
+              - '550'
+              - '1100'
   predict:
-  - prompt: "A bug adds a wrong event 8 and it is noticed. You delete event 8 from the log. What did you break?"
-    choices:
-    - "The log is no longer a record of what happened. The fix should be a new correcting event"
-    - "Nothing, deletes are normal in an event log"
-    - "The balance table"
-    answer: 0
-    reveal: "An event log is evidence. Deleting from it hides what the system did. A correction is a new event (for example a reversal) so the history stays honest."
-  - prompt: "The balance table is lost. What do you do?"
-    choices:
-    - "Replay the log from event 1 and rebuild it"
-    - "Restore from a guess"
-    - "Nothing can be done"
-    answer: 0
-    reveal: "The log is the source of truth and the table is derived, so a replay gives the same table. Real systems add snapshots so replays do not start from event 1 every time."
-
+    - prompt: Because of an error, there is a wrong event 8. You simply delete it from the log. What is the problem?
+      choices:
+        - The log no longer shows what really happened. A new event should correct the mistake
+        - There is none, deleting is normal in an event log
+        - The table with the balances is damaged
+      answer: 0
+      reveal: The log should show everything that happened, also mistakes. The correct way is a new event that reverses the wrong one.
+    - prompt: The table with the balances is lost. What do you do?
+      choices:
+        - Calculate it again from the first event
+        - Guess the balances
+        - Nothing can be done
+      answer: 0
+      reveal: The table is calculated from the log. So you read all events again and get the same balances. Real systems also store results in between (**snapshots**), so that this is faster.
 real_life:
   use: |-
-    Ledgers, order histories and audit trails fit this shape, because the history is the product. Version control is another example: the commits are the log and the checkout is a read model.
+    Event sourcing fits if the history is important, for example for payments and orders. You already know a similar system: Git stores every commit, and your files are the result.
 
-    Event sourcing is costly when the history is not needed. Events must be versioned as they change, replays must be fast, and the read side lags a little behind the log.
+    If nobody needs the history, it is a lot of additional work. The kinds of events change over time, there are more and more of them, and the table with the results is always a little behind.
   story:
     label: illustrative
     text: |-
-      A wallet app kept only a balance column. A customer disputed a charge, and the team could not show the order of changes.
+      A payment app stored only the current balance. A customer didn't agree with a withdrawal, and the team could not show what had happened.
 
-      The rebuilt design appended every credit and debit to a log and kept a balance table for reads. The dispute was answered by folding the log to the time of the charge.
-
-engineer_note: Say "I store facts as append-only events, derive balances by folding them, and keep a read model I can rebuild by replay; I fix mistakes with new events, not edits." Real event stores also need per-stream ordering, snapshots and event versioning, which this model skips.
-
+      Now each deposit and each withdrawal is stored as an event. For such questions, the team calculates the balance at the time of the payment.
+engineer_note: Store every change as an event and calculate the current state from it. Don't change old events, but correct mistakes with a new one.
 checks:
-- prompt: "Two events for the same account are written at the same moment. Why does their order matter?"
-  choices:
-  - "The fold may depend on it, for example a withdrawal checked against the balance at that time"
-  - "It does not, addition is commutative"
-  - "Only the timestamp column matters"
-  answer: 0
-  explanation: Sums look order-free, so "it does not" is tempting. Rules such as "no overdraft" depend on the state when each event was accepted, so the log needs one agreed order.
-- prompt: "You want the balance as it was last Tuesday. In a balance-column design versus an event log, what is different?"
-  choices:
-  - "With a log you fold events up to that time. With a single column the old value is gone"
-  - "Both designs can answer, with the same effort"
-  - "Neither can answer"
-  answer: 0
-  explanation: Both can feel normal until you need history. Overwriting a column throws the old value away, and an append-only log keeps it.
-
+  - prompt: Two events for the same account arrive at the same moment. Why is their order important?
+    choices:
+      - Some rules depend on it, for example if a withdrawal is only allowed with enough money
+      - It isn't important, because a sum is the same in every order
+      - Only the column with the time is important
+    answer: 0
+    explanation: If the balance is 100, a withdrawal of 150 is refused. If a deposit of 100 comes first, it is allowed. So the result can depend on the order.
+  - prompt: You want to know the balance of last Tuesday. What is the difference between a table with only the current balance and an event log?
+    choices:
+      - With the log, you add up the events until Tuesday. In the other table, the old value is gone
+      - Both can do it with the same work
+      - Neither of them can do it
+    answer: 0
+    explanation: If you overwrite the balance, the old value is gone. From the log, you can calculate it for any time.
 deck:
-- level: core
-  question: What is event sourcing?
-  weak: Saving events in a queue.
-  s15: "Store every change as an append-only event. Current state is derived by folding the events."
-  s45: |-
-    Instead of updating a row to its new value, the system appends an event describing what happened. The current state, such as a balance, is computed by applying the events in order. Because nothing is overwritten, you can see state at any past time, audit changes, and rebuild derived tables by replaying the log.
-  followup:
-    question: How do you correct a mistake?
-    answer: Append a correcting event, such as a reversal. You do not edit or delete history.
-- level: why
-  question: What is CQRS and why pair it with event sourcing?
-  weak: Separate databases for reads and writes.
-  s15: "Writes append events, reads use a separate table built from them. It lets each side be shaped for its job."
-  s45: |-
-    Command query responsibility segregation splits the model that accepts changes from the model that answers queries. With an event log on the write side, a projector builds query-friendly tables from the log. Each read model can be rebuilt or added later by replaying events. The cost is that the read side is eventually consistent with the log.
-  followup:
-    question: What does the user see right after a write?
-    answer: Possibly the old value, until the projector catches up. Apps either wait, show the write optimistically or read from the log.
-- level: tradeoff
-  question: When is event sourcing a bad fit?
-  weak: Never, it is always better.
-  s15: "When you only need current state, or when the team cannot afford the extra moving parts."
-  s45: |-
-    Event sourcing adds event versioning, replay time, snapshots and eventual consistency on the read side. A simple CRUD screen with no need for history does not repay that. It pays off when audit, undo, time travel or several read models are real requirements, as in ledgers.
-  followup:
-    question: What is a lighter way to keep history?
-    answer: An audit table or a history table written by a trigger, while the main table keeps current state.
-
+  - level: core
+    question: What is event sourcing?
+    weak: Saving events in a queue.
+    s15: Store every change as an append-only event. Current state is derived by folding the events.
+    s45: Instead of updating a row to its new value, the system appends an event describing what happened. The current state, such as a balance, is computed by applying the events in order. Because nothing is overwritten, you can see state at any past time, audit changes, and rebuild derived tables by replaying the log.
+    followup:
+      question: How do you correct a mistake?
+      answer: Append a correcting event, such as a reversal. You do not edit or delete history.
+  - level: why
+    question: What is CQRS and why pair it with event sourcing?
+    weak: Separate databases for reads and writes.
+    s15: Writes append events, reads use a separate table built from them. It lets each side be shaped for its job.
+    s45: Command query responsibility segregation splits the model that accepts changes from the model that answers queries. With an event log on the write side, a projector builds query-friendly tables from the log. Each read model can be rebuilt or added later by replaying events. The cost is that the read side is eventually consistent with the log.
+    followup:
+      question: What does the user see right after a write?
+      answer: Possibly the old value, until the projector catches up. Apps either wait, show the write optimistically or read from the log.
+  - level: tradeoff
+    question: When is event sourcing a bad fit?
+    weak: Never, it is always better.
+    s15: When you only need current state, or when the team cannot afford the extra moving parts.
+    s45: Event sourcing adds event versioning, replay time, snapshots and eventual consistency on the read side. A simple CRUD screen with no need for history does not repay that. It pays off when audit, undo, time travel or several read models are real requirements, as in ledgers.
+    followup:
+      question: What is a lighter way to keep history?
+      answer: An audit table or a history table written by a trigger, while the main table keeps current state.
 resources:
-- title: 'Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)'
-  url: https://martinfowler.com/eaaDev/EventSourcing.html
-  kind: article
-  level: builder
-  minutes: 15
-- title: 'Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)'
-  url: https://martinfowler.com/bliki/CQRS.html
-  kind: article
-  level: builder
-  minutes: 10
-
-# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+  - title: Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)
+    url: https://martinfowler.com/eaaDev/EventSourcing.html
+    kind: article
+    level: builder
+    minutes: 15
+  - title: Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)
+    url: https://martinfowler.com/bliki/CQRS.html
+    kind: article
+    level: builder
+    minutes: 10
 format: v3.1
 worked_scenario:
   domain: bank account ledger
   story:
     label: illustrative
     text: |-
-      This is the lesson's log: seven events for accounts A and B, in SQLite in memory. A trigger refuses every delete on the log, so no event can be removed.
+      The seven events for the accounts A and B, stored in SQLite. A trigger prevents events from being deleted.
 
-      The program folds the log up to event 5 and up to event 7, then tries to delete event 6. Last, it rebuilds the balances by replaying the log.
-  goal: "Fold the lesson's events to event 5 and event 7, show a delete is refused, and rebuild the read model by replay."
+      The program calculates the balances after event 5 and after event 7. Then it tries to delete event 6. At the end, it calculates the balances again from all events.
+  goal: Calculate the balances after event 5 and event 7, see how a delete is refused, and create the table again from the log.
   code: |-
     import sqlite3
 
@@ -227,33 +279,35 @@ worked_scenario:
             refused = str(error)
         return folds + [project(db), refused]
   walkthrough:
-  - line: 9
-    note: "The lesson's fold: deposits add, withdrawals subtract, and only events up to the chosen id count."
-  - line: 16
-    note: "The projector replays the log in id order and builds the balances a read model would serve."
-  - line: 24
-    note: "SQLite's RAISE(ABORT) in a BEFORE DELETE trigger stops any delete with 'append only'. PostgreSQL needs a trigger function that runs RAISE EXCEPTION."
-  - line: 26
-    note: "At event 5 the fold gives A 850 and B 400. At event 7 it gives A 550 and B 1100, the lesson's numbers."
-  - line: 29
-    note: "Deleting event 6 is refused, so the history stays whole. A mistake has to be fixed with a new event."
-  - line: 32
-    note: "Replaying the whole log rebuilds the same balances as the fold at event 7: A 550 and B 1100."
+    - line: 9
+      note: Add deposits and subtract withdrawals, but only up to the chosen event.
+    - line: 16
+      note: This function reads all events in their order and calculates the balances, like for the table.
+    - line: 24
+      note: The trigger stops every DELETE with the message 'append only'.
+    - line: 26
+      note: 'After event 5: A 850, B 400. After event 7: A 550, B 1100.'
+    - line: 29
+      note: Deleting event 6 is refused. A mistake must be corrected with a new event.
+    - line: 32
+      note: 'The balances from all events are the same as after event 7: A 550 and B 1100.'
 practice_scenario:
   domain: a bakery's bread stock
   story:
     label: illustrative
     text: |-
-      A bakery logs bread as events: `"baked"` adds loaves and `"sold"` takes them away. A sale bigger than the loaves on the shelf is turned away and changes nothing.
+      A bakery stores events: `"baked"` adds bread, and `"sold"` removes it. If somebody wants more than there is, the sale is refused and changes nothing.
 
-      Events reach the log from the oven and two tills, so the list can be out of order. The event id is the order the bakery's server accepted them, and the first count read the list as it came.
+      The events come from several computers, so the list isn't always in the correct order. The first version used them in the order of the list. But the id shows the real order.
   task: |-
-    Write `loaves_at(events, upto)`. Each event is `[id, kind, count]`. Apply the events in id order, up to and including id `upto`.
+    Write `loaves_at(events, upto)`. Each event is `[id, kind, count]`. Use the events in the order of their ids, up to and including the id `upto`.
 
-    Return `[loaves, turned_away]`, where `turned_away` lists the ids of the sales that were bigger than the loaves left at that point.
+    Return `[loaves, turned_away]`. `loaves` is the number of breads at the end. `turned_away` contains the ids of all sales that were refused.
   function:
     name: loaves_at
-    params: [events, upto]
+    params:
+      - events
+      - upto
   starter: |-
     def loaves_at(events, upto):
         loaves, turned_away = 0, []
@@ -268,24 +322,70 @@ practice_scenario:
                 loaves -= count
         return [loaves, turned_away]
   tests:
-  - name: "baked then sold"
-    args: [[[1, "baked", 50], [2, "sold", 20]], 2]
-    expected: [30, []]
-  - name: "the sale arrives before the bake"
-    args: [[[2, "sold", 20], [1, "baked", 50]], 2]
-    expected: [30, []]
-  - name: "a sale bigger than the shelf"
-    args: [[[1, "baked", 10], [2, "sold", 25], [3, "baked", 30]], 3]
-    expected: [40, [2]]
-  - name: "the stock as of event 2"
-    args: [[[3, "sold", 10], [1, "baked", 50], [2, "sold", 20]], 2]
-    expected: [30, []]
-  - name: "nothing logged yet"
-    args: [[], 5]
-    expected: [0, []]
+    - name: baked then sold
+      args:
+        - - - 1
+            - baked
+            - 50
+          - - 2
+            - sold
+            - 20
+        - 2
+      expected:
+        - 30
+        - []
+    - name: the sale arrives before the bake
+      args:
+        - - - 2
+            - sold
+            - 20
+          - - 1
+            - baked
+            - 50
+        - 2
+      expected:
+        - 30
+        - []
+    - name: a sale bigger than the shelf
+      args:
+        - - - 1
+            - baked
+            - 10
+          - - 2
+            - sold
+            - 25
+          - - 3
+            - baked
+            - 30
+        - 3
+      expected:
+        - 40
+        - - 2
+    - name: the stock as of event 2
+      args:
+        - - - 3
+            - sold
+            - 10
+          - - 1
+            - baked
+            - 50
+          - - 2
+            - sold
+            - 20
+        - 2
+      expected:
+        - 30
+        - []
+    - name: nothing logged yet
+      args:
+        - []
+        - 5
+      expected:
+        - 0
+        - []
   hints:
-  - "Adding up loaves doesn't care about order, but turning a sale away depends on the loaves left when it was accepted."
-  - "Loop over `sorted(events)`: lists sort by their first item, the id. Then stop once an id is past `upto`."
+    - 'The order is important here: whether a sale is possible depends on how much bread there is at this moment.'
+    - Use `sorted(events)`. It sorts by the first value, the id. Stop when an id is larger than `upto`.
   solution: |-
     def loaves_at(events, upto):
         loaves, turned_away = 0, []

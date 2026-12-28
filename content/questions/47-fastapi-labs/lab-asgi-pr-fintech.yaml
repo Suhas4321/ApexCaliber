@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Identify and fix three middleware control-flow defects: returning early without calling call_next, echoing unvalidated request ids, and losing X-Request-ID on unhandled 500 errors."
-  brute_force: "Testing only a happy 200 GET route with a clean X-Request-ID header."
+  problem_it_solves: "Find three errors in a middleware: it answers one route itself and never calls it, it accepts any request ID without a check, and the ID is missing when a route crashes."
+  brute_force: "Test only one normal route that answers with 200 and a correct request ID."
   brute_force_complexity: "Drops trace headers on 500 crashes, bypasses downstream handlers on specific paths, and reflects malformed client headers."
-  key_insight: "Always forward requests through await call_next(request) wrapped in try/except, validate X-Request-ID against VALID_ID_RE, and attach headers uniformly before returning."
+  key_insight: "A middleware must always call the route with await call_next(request). Put this call into try/except, so that a crash becomes a normal answer with status 500. Check the incoming ID with VALID_ID_RE, and set the headers on every answer at the end."
   real_world: "Fintech payments gateways where observability middleware must never swallow routes or drop trace headers on errors."
 statement:
-  clean: |-
-    An AI-assisted pull request added tracing middleware to a fintech payments API (illustrative). Review the code, flag the risky lines, and patch the middleware so every route and error check passes.
+  clean: |
+    A payments API (an invented example) got a new middleware. A middleware is code that runs before and after every route. Here, it should give each request an ID and measure its duration. An AI wrote this pull request (a proposed code change). Read the code, mark the risky lines, and correct the middleware so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant added tracing middleware that bypassed a probe route early, skipped exception handling around downstream calls, and copied arbitrary header values straight back out.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /payments/probe'
     output: '200 OK {"service": "payments", "healthy": true}'
-    explanation: Middleware delegates to the route handler instead of returning an incomplete stub early.
+    explanation: "The answer comes from the route itself. Before, the middleware sent an incomplete answer without calling it."
   constraints:
-  - "Requests to /payments/probe reach the route handler rather than being intercepted early"
-  - "Invalid X-Request-ID values are rejected and replaced with a 32-char hex id"
-  - "Unhandled 500 crash paths still return X-Request-ID and Server-Timing"
+  - "A request to /payments/probe reaches its route. The middleware must not answer it itself"
+  - "If X-Request-ID is not valid, it is replaced with a new ID of 32 hexadecimal characters (0-9 and a-f)"
+  - "An answer with status 500 after a crash also contains X-Request-ID and Server-Timing"
 constraint_quiz:
   prompt: Why did `GET /payments/boom` return HTTP `500` without `X-Request-ID` in the broken PR?
   options:
@@ -76,9 +76,9 @@ starter_code: |
   async def boom():
       raise RuntimeError("ledger timeout")
 hints:
-- "Send the probe route, a bad request id and a crashing route through the middleware, and compare each response with the constraints."
-- "Read the Middleware guide in the Docs tab on `call_next` and error propagation."
-- "Remove the early return for `/payments/probe`, validate `X-Request-ID` with `VALID_ID_RE`, and wrap `await call_next(request)` in `try/except`."
+  - "Send three requests in your mind: one to /payments/probe, one with a strange request ID, and one to a route that crashes. Compare each answer with the rules."
+  - "Read about call_next in the Docs tab. What happens to the lines after it if the route raises an error?"
+  - "Remove the early return for /payments/probe. Use the incoming ID only if VALID_ID_RE matches it, and create a new one if not. Put await call_next(request) into try/except, and set the headers after it."
 solution:
   code: |
     import re
@@ -114,7 +114,8 @@ solution:
     @app.get("/payments/boom")
     async def boom():
         raise RuntimeError("ledger timeout")
-  explanation: "Removed the early return shortcut, validated incoming `X-Request-ID` against `VALID_ID_RE`, and wrapped `await call_next(request)` in `try/except` so headers survive `500` errors."
+  explanation: |
+    There were three errors. The middleware returned its own answer for `/payments/probe`, so the route never ran. It copied every `X-Request-ID` without a check. And a crash skipped the lines that set the headers. Now every request reaches its route, bad IDs are replaced, and `try/except` creates an answer with status `500` that also gets the headers.
   time: O(1)
   space: O(1)
 pitch_script: "I removed the early return in the middleware so `/payments/probe` actually hits its route handler, validated incoming `X-Request-ID` with `VALID_ID_RE` so malformed values are replaced, and wrapped `call_next` in `try/except` so `X-Request-ID` and `Server-Timing` appear on 500 crashes."
