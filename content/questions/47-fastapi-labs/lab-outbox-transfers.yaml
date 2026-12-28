@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Eliminate phantom events and lost notifications across transfer + outbox + relay + downstream consumer steps using one atomic DB transaction, post-publish outbox updates, and consumer event_id deduplication."
-  brute_force: "Publishing to downstream directly or saving the outbox row outside the debit transaction, marking sent before publish, and skipping consumer deduplication."
+  problem_it_solves: "Save data and send a message about it, so that there is never one without the other."
+  brute_force: "Save the transfer and send the message directly afterwards. If the program crashes in between, the message is lost. If you send first and the saving fails, there is a message about a transfer that doesn't exist."
   brute_force_complexity: "Emits phantom events when debits fail with 409, loses pending events during broker errors, and applies duplicate notices on replay."
-  key_insight: "Debit `wallets`, insert `transfers`, and insert `outbox (status='pending')` in one `labdb.transaction()`; relay marks `sent` only after delivery succeeds; consumer deduplicates via `INSERT OR IGNORE INTO consumer_seen`."
+  key_insight: "In one transaction, take the money from the wallet, save the transfer, and save the message with the status pending. The relay sends each waiting message and marks it as sent only afterwards. The receiver stores each event_id and ignores the ones that it already knows."
   real_world: "Ledger and payment pipelines publishing transfer-completed events to downstream billing/analytics safely."
 statement:
-  clean: |-
-    A fintech transfer service (illustrative) tracks balances (`wallets`), `transfers`, an `outbox` table, and a downstream event log (`consumer_seen`, `consumer_notices`). Fill in the `core` slot to implement `POST /transfers`, `POST /outbox/relay`, and `POST /consumer/events` so failed transfers emit zero events, relay retries survive broker outages without losing events, and duplicate event deliveries apply only once.
+  clean: |
+    A fintech transfer service moves money and must tell another service about each transfer (an invented example). If it saves the transfer and then crashes, the message is lost. So it first saves the message in the table `outbox`, in the same transaction as the transfer. A second route, the relay, sends the waiting messages later. In the `core` slot, write `POST /transfers`, `POST /outbox/relay` and `POST /consumer/events`. A failed transfer creates no message, a failed sending loses no message, and a repeated message changes nothing. The other tables are `wallets`, `transfers`, `consumer_seen` and `consumer_notices`.
   oa_story: |-
     Illustrative incident: failed overdraft transfers still notified downstream reward systems due to split commits, while a brief broker outage caused the relay to lose queued events marked `"sent"` early.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /transfers {"ref": "t-1", "account_id": "alice", "amount": 300} then POST /outbox/relay'
     output: 'POST /transfers returns 201; relay sends 1 event and moves outbox to sent; consumer_notices count == 1'
-    explanation: Domain write and outbox insert commit atomically and relay once cleanly.
+    explanation: "The transfer and its message are saved together. The relay sends the message and marks it as `sent`. The receiver has stored it once."
   - input: 'POST /transfers {"ref": "t-fail", "account_id": "alice", "amount": 9999}'
     output: '409 Conflict; outbox count == 0'
-    explanation: Rolling back the failed debit automatically discards the outbox row too.
+    explanation: "Alice doesn't have 9,999, so the transaction is reverted. The message was part of it, so `outbox` is empty."
   constraints:
-  - "POST /transfers debits wallets (WHERE balance >= amount, 409 on failure), inserts transfers, and inserts outbox (status='pending') inside one single transaction"
-  - "Failed transfers leave zero rows in transfers and zero rows in outbox"
-  - "POST /outbox/relay?fail_broker=true raises 502 while leaving pending outbox rows intact so a later relay succeeds cleanly"
-  - "POST /consumer/events deduplicates by event_id so replaying an event inserts into consumer_notices at most once"
+  - "POST /transfers does three things in one transaction: it takes the money from wallets (409 if the balance is too low), saves the transfer, and saves the message in outbox with status='pending'"
+  - "If a transfer fails, there are no new rows in transfers and in outbox"
+  - "POST /outbox/relay?fail_broker=true answers with 502, and the messages stay pending. The next relay sends them"
+  - "POST /consumer/events checks the event_id. If the same event comes again, there is still only one row in consumer_notices"
 constraint_quiz:
   prompt: Why must `POST /transfers` insert the `outbox` event inside the exact same `labdb.transaction()` block as debiting `wallets`?
   options:
@@ -83,9 +83,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check three invariants: failed `409` transfer leaves `outbox` empty, failed `relay?fail_broker=true` preserves `'pending'` for retry, and calling `/consumer/events` twice inserts only once."
-- "Keep the domain write and outbox row inside one atomic commit boundary, publish downstream before updating outbox status, and deduplicate by event ID downstream; check the Docs tab."
-- "Inside `async with labdb.transaction() as tx:` run conditional `UPDATE wallets`, `INSERT INTO transfers`, and `INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')`. In `relay`, fetch pending rows, raise `502` if `fail_broker`, call `await apply_consumer_event(...)`, and `UPDATE outbox SET status = 'sent'` afterward."
+  - "Check three things: a failed transfer (409) leaves outbox empty, a failed relay keeps the messages pending, and the same event sent twice is stored only once."
+  - "The transfer and the message belong into one transaction. Send first, then change the status. The receiver compares the event ID. See the Docs tab."
+  - "In POST /transfers, use one async with labdb.transaction() block: UPDATE wallets only if the balance is high enough, INSERT INTO transfers, and INSERT INTO outbox with the status 'pending'. In the relay, read the pending rows, raise 502 if fail_broker is true, call await apply_consumer_event(...), and then set the status to 'sent'."
 solution:
   code: |
     import json
@@ -152,7 +152,8 @@ solution:
         applied = await apply_consumer_event(body.event_id, body.account_id, body.amount)
         return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
     # TODO-END core
-  explanation: "Coupling the transfer debit and pending outbox insert inside one `labdb.transaction()`, marking `sent` strictly after downstream publish succeeds, and deduplicating `event_id` in `consumer_seen` ends dual-write anomalies."
+  explanation: |
+    The transfer and its message are saved together or not at all. If the relay fails, the status is still `pending`, so the message is sent later. If the relay crashes after sending but before changing the status, the message is sent twice. That is why the receiver stores each `event_id` in `consumer_seen` and ignores repeated ones.
   time: O(K)
   space: O(K)
 pitch_script: "I eliminated dual-write drift by inserting both the transfer and its `pending` outbox event inside one `labdb.transaction()`, delaying the `UPDATE outbox SET status = 'sent'` until downstream publish succeeds so `502` broker drops recover cleanly, and deduplicating downstream events by `event_id`."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three transactional-outbox defects in a retail loyalty PR: dual-writing outbox outside the SQL rollback boundary, marking rows 'sent' before broker delivery, and omitting event_id deduplication in the consumer."
-  brute_force: "Testing only a happy purchase followed by an immediate clean relay once."
+  problem_it_solves: "Find three errors: a message is saved although the order failed, a message is marked as sent before it was sent, and a repeated message adds the points twice."
+  brute_force: "Test only one order that works and one message that is sent without a problem."
   brute_force_complexity: "Emits phantom loyalty events on failed checkouts, permanently drops pending events when relay hits 502, and double-credits points on event replay."
-  key_insight: "Insert `outbox` inside the same `labdb.transaction()` as the order write, mark `'sent'` strictly after publish succeeds, and deduplicate downstream events with `INSERT OR IGNORE INTO partner_seen`."
+  key_insight: "Save the order and the message in the same transaction. Mark the message as sent only after it was sent. And let the receiver remember each event_id, so that a repeated message changes nothing."
   real_world: "Retail loyalty and reward synchronization pipelines fed from checkout databases."
 statement:
-  clean: |-
-    An AI-assisted pull request wires transactional outbox publishing for a retail loyalty rewards service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    In a retail loyalty program, customers get points for what they buy (an invented example). When an order is saved, a message must also be sent to a partner who adds the points. The **transactional outbox** connects both: the message is first saved in the table `outbox`, in the same transaction as the order. Later, another function, the relay, sends it. An AI wrote this pull request. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: declined checkouts (`409`) still generated phantom loyalty points, a 5-second broker hiccup dropped pending events forever, and replayed deliveries awarded points twice.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /checkouts (409 invalid coupon) followed by check of outbox table'
     output: 'outbox row count == 0'
-    explanation: Keeping checkout insert and outbox insert in one transaction discards both on 409 rollback.
+    explanation: "The order is refused with 409, so the transaction is reverted. The message was in the same transaction, so there is no row in `outbox`."
   constraints:
-  - "Rejected checkouts (409) leave zero rows in outbox"
-  - "Relay failures (fail_broker=true -> 502) leave outbox rows pending so a subsequent retry succeeds and grants rewards once"
-  - "Replaying an identical event_id to /partner/events applies the points grant only once"
+  - "If an order is refused (409), there is no row in outbox"
+  - "If sending fails (fail_broker=true gives 502), the rows in outbox stay pending. The next attempt sends them, and the points are added once"
+  - "If the same event_id is sent to /partner/events again, the points are added only once"
 constraint_quiz:
   prompt: Why did `outbox` still contain an event row after `POST /checkouts` failed with `409`?
   options:
@@ -101,9 +101,9 @@ starter_code: |
       applied = await grant_partner(body.event_id, body.member_id, body.points)
       return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
 hints:
-- "Walk each constraint through the diff and see where an event could be lost or repeated."
-- "Place the outbox write inside the single checkout transaction, delay marking rows sent until after delivery succeeds, and track processed event IDs on the consumer side; check the Docs tab."
-- "Move `INSERT INTO outbox` inside `async with labdb.transaction() as tx:` after the stock check passes, move `UPDATE outbox SET status = 'sent'` *after* `await grant_partner(...)` in `relay_outbox`, and insert `INSERT OR IGNORE INTO partner_seen (event_id)` returning `False` on `rc == 0` inside `grant_partner`."
+  - "Follow each rule through the code. Where can a message get lost, and where can it arrive twice?"
+  - "Three places matter: the transaction of the order, the moment when a message is marked as sent, and the check in the receiver. See the Docs tab."
+  - "Move INSERT INTO outbox into the transaction of the order, after the check of the stock. In relay_outbox, move UPDATE outbox SET status = 'sent' after await grant_partner(...). In grant_partner, run INSERT OR IGNORE INTO partner_seen (event_id), and return False if no row was added."
 solution:
   code: |
     import json
@@ -166,7 +166,8 @@ solution:
     async def partner_webhook(body: RewardEvent):
         applied = await grant_partner(body.event_id, body.member_id, body.points)
         return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
-  explanation: "Coupling checkout + outbox inside one SQL transaction stops phantom events, marking `'sent'` after `grant_partner` stops dropped events on `502`, and `INSERT OR IGNORE INTO partner_seen` deduplicates consumer replays."
+  explanation: |
+    If the order fails, the transaction is reverted, and the message disappears with it. If sending fails with `502`, the message is still `pending`, so the relay sends it again later. The same message can therefore arrive twice. `partner_seen` stores each `event_id`, so the points are added only once.
   time: O(K)
   space: O(K)
 pitch_script: "I fixed three transactional-outbox bugs in the loyalty PR: moved the outbox insert inside `labdb.transaction()` after the stock check so `409` emits zero phantom events, moved `UPDATE outbox SET status = 'sent'` after `grant_partner` so `502` retries recover, and added `partner_seen` deduplication in `grant_partner`."

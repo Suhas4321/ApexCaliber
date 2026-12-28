@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three distributed locking bugs in a warehouse inventory PR: lease missing TTL expiry, storage commit missing fencing token comparison, and blind lock deletion stealing active peers' leases."
-  brute_force: "Testing only Worker A acquire -> commit -> release sequentially."
+  problem_it_solves: "Find three errors in a lock: it never expires, an old worker can still save, and a worker can delete the lock of another one."
+  brute_force: "Test only one worker that takes the lock, saves, and gives it back. The errors need two workers or a worker that stops."
   brute_force_complexity: "Deadlocks forever if Worker A crashes before releasing, accepts delayed zombie writes, and breaks mutual exclusion on stale release."
-  key_insight: "Bind `ex=LEASE_TTL` on `r.set`, verify `WHERE id = 'inv' AND last_fence < ?` atomically in SQL commit, and verify `r.get(key) == f'{worker}:{fence_token}'` before `r.delete(key)`."
+  key_insight: "Give the lock a lifetime with ex=LEASE_TTL. Save only if the sent number is greater than the stored one (last_fence < ?). Delete the lock only if it still contains this worker and this number."
   real_world: "Warehouse stock reconciliation jobs running across distributed workers."
 statement:
-  clean: |-
-    An AI-assisted pull request implements distributed worker leases for warehouse inventory reconciliation (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    Several workers count the warehouse inventory (the goods in a warehouse), but only one may do it at a time (an invented example). An AI wrote a pull request with worker leases, so with locks that should expire by themselves. Each lock has a number that grows, the fencing token. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: when an inventory worker crashed mid-batch, the lock stayed wedged forever; even when expired, slow paused workers double-shipped stock and blindly deleted replacement locks.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'Worker A acquires (fence 1), advance 35s, Worker B acquires (fence 2) and commits, stale A attempts commit and release'
     output: 'B acquires 201 and commits; stale A fails 409 on both commit and release; total_shipped stays 100'
-    explanation: Leases recover past 30s, fencing blocks zombie writes, and release verifies current holder.
+    explanation: "The lock of A expires after 30 seconds, and B gets number 2 and saves. A still has number 1, so saving and giving back both get 409. The total stays 100."
   constraints:
-  - "Unreleased worker leases expire cleanly after 30 seconds so another worker can acquire cleanly"
-  - "Storage commits reject stale or lower fencing tokens with 409 without mutating inventory totals"
-  - "Releasing with an outdated worker token fails with 409 without stealing the active holder's lease"
+  - "If a worker doesn't give the lock back, it expires after 30 seconds, and another worker can take it"
+  - "If the sent number is old, saving gets 409, and the total doesn't change"
+  - "If a worker with an old number tries to give the lock back, it gets 409, and the current worker keeps its lock"
 constraint_quiz:
   prompt: Why couldn't Worker B acquire `lease:inv` even after waiting `35s` in the starter PR?
   options:
@@ -100,9 +100,9 @@ starter_code: |
       await r.delete("lease:inv")
       return {"released": True}
 hints:
-- "Test three failure scenarios: acquiring after 35s when A didn't release, stale commit after B committed, and stale release while B holds the lease."
-- "Check lease lifetime configuration, monotonic storage validation on commit, and holder verification before releasing; see the Docs tab."
-- "Pass `ex=LEASE_TTL` in `acquire_inv`, add `AND last_fence < ?` with `body.fence_token` in `commit_inv`, and verify `cur != f\"{body.worker}:{body.fence_token}\"` before deleting in `release_inv`."
+  - "Test three cases: A never gives the lock back and 35 seconds pass, A saves after B has already saved, and A gives the lock back while B has it."
+  - "Look at three places: how long the lock lives, what the UPDATE compares, and what is checked before the lock is deleted. See the Docs tab."
+  - "In acquire_inv, add ex=LEASE_TTL. In commit_inv, add AND last_fence < ? with body.fence_token. In release_inv, compare the stored value with worker:fence_token before you delete."
 solution:
   code: |
     import redis.asyncio as redis
@@ -160,7 +160,8 @@ solution:
             raise HTTPException(409, detail="lease not held by caller token")
         await r.delete("lease:inv")
         return {"released": True}
-  explanation: "Adding `ex=LEASE_TTL`, enforcing `AND last_fence < ?` in storage SQL, and comparing the caller `{worker}:{fence_token}` value before `delete` closes all three distributed lock hazards."
+  explanation: |
+    Without `ex`, the lock of a crashed worker stayed forever. Without `last_fence < ?`, a worker with an old number could still change the total. And without the comparison, a slow worker deleted the lock that now belonged to somebody else.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed three distributed locking defects in the warehouse PR: added `ex=30` to `r.set` so crashed holders expire cleanly, added `AND last_fence < ?` to SQL commit to block zombie writes, and compared `{worker}:{fence_token}` before `r.delete` so expired holders cannot revoke active leases."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Evolve a wallet statement endpoint from v1 (`amount`) to v2 (`amount_minor`, `fees_minor`) without breaking older clients or future clients sending additive fields."
-  brute_force: "Renaming amount straight to amount_minor, making fees_minor required, and setting extra='forbid'."
+  problem_it_solves: "Change the names and fields of an API without breaking the clients that still use the old version."
+  brute_force: "Rename amount to amount_minor, make fees_minor required, and forbid extra fields. All three changes break old or newer clients."
   brute_force_complexity: "Rejects every un-upgraded v1 client with 422 and fails when newer clients include extra fields."
-  key_insight: "Use validation_alias=AliasChoices('amount_minor', 'amount') with populate_by_name=True, default fees_minor to 0, and keep extra='ignore'."
+  key_insight: "amount_minor also accepts the old name amount, with AliasChoices. fees_minor is 0 if it is missing. Unknown fields are ignored with extra='ignore'."
   real_world: "Rolling upgrades on fintech billing, ledger, and statement APIs."
 statement:
-  clean: |-
-    A fintech wallet service (illustrative) is upgrading its statement endpoint from v1 (`amount`) to v2 (`amount_minor` plus optional `fees_minor`). Fill in the `core` slot so older v1 callers, current v2 callers, and newer callers sending extra unknown fields all succeed and produce consistent normalized totals.
+  clean: |
+    A wallet service keeps money for its customers (an invented example). The statement endpoint (the route for a list of payments and fees) changes from version 1 to version 2. In version 1, the amount is called `amount`. In version 2, it is called `amount_minor`, and `fees_minor` can be sent too. "Minor" means the smallest unit, for example cents or paise. In the `core` slot, write the model and the route so that old, current and newer clients all work and get the same form of answer.
   oa_story: |-
     Illustrative scenario: a wallet team renamed `amount` to `amount_minor` and added `fees_minor`, immediately breaking half the mobile fleet during a rolling upgrade.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'POST /statements {"account": "acct-1", "amount": 5000}'
     output: '201 Created {"account": "acct-1", "amount_minor": 5000, "fees_minor": 0, "total_minor": 5000}'
-    explanation: Older v1 callers using amount and omitting fees_minor succeed with normalized defaults.
+    explanation: "The old name `amount` is accepted, and the fees are 0. 5,000 + 0 = 5,000."
   - input: 'POST /statements {"account": "acct-1", "amount_minor": 5000, "fees_minor": 250, "tax_tag": "gst"}'
     output: '201 Created {"account": "acct-1", "amount_minor": 5000, "fees_minor": 250, "total_minor": 5250}'
-    explanation: Newer callers sending extra unrecognized fields are tolerated cleanly.
+    explanation: "`tax_tag` is unknown and is ignored. 5,000 + 250 = 5,250."
   constraints:
-  - "Legacy v1 payloads sending amount and omitting fees_minor return 201 with fees_minor=0 and total_minor=amount_minor"
-  - "Current v2 payloads sending amount_minor and fees_minor return 201 with total_minor = amount_minor + fees_minor"
-  - "Future payloads carrying unrecognized extra keys still succeed with 201"
-  - "Invalid non-positive amounts or negative fees_minor are rejected with 422"
+  - "An old client (version 1) sends amount and no fees_minor. It gets 201 with fees_minor=0 and total_minor=amount_minor"
+  - "A current client (version 2) sends amount_minor and fees_minor. It gets 201 with total_minor = amount_minor + fees_minor"
+  - "A newer client sends extra fields that the model doesn't know. It gets 201"
+  - "If the amount is 0 or less, or fees_minor is below 0, answer with 422"
 constraint_quiz:
   prompt: Why must `fees_minor` have a default (`0`) instead of being required?
   options:
@@ -60,9 +60,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Consider all three client shapes: missing `fees_minor` (`v1`), legacy key `'amount'` (`v1`), and unfamiliar extra keys (`v3`)."
-- "Read the Alias and Configuration entries in the Docs tab."
-- "Use `ConfigDict(extra='ignore', populate_by_name=True)`, map `amount_minor` via `AliasChoices('amount_minor', 'amount')`, default `fees_minor: int = Field(default=0, ge=0)`, and return the normalized statement dict on `POST /statements` (`201`)."
+  - "Think of three clients: one sends no fees_minor, one uses the old name 'amount', and one sends a field that you don't know."
+  - "Read about Alias and Configuration in the Docs tab."
+  - "Use ConfigDict(extra='ignore', populate_by_name=True). Give amount_minor the validation_alias AliasChoices('amount_minor', 'amount'), and fees_minor Field(default=0, ge=0). POST /statements answers with 201 and the amount, the fees and the total."
 solution:
   code: |
     from fastapi import FastAPI
@@ -89,7 +89,8 @@ solution:
             "total_minor": body.amount_minor + body.fees_minor,
         }
     # TODO-END core
-  explanation: "`AliasChoices('amount_minor', 'amount')` parses both v1 and v2 amount keys, `fees_minor=0` defaults legacy requests, and `extra='ignore'` tolerates future fields without rejecting callers."
+  explanation: |
+    `AliasChoices` accepts both names of the amount. If the fees are missing, they are `0`, so the total is the same as the amount. `extra='ignore'` skips fields that a newer client sends. In the answer, the names are always those of version 2.
   time: O(1)
   space: O(1)
 pitch_script: "I configured `StatementIn` with `AliasChoices('amount_minor', 'amount')` and a `0` default for `fees_minor` so v1 and v2 callers both succeed, while `extra='ignore'` keeps the endpoint forward-compatible when newer clients add keys."

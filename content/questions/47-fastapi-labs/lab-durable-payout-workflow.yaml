@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Build a durable fintech payout workflow (fraud check -> debit -> deposit) that survives a mid-flight crash after debit without re-running fraud check or debiting the account twice on resume."
-  brute_force: "Executing fraud_check, debit, and deposit directly in the route handler without durable history replay."
+  problem_it_solves: "Continue a process after a crash, without repeating the stages that are already finished."
+  brute_force: "Call the three functions one after the other in the route. After a crash, nobody knows which stages were finished. If you start again, the money is taken twice."
   brute_force_complexity: "Crashing after debit leaves funds debited with zero deposit and causes a second debit on retry."
-  key_insight: "Execute each stage via `await ctx.step('fraud_check' | 'debit' | 'deposit', ...)` inside a deterministic `async def payout_wf(ctx, ...)` invoked with `await durable.run(body.workflow_id, ...)`."
+  key_insight: "Call each stage with await ctx.step(name, function, amount). The first time, the function runs, and its result is stored. After a restart, the workflow runs from the beginning again, but for a finished stage, ctx.step only returns the stored result."
   real_world: "Multi-step bank payouts and remittance transfers running across crash-prone workers."
 statement:
-  clean: |-
-    A fintech remittance service (illustrative) orchestrates payouts across three sequential stages: fraud check, account debit, and beneficiary deposit. Helper functions for each stage and `durable` history storage are already imported. Fill in the `core` slot to orchestrate all three stages cleanly so resuming after a crash never repeats already-completed stages.
+  clean: |
+    A remittance service sends money to other countries (an invented example). Each payout has three sequential stages: check for fraud, take the money from the account, and pay it to the receiver. If the server crashes after the second stage, the money must not be taken twice. The functions for the stages and `durable` are already imported. `durable` stores the result of each finished stage in a **history**. In the `core` slot, connect the three stages, so that a restart continues after the last finished stage.
   oa_story: |-
     Illustrative incident: a worker crashed right after executing a payout debit; naive retry restarted from stage 1 and debited the sender twice before depositing.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Crash armed after step 2 -> POST /payouts/run {workflow_id: wf-1, amount: 500} fails 500 -> second POST /payouts/run returns 200'
     output: '{"workflow_id": "wf-1", "fraud": ..., "debit": ..., "deposit": ...}; activity_calls == {fraud_check: 1, debit: 1, deposit: 1}'
-    explanation: Fraud check and debit replay from recorded history while only deposit runs on resume.
+    explanation: "The first call crashes after stage 2. The second call reads the results of the first two stages from the history and runs only `deposit`. So each stage ran once."
   - input: 'Re-calling POST /payouts/run on an already completed workflow_id'
     output: '200 OK with identical outputs and zero additional activity calls'
-    explanation: Completed workflow steps replay cleanly from recorded history.
+    explanation: "The workflow is already finished. All three results come from the history, so no stage runs again."
   constraints:
-  - "POST /payouts/run orchestrates fraud_check, debit, and deposit sequentially and returns 200 with all three stage outputs"
-  - "Resuming after a crash right after debit recovers to 200 while invoking fraud_check, debit, and deposit strictly once each"
-  - "Re-running an already completed workflow_id returns identical results without triggering any extra stage executions"
-  - "The workflow body remains deterministic and passes static replay checks cleanly"
+  - "POST /payouts/run runs fraud_check, debit and deposit one after the other, and answers with 200 and the three results"
+  - "After a crash directly after debit, the second call answers with 200, and each stage ran exactly once in total"
+  - "If a workflow_id is already finished, another call returns the same results and runs no stage again"
+  - "The workflow is deterministic: the same input always leads to the same stages in the same order. The automatic check for this passes"
 constraint_quiz:
   prompt: After a crash right after `debit` (step 2), why doesn't resuming `wf-1` from the start call `debit_account` a second time?
   options:
@@ -78,9 +78,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check both failure recovery and replay: if step 2 crashes, restarting must finish step 3 while steps 1 and 2 have execution count 1 each, and calling an already-finished workflow must execute 0 extra calls."
-- "Wrap each external stage call inside a named durable step in fixed deterministic order inside a workflow function whose first parameter is the workflow context, and invoke it via the durable runner; check the Docs tab."
-- "Define `async def payout_wf(ctx, amount: int):` awaiting `ctx.step('fraud_check', run_fraud_check, amount)`, `ctx.step('debit', run_debit, amount)`, and `ctx.step('deposit', run_deposit, amount)` cleanly, then wire `@app.post('/payouts/run')` calling `await durable.run(body.workflow_id, payout_wf, body.amount)` (catching `NonDeterminismError` -> `HTTPException(409)`)."
+  - "Check two cases. If the server crashes after stage 2, a restart must run only stage 3, so each stage ran exactly once in total. And if everything is finished, another call must run nothing."
+  - "Each stage needs a name and must be called with ctx.step. The order must be the same each time. See the Docs tab."
+  - "Write async def payout_wf(ctx, amount: int). In it, await ctx.step('fraud_check', run_fraud_check, amount), then the same for 'debit' with run_debit and for 'deposit' with run_deposit. In POST /payouts/run, call await durable.run(body.workflow_id, payout_wf, body.amount), and turn NonDeterminismError into status 409."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -131,7 +131,8 @@ solution:
         steps = [name for name, _ in durable.history(workflow_id)]
         return {"workflow_id": workflow_id, "steps": steps}
     # TODO-END core
-  explanation: "Executing `fraud_check`, `debit`, and `deposit` via `await ctx.step(...)` in fixed deterministic order ensures crash recovery replays completed stages from history without running `debit` twice."
+  explanation: |
+    `ctx.step` stores the result of each stage under its name. After a crash, `durable.run` starts the function again. For `fraud_check` and `debit`, it finds results in the history and returns them without running the functions. Only `deposit` really runs. This works only if the stages always come in the same order. Developers call this **deterministic**.
   time: O(steps)
   space: O(steps)
 pitch_script: "I implemented `payout_wf(ctx, amount)` wrapping `fraud_check`, `debit`, and `deposit` inside `await ctx.step(...)` calls under `durable.run(body.workflow_id, ...)`, guaranteeing crash recovery finishes `deposit` while executing `debit` only once."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Spot and fix an ORM N+1 query defect in a logistics manifests PR where lazy loading runs inside the response serializer loop."
-  brute_force: "Checking only that GET /manifests returns the expected JSON payload."
+  problem_it_solves: "Find the N+1 problem: one query loads the list, and then one more query runs for each entry."
+  brute_force: "Check only that the JSON is right. The number of queries isn't visible in the answer."
   brute_force_complexity: "Fires 1 + N SQL queries (5 queries for 4 manifests) instead of 2 constant queries."
-  key_insight: "Import and attach selectinload(Manifest.stops) to select(Manifest) so all stops load in one batched IN query."
+  key_insight: "Add selectinload(Manifest.stops) to select(Manifest). Then one second query loads the stops of all manifests together."
   real_world: "Logistics manifest APIs serializing shipments alongside their multi-leg route stops."
 statement:
-  clean: |-
-    An AI-assisted pull request adds a route listing shipping manifests with their stops in a logistics API (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes within the query budget.
+  clean: |
+    A shipping company has lists of what is on each truck, called shipping manifests (an invented example). Each one has several stops. An AI wrote a pull request with a route that lists all of them. The route has a query budget: it may use only a few SQL queries. Read the changed lines, mark the risky ones, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: a logistics manifest list endpoint returned correct JSON in tests yet triggered one query per manifest under load.
   trigger_keywords:
@@ -20,10 +20,10 @@ statement:
   examples:
   - input: 'GET /manifests'
     output: '200 OK [{"id": 1, "code": "M-1", "stop_count": 2}, ...] (<= 3 SQL queries)'
-    explanation: Eager-loading stops keeps total SQL queries at 2 for all 4 manifests.
+    explanation: "One query loads the 4 manifests, and a second one loads all of their stops. So there are 2 queries."
   constraints:
-  - "GET /manifests returns all 4 manifests ordered by id with their stop_count"
-  - "The entire GET /manifests request runs in at most 3 SQL queries total"
+  - "GET /manifests returns all 4 manifests, sorted by ID, with their stop_count"
+  - "The whole request GET /manifests uses at most 3 SQL queries"
 constraint_quiz:
   prompt: Why did `GET /manifests` run `5` queries instead of `2` for `4` manifests?
   options:
@@ -77,9 +77,9 @@ starter_code: |
           rows = s.scalars(stmt).all()
           return [{"id": m.id, "code": m.code, "stop_count": len(m.stops)} for m in rows]
 hints:
-- "Look at what happens to SQL query counts when `list_manifests` builds its return list across all `rows`."
-- "Read the SQLAlchemy Relationship Loading Techniques entry in the Docs tab."
-- "Import `selectinload` from `sqlalchemy.orm` and attach `.options(selectinload(Manifest.stops))` to `select(Manifest)`."
+  - "Look at how list_manifests builds its result. What happens in the database for each row?"
+  - "Read about Relationship Loading Techniques of SQLAlchemy in the Docs tab."
+  - "Import selectinload from sqlalchemy.orm and add .options(selectinload(Manifest.stops)) to select(Manifest)."
 solution:
   code: |
     from fastapi import FastAPI
@@ -115,7 +115,8 @@ solution:
         with labdb.SessionLocal() as s:
             rows = s.scalars(stmt).all()
             return [{"id": m.id, "code": m.code, "stop_count": len(m.stops)} for m in rows]
-  explanation: "Adding `selectinload(Manifest.stops)` loads all stops in 1 batched `IN` query so total queries drop from `5` (`1 + 4`) to `2` (`<= max_queries=3`)."
+  explanation: |
+    The loop read `stops` for each manifest, and SQLAlchemy sent a query each time: 1 + 4 = 5 queries. With `selectinload`, it loads all stops with one query, so there are only `2`.
   time: O(N)
   space: O(N)
 pitch_script: "I spotted an N+1 lazy load inside `list_manifests`: fetching 4 manifests triggered 4 extra queries when reading `m.stops`. Importing `selectinload` and adding `.options(selectinload(Manifest.stops))` cut it to 2 constant queries."

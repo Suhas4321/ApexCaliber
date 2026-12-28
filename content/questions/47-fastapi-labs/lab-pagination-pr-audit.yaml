@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch two pagination defects in a multi-tenant SaaS audit-log PR: unbounded limit allowing giant responses and OFFSET paging on an unordered query."
-  brute_force: "Checking only that GET /audit-logs returns 200 with default parameters."
+  problem_it_solves: "Find two errors: a client can ask for a page of any size, and the entries have no fixed order."
+  brute_force: "Call GET /audit-logs without parameters and check that the status is 200."
   brute_force_complexity: "Allows limit=5000 full-table dumps and returns unsorted/inconsistent pages."
-  key_insight: "Bound limit with Query(ge=1, le=50) and add a deterministic ORDER BY created_at, id before LIMIT/OFFSET."
+  key_insight: "Limit the page size with Query(ge=1, le=50). Sort with ORDER BY created_at, id before LIMIT and OFFSET, so that each page continues exactly where the last one ended."
   real_world: "Multi-tenant SaaS audit log endpoints where large exports or unstable page ordering break security compliance tools."
 statement:
-  clean: |-
-    An AI-assisted pull request adds paginated audit log listing to a multi-tenant SaaS API (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    An audit log lists who did what in a system. The one in this API (an invented example) is long, so it is sent page by page. An AI wrote this pull request. `limit` is the number of entries on a page, and `offset` is the number of entries to skip. Read the changed lines, mark the risky ones, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: an AI assistant added an audit-log list route that allowed huge page sizes and returned rows out of chronological order across pages.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'GET /audit-logs?limit=2&offset=0'
     output: '200 OK {"items": [...2 items sorted by created_at, id...]}'
-    explanation: Pages return deterministically in chronological order and reject limit > 50 with 422.
+    explanation: "The first page contains the two oldest entries, sorted by time and then by ID."
   constraints:
-  - "Requesting limit above 50 or below 1 answers 422"
-  - "Audit log items are returned in deterministic (created_at, id) order across pages"
-  - "Negative offset answers 422"
+  - "If limit is above 50 or below 1, answer with 422"
+  - "The entries are always sorted by (created_at, id), over all pages"
+  - "If offset is negative, answer with 422"
 constraint_quiz:
   prompt: Why did `GET /audit-logs?limit=5000` return HTTP `200` in the PR?
   options:
@@ -62,9 +62,9 @@ starter_code: |
           rows = [dict(r) for r in s.execute(text(sql), p).mappings().all()]
       return {"items": rows}
 hints:
-- "Test a huge `limit`, a negative `offset`, and page 1 + page 2 ordering against the constraints."
-- "Read the FastAPI Query Parameters docs in the Docs tab on numeric bounds (`ge`/`le`) and deterministic sorting."
-- "Add `Query(default=20, ge=1, le=50)` for `limit` and `Query(default=0, ge=0)` for `offset` inside `page_params`, and add `ORDER BY created_at, id` before `LIMIT :limit OFFSET :offset`."
+  - "Try a very large limit, a negative offset, and compare the order of page 1 and page 2."
+  - "Read about Query Parameters in the Docs tab. ge means greater than or equal, and le means less than or equal."
+  - "In page_params, use Query(default=20, ge=1, le=50) for limit and Query(default=0, ge=0) for offset. Add ORDER BY created_at, id before LIMIT :limit OFFSET :offset."
 solution:
   code: |
     from fastapi import Depends, FastAPI, Query
@@ -87,7 +87,8 @@ solution:
         with labdb.SessionLocal() as s:
             rows = [dict(r) for r in s.execute(text(sql), p).mappings().all()]
         return {"items": rows}
-  explanation: "Adding `Query(ge=1, le=50)` and `Query(ge=0)` bounds inputs at the dependency boundary, and adding `ORDER BY created_at, id` makes `LIMIT`/`OFFSET` pages deterministic."
+  explanation: |
+    Without a maximum, one request could load the whole table. `Query(ge=1, le=50)` refuses such values with `422`. Without `ORDER BY`, the database may return the rows in any order, so an entry could appear on two pages or on none. Several entries can have the same time, so `id` is the second sorting column.
   time: O(1)
   space: O(limit)
 pitch_script: "I caught two pagination defects in the audit-log PR: unbounded `limit`/`offset` allowing full-table scans (`limit=5000`), and `LIMIT/OFFSET` without `ORDER BY`. Adding `Query(ge=1, le=50)` bounds and `ORDER BY created_at, id` fixed both."

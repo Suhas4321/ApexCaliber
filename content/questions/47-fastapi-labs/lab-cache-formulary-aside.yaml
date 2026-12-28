@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Serve multi-tenant healthcare formulary lookups through tenant-scoped Redis cache-aside with TTL expiry, write invalidation, and zero cached 404s."
-  brute_force: "Querying SQLite on every lookup without Redis, using a global unscoped key, skipping invalidation on updates, or caching 404 misses."
+  problem_it_solves: "Read data from a copy in Redis, keep the copies of each clinic separate, and delete a copy when its data changes."
+  brute_force: "Ask the database every time. Or use a key without the clinic, forget to delete the copy after a change, or store \"doesn't exist\" as a copy. Each of these leads to slow or wrong answers."
   brute_force_complexity: "Hammers the database on repeat reads, leaks drug tiers between tenants, or serves stale data and phantom 404s after updates."
-  key_insight: "Read `r.get(f'drug:{x_tenant}:{drug_id}')` first, cache SQL hits with `ex=300` (never caching `None`/404s), and `await r.delete(...)` after SQL updates."
+  key_insight: "For GET, first look in Redis with the key drug:{x_tenant}:{drug_id}. If there is no copy, ask the database and store the row for 300 seconds. Store nothing if the row doesn't exist. For PUT, change the database first and then delete the copy."
   real_world: "Hospital and insurer formulary services offloading read-heavy tier lookups without stale pricing or cross-tenant leaks."
 statement:
-  clean: |-
-    A healthcare formulary API (illustrative) looks up tenant-specific drug tiers in SQLite via `labdb` (`drugs` table) and caches entries in Redis. Fill in the `core` slot to implement `GET /drugs/{drug_id}` and `PUT /drugs/{drug_id}` so repeat reads hit cache without hitting SQLite, tenants stay isolated, updates invalidate old cache entries, and missing rows stay uncached.
+  clean: |
+    A healthcare formulary is a list of medicines and their price groups (tiers). Several clinics use this API (an invented example), and each one has its own list. The data is in SQLite (the table `drugs`, read with `labdb`), and the API caches entries in Redis: it keeps a copy there, so that the next request doesn't need the database. In the `core` slot, write `GET /drugs/{drug_id}` and `PUT /drugs/{drug_id}`. One clinic must never see the data of another one, and after a change, nobody may get the old copy.
   oa_story: |-
     Illustrative incident: a hospital pharmacy API hammered PostgreSQL on every medication check, and a hasty Redis cache forgot both tenant isolation and invalidation after formulary updates.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Two GET /drugs/d-1 requests with header X-Tenant: clinic_a'
     output: 'Both return 200 OK; total SQLite queries == 1'
-    explanation: First miss loads from SQLite once and caches with ex=300; second read hits Redis.
+    explanation: "The first request finds no copy, asks SQLite, and stores the row for 300 seconds. The second one gets the copy from Redis, so there was only one query."
   - input: 'PUT /drugs/d-1 {"name": "Amox", "tier": 1} followed by GET /drugs/d-1'
     output: 'PUT returns 200; GET reflects updated tier 1 immediately'
-    explanation: Updating or inserting a drug deletes any cached key so fresh state loads cleanly.
+    explanation: "The `PUT` changes the row and deletes the copy. So the next `GET` reads tier 1 from the database."
   constraints:
-  - "GET /drugs/{drug_id} requires X-Tenant, serves hits from Redis with zero SQL queries, and returns 404 if absent for that tenant"
-  - "Repeated GET /drugs/{drug_id} within the 300s window touches SQLite at most once total"
-  - "Tenants stay isolated: caching a drug ID for one tenant never exposes it to another tenant"
-  - "PUT /drugs/{drug_id} upserts (name, tier) in SQLite and invalidates cache so subsequent GET returns the new data immediately, even if that ID previously returned 404"
+  - "GET /drugs/{drug_id} needs the header X-Tenant. If there is a copy in Redis, it uses no SQL query. If the medicine doesn't exist for this clinic, answer with 404"
+  - "If the same GET is repeated within 300 seconds, there is only one SQLite query in total"
+  - "The clinics stay separate: a copy that was stored for one clinic is never returned to another one"
+  - "PUT /drugs/{drug_id} creates or changes a medicine (name, tier) in SQLite and deletes the copy. The next GET returns the new data immediately, even if this ID got 404 before"
 constraint_quiz:
   prompt: Why must `GET /drugs/{drug_id}` avoid writing a placeholder to Redis when SQL returns `None` (`404`)?
   options:
@@ -70,9 +70,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Trace four situations: two sequential GETs (DB read count must stay 1), a GET across two tenants, a missing GET followed by PUT upsert, and TTL expiry past 300 seconds."
-- "Keep the cache key scoped to tenant and item ID, set an explicit TTL only when SQL finds a row, and delete the cache key on writes; see the Redis Cache-Aside Commands entries in the Docs tab."
-- "Build `key = f\"drug:{x_tenant}:{drug_id}\"`. In `GET`, return `json.loads(cached)` if `await r.get(key)` exists; else query `labdb.fetchone`, raise `404` if `None`, and store `json.dumps(...)` with `ex=CACHE_TTL`. In `PUT`, run `INSERT ... ON CONFLICT(tenant, id) DO UPDATE SET name = excluded.name, tier = excluded.tier` inside `labdb.execute` and `await r.delete(key)`."
+  - "Go through four situations: the same GET twice (only 1 query), the same ID from two clinics, a GET for a missing medicine and then a PUT, and a GET after more than 300 seconds."
+  - "The key must contain the clinic and the medicine. Store a copy only if the database found a row, and always with a lifetime. Delete it after each change. See Redis Cache-Aside Commands in the Docs tab."
+  - "Build the key drug:{x_tenant}:{drug_id}. In GET, return json.loads(cached) if Redis has a copy. If not, read the row with labdb.fetchone, raise 404 for None, and store the JSON with ex=CACHE_TTL. In PUT, run INSERT ... ON CONFLICT(tenant, id) DO UPDATE with labdb.execute, and then await r.delete(key)."
 solution:
   code: |
     import json
@@ -123,7 +123,8 @@ solution:
         await r.delete(f"drug:{x_tenant}:{drug_id}")
         return {"id": drug_id, "name": body.name, "tier": body.tier}
     # TODO-END core
-  explanation: "Tenant-scoped Redis cache keys stop cross-tenant leaks, explicit `ex=300` bounds staleness, skipping negative caching lets newly upserted rows resolve cleanly, and `r.delete` invalidates stale entries immediately after SQL writes."
+  explanation: |
+    This pattern is called **cache-aside**: look into the cache first, and ask the database only if there is no copy. The key contains the clinic, so the copies stay separate. `ex=300` deletes a copy after 300 seconds. After a `PUT`, `r.delete` removes the old copy, so the next `GET` reads the new row.
   time: O(1)
   space: O(1)
 pitch_script: "I built tenant-scoped cache-aside in `drug:{x_tenant}:{drug_id}` with a 300s TTL so repeat reads return from Redis with zero SQL queries, omitted caching `404`s so newly created drugs resolve immediately, and deleted the cache key on `PUT` upserts."

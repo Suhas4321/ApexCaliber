@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Process payout queue deliveries idempotently inside a single SQL transaction, acking strictly after commit and parking poison messages in a DLQ after 3 failed attempts."
-  brute_force: "Applying payouts without msg_id deduplication, acking before checking target account existence, or retrying broken deliveries forever."
+  problem_it_solves: "Pay each message only once, even if it arrives twice, and stop trying after three failures."
+  brute_force: "Pay every message that arrives, without remembering its ID. A repeated message then pays twice, and a message with an error is tried forever."
   brute_force_complexity: "Double-pays accounts on duplicate broker deliveries, silently loses failed messages if marked done first, and loops broken messages indefinitely."
-  key_insight: "Inside `labdb.transaction()`, `INSERT OR IGNORE INTO processed_msgs` and update `accounts` (`rc == 0` rolls back dedupe mark cleanly!). Track failures in `msg_attempts` and move attempt `>= 3` into `dlq`."
+  key_insight: "Do two things in one transaction: save the message ID in processed_msgs and add the money to the account. If the account doesn't exist, both are reverted, so the message can be tried again. Count the attempts in msg_attempts outside of this transaction, and move the message to dlq at attempt 3."
   real_world: "Disbursement and settlement queue workers handling redeliveries and toxic payloads cleanly."
 statement:
-  clean: |-
-    A fintech payout consumer (illustrative) handles redelivered queue messages stored in SQLite (`accounts`, `processed_msgs`, `msg_attempts`, `dlq`). Fill in the `core` slot to implement `POST /worker/payouts` and `GET /dlq` so duplicate message IDs pay once, failures roll back dedupe marks and retry cleanly up to `3` attempts before parking in `dlq`, and `GET /dlq` lists parked entries.
+  clean: |
+    A payout consumer (an invented example) is a program that reads messages from a queue and pays out money. If something goes wrong, the queue sends the message again, so the same message can be redelivered. In the `core` slot, write `POST /worker/payouts` and `GET /dlq`. Each message ID may be paid only once. If a payment fails, the message is tried up to `3` times, and then it is moved to `dlq`, a table for messages that don't work (a dead-letter queue). `GET /dlq` shows this table. The other tables are `accounts`, `processed_msgs` and `msg_attempts`.
   oa_story: |-
     Illustrative incident: a worker crashed after crediting a bank account yet before acking SQS—the redelivered message double-paid the customer, while a malformed missing-account item looped endlessly.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'Two POST /worker/payouts {"msg_id": "m-1", "account": "alice", "amount": 200}'
     output: 'First returns 200 {"status": "acked"}; second returns 200 {"status": "duplicate_ack"}; alice credited 200 once'
-    explanation: Deduplicating inside the same transaction ensures at-least-once redeliveries pay only once.
+    explanation: "Both messages have the ID `m-1`. The second one is recognised, so Alice gets the 200 only once."
   - input: 'Three POST /worker/payouts {"msg_id": "bad-1", "account": "missing", "amount": 50}'
     output: 'Attempts 1 & 2 return 503; attempt 3 returns 200 {"status": "dlq"} and records bad-1 in dlq'
-    explanation: Failing deliveries roll back the processed mark, retry up to 3 attempts, then route cleanly to DLQ.
+    explanation: "The account `missing` doesn't exist. After attempts 1 and 2, the queue should try again (503). After attempt 3, the message is saved in `dlq`."
   constraints:
-  - "Valid payout messages credit accounts inside one transaction together with recording msg_id in processed_msgs, returning 200 status='acked'"
-  - "Duplicate deliveries of an already-committed msg_id return 200 status='duplicate_ack' without modifying balances"
-  - "Failed deliveries (missing account or amount <= 0) roll back the processed_msgs entry so attempts 1 and 2 return 503, and attempt 3 inserts into dlq and returns 200 status='dlq'"
-  - "GET /dlq returns 200 with list of parked {msg_id, reason} items ordered by id"
+  - "A correct message adds the money and saves msg_id in processed_msgs, both in one transaction. The answer is 200 with status 'acked' (acknowledged, so it is done)"
+  - "If a msg_id was already paid, answer with 200 and status 'duplicate_ack', and don't change any balance"
+  - "If the account is missing or the amount is 0 or less, the entry in processed_msgs is reverted. Attempts 1 and 2 answer with 503. Attempt 3 saves the message in dlq and answers with 200 and status 'dlq'"
+  - "GET /dlq answers with 200 and a list of {msg_id, reason}, sorted by id"
 constraint_quiz:
   prompt: Why must inserting `msg_id` into `processed_msgs` share the same `labdb.transaction()` as crediting `accounts`?
   options:
@@ -68,9 +68,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Test three flows: duplicate valid `msg_id` (balance grows once), failing `msg_id` on attempt 1 (`503` and NOT marked processed!), and reaching attempt 3 (`dlq` table contains 1 row)."
-- "Keep deduplication and balance updates inside one atomic transaction so failures erase the processed mark cleanly, and track attempt counts separately to route poison items after the ceiling; see the Docs tab."
-- "Use an explicit `ok` boolean inside `async with labdb.transaction() as tx:`: return early with `duplicate_ack` if `INSERT OR IGNORE INTO processed_msgs` gives `rc == 0`; if `body.amount > 0` run `UPDATE accounts SET balance = balance + ? WHERE id = ?`; if `rc == 0` (or `amount <= 0`), raise an internal sentinel/exception or explicit `await tx.rollback()` so `processed_msgs` discards! Then increment `msg_attempts` and insert into `dlq` if `tries >= MAX_ATTEMPTS` else raise `503`."
+  - "Go through three cases: the same correct message twice (the balance grows once), a wrong message at its first attempt (503, and it is not saved as processed), and a wrong message at its third attempt (one row in dlq)."
+  - "The message ID and the balance belong into the same transaction, so a failure removes both. The number of attempts must survive a failure, so it doesn't belong there. See the Docs tab."
+  - "Use async with labdb.transaction() as tx. Run INSERT OR IGNORE INTO processed_msgs. If no row was added, return duplicate_ack. Then update the account. If the amount is 0 or less, or no account was changed, revert with tx.rollback() or an error. After that, increase msg_attempts. If the number reaches MAX_ATTEMPTS, insert the message into dlq, and if not, raise 503."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -116,7 +116,8 @@ solution:
         rows = await labdb.fetchall("SELECT msg_id, reason FROM dlq ORDER BY id")
         return [{"msg_id": r[0], "reason": r[1]} for r in rows]
     # TODO-END core
-  explanation: "Coupling `processed_msgs` insertion with the account credit inside one `labdb.transaction()` rolls back dedupe state on failure, while a separate `msg_attempts` tracker parks poison items in `dlq` at attempt `3`."
+  explanation: |
+    `INSERT OR IGNORE` adds the message ID only if it isn't there yet. If no row was added, the message was already paid. The ID and the money are saved in one transaction, so there is never one without the other. The attempts are counted separately, because this number must stay after a rollback. At attempt `3`, the message goes to `dlq`, where a person can look at it.
   time: O(1)
   space: O(1)
 pitch_script: "I built an idempotent payout consumer by pairing `INSERT OR IGNORE INTO processed_msgs` and `UPDATE accounts` inside one `labdb.transaction()` (rolling back cleanly on missing account or bad amount so retries never falsely ack), incrementing `msg_attempts`, returning `503` twice, and moving attempt `3` to `dlq`."

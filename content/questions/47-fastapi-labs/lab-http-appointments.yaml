@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Implement distinct full-replace, partial-update, and deletion semantics on an appointment endpoint so omitted fields behave correctly for each verb."
-  brute_force: "Using a single update handler that calls model_dump() blindly for both PUT and PATCH."
+  problem_it_solves: "Use the right HTTP method for replacing, changing and deleting, and handle missing fields correctly for each one."
+  brute_force: "Use the same code for PUT and PATCH, with model_dump(). Then PATCH also deletes the notes if they are not sent."
   brute_force_complexity: "Partial edits overwrite untouched fields with defaults, or full replacements fail to reset omitted fields."
-  key_insight: "Require a complete replacement payload for PUT, use optional fields plus exclude_unset=True for PATCH, and return 204 with no body (or 404 when absent) on DELETE."
+  key_insight: "PUT stores the complete new data. PATCH uses model_dump(exclude_unset=True), which returns only the fields that the client really sent. DELETE answers with 204 and no content, or with 404 if the appointment doesn't exist."
   real_world: "Clinic scheduling backends, booking calendars, and profile update APIs."
 statement:
-  clean: |-
-    A healthcare appointment service (illustrative) stores scheduled visits with a doctor name, time slot, and optional notes. Fill in the `core` slot to implement looking up, replacing, rescheduling, and cancelling an appointment by id. Full replacement must reset omitted notes, while a partial reschedule must leave untouched fields intact.
+  clean: |
+    A clinic stores appointments with a doctor, a time (`slot`) and optional notes (an invented example). In the `core` slot, write four routes: read, replace, change and cancel an appointment by its ID. A full replacement (`PUT`) also resets the notes if they are not sent. A partial reschedule (`PATCH`) changes only the fields that are sent, and all others stay as they were.
   oa_story: |-
     Illustrative scenario: a clinic booking team reused one update handler for both full replacements and quick slot reschedules, accidentally wiping patient notes whenever someone changed only the time slot.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'PATCH /appointments/1 {"slot": "15:30"}'
     output: '200 OK {"id": 1, "doctor": "Dr. Meera", "slot": "15:30", "notes": "fasting"}'
-    explanation: Partial edits keep doctor and notes untouched.
+    explanation: "Only `slot` was sent, so only the time changes. The doctor and the notes stay."
   - input: 'PUT /appointments/1 {"doctor": "Dr. Rao", "slot": "14:00"}'
     output: '200 OK {"id": 1, "doctor": "Dr. Rao", "slot": "14:00", "notes": ""}'
-    explanation: Full replacement resets omitted optional notes back to "".
+    explanation: "`notes` was not sent. `PUT` replaces everything, so the notes are empty now."
   constraints:
-  - "GET /appointments/{aid} returns the appointment or 404 when missing"
-  - "PUT /appointments/{aid} replaces the entire record and resets omitted notes to empty string"
-  - "PATCH /appointments/{aid} updates only the fields present in the JSON body"
-  - "DELETE /appointments/{aid} removes the appointment with 204, or returns 404 if missing"
+  - "GET /appointments/{aid} returns the appointment, or 404 if it doesn't exist"
+  - "PUT /appointments/{aid} replaces everything. If notes is not sent, it becomes an empty text"
+  - "PATCH /appointments/{aid} changes only the fields that are in the request"
+  - "DELETE /appointments/{aid} deletes the appointment and answers with 204, or with 404 if it doesn't exist"
 constraint_quiz:
   prompt: 'Why does `PUT /appointments/1` with `{"doctor": "Dr. Rao", "slot": "14:00"}` clear existing `notes`?'
   options:
@@ -75,9 +75,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Check which HTTP verbs handle reading, full replacement, partial modification, and removal by id."
-- "Compare `AppointmentReplace` and `AppointmentPatch`: think about how Pydantic's `model_dump` handles omitted fields (see the Docs tab)."
-- "Implement four routes on `/appointments/{aid}` (`get`, `put`, `patch`, `delete` with `204`), raising `404` when `aid` is missing from `APPOINTMENTS` and updating only supplied keys on partial edits."
+  - "Which HTTP method reads, which one replaces everything, which one changes a part, and which one deletes?"
+  - "Compare AppointmentReplace with AppointmentPatch. What does model_dump return for a field that wasn't sent? See the Docs tab."
+  - "Write get, put, patch and delete (status 204) for /appointments/{aid}. Raise 404 if aid is not in APPOINTMENTS. For patch, change only the fields from model_dump(exclude_unset=True)."
 solution:
   code: |
     from fastapi import FastAPI, HTTPException
@@ -126,7 +126,8 @@ solution:
         if APPOINTMENTS.pop(aid, None) is None:
             raise HTTPException(404, detail="appointment not found")
     # TODO-END core
-  explanation: "`PUT` stores the complete `AppointmentReplace` payload (resetting `notes` to `\"\"` when omitted), `PATCH` applies `body.model_dump(exclude_unset=True)` to merge only sent fields, and `DELETE` returns `204` or `404`."
+  explanation: |
+    `PUT` stores the new data as it is. If `notes` wasn't sent, it gets its default, an empty text. `PATCH` takes only the sent fields and writes them over the old data. `DELETE` removes the appointment and answers with `204`, "success, no content".
   time: O(1)
   space: O(1)
 pitch_script: "I implemented `PUT` with a complete replacement model so omitted fields reset cleanly, and `PATCH` using `exclude_unset=True` so rescheduling a slot preserves existing notes and doctor fields. `DELETE` removes the entry with status `204`, and every verb returns `404` for unknown ids."

@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Aggregate three async carrier ETA calls concurrently with per-call timeouts and partial-failure warnings so one failing or stalled carrier does not crash or stall the whole endpoint."
-  brute_force: "Awaiting each carrier sequentially or calling asyncio.gather without return_exceptions=True or per-call timeouts."
+  problem_it_solves: "Ask several services at the same time, and still give a useful answer if one of them fails."
+  brute_force: "Ask one carrier after the other. Or use asyncio.gather without return_exceptions=True: then one error is enough, and the whole request fails."
   brute_force_complexity: "Triples latency across carriers, crashes with 500 on one error, and hangs when one carrier stalls."
-  key_insight: "Wrap each fetch_carrier call in asyncio.timeout(0.25), run all three with asyncio.gather(..., return_exceptions=True), collect successes and warnings, and return 503 only if all fail."
+  key_insight: "Put each call into its own asyncio.timeout(0.25). Start all three with asyncio.gather(..., return_exceptions=True), so that an error is returned as a value and doesn't stop the others. Then sort the results: estimates in one group, errors in warnings."
   real_world: "Logistics tracking pages combining live ETA quotes from multiple shipping carriers."
 statement:
-  clean: |-
-    A logistics tracking service (illustrative) queries three carriers (`fast`, `air`, `rail`) for a shipment ETA. Fill in the `core` slot to run all three lookups together, cap how long each carrier may take, return healthy estimates with a `warnings` list when one carrier fails or stalls, and answer `503` if every carrier fails.
+  clean: |
+    A tracking service (an invented example) asks three carriers (delivery companies), `fast`, `air` and `rail`, when a parcel will arrive. Sometimes one of them doesn't answer or needs too long. In the `core` slot, ask all three at the same time, and give each one a time limit. If one fails, return the other results and a list called `warnings`. Answer with `503` only if all three fail.
   oa_story: |-
     Illustrative incident: a shipment tracking page waited sequentially on three carrier APIs without per-call timeouts, so a stall on one regional carrier broke ETA lookups for every customer.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /shipments/SHP-9/eta'
     output: '200 OK {"tracking_id": "SHP-9", "estimates": {"fast": 18, "air": 12, "rail": 30}, "warnings": []}'
-    explanation: All three carriers run concurrently (/_stats max_in_flight == 3) and succeed.
+    explanation: "All three carriers answer, so there are no warnings. `/_stats` shows that the calls were running at the same time."
   - input: 'GET /shipments/SHP-9/eta?fail_air=true&slow_rail=true'
     output: '200 OK {"tracking_id": "SHP-9", "estimates": {"fast": 18}, "warnings": ["air: ...", "rail: ..."]}'
-    explanation: Failed or timed-out carriers become warning entries while fast still returns 200.
+    explanation: "`air` fails, and `rail` is too slow. Only `fast` has a result, but this is still useful, so the status is 200 with two warnings."
   constraints:
-  - "All three carrier lookups run at the same time (/_stats shows max_in_flight == 3) and never block the event loop"
-  - "If one carrier raises an error (fail_air=true), the route still returns 200 with the remaining estimates and a non-empty warnings list"
-  - "If one carrier stalls (slow_rail=true), its per-call 0.25s budget cancels that call and the route still answers 200 with the other estimates and a warning"
-  - "If all three carriers fail, the route answers 503"
+  - "The three carriers are asked at the same time (/_stats shows max_in_flight == 3), and the event loop is never blocked"
+  - "If one carrier returns an error (fail_air=true), the answer is still 200, with the other results and a warning"
+  - "If one carrier is too slow (slow_rail=true), its call is stopped after 0.25 seconds. The answer is still 200, with the other results and a warning"
+  - "If all three fail, answer with 503"
 constraint_quiz:
   prompt: Why must each carrier call have its own `asyncio.timeout(0.25)` rather than one outer timeout around `asyncio.gather`?
   options:
@@ -82,9 +82,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Think about how to isolate a slow or failing carrier so `asyncio.gather` still hands back the results of the healthy carriers."
-- "Each carrier call needs its own time budget and its own failure handling, so one bad carrier cannot cancel the others; check the Docs tab on `asyncio.gather` and `asyncio.timeout`."
-- "Write `async def _bounded_fetch(...)` using `async with asyncio.timeout(0.25): return await fetch_carrier(...)`, await `asyncio.gather(*(...), return_exceptions=True)`, split values into `estimates` and `BaseException` items into `warnings`, and raise `HTTPException(503)` when `estimates` is empty."
+  - "One carrier fails. How can asyncio.gather still return the results of the other two?"
+  - "Each call needs its own time limit and its own handling of errors. Read about asyncio.gather and asyncio.timeout in the Docs tab."
+  - "Write async def _bounded_fetch(...) with async with asyncio.timeout(0.25) and return await fetch_carrier(...). Call it three times inside asyncio.gather with return_exceptions=True. If a result is a BaseException, add it to warnings, and if not, to estimates. If estimates is empty, raise HTTPException(503)."
 solution:
   code: |
     import asyncio
@@ -137,7 +137,8 @@ solution:
             raise HTTPException(503, detail="all carriers failed")
         return {"tracking_id": tracking_id, "estimates": estimates, "warnings": warnings}
     # TODO-END core
-  explanation: "Per-call `asyncio.timeout(0.25)` bounds slow carriers individually, `asyncio.gather(..., return_exceptions=True)` runs all three concurrently while returning errors as values, and `if not estimates:` raises `503` only on total failure."
+  explanation: |
+    Each call has its own limit of 0.25 seconds, so one slow carrier can't stop the others. With `return_exceptions=True`, `gather` returns an error like a normal result. The code then puts it into `warnings`. Only if `estimates` is empty, so all three failed, is the answer `503`.
   time: O(1)
   space: O(1)
 pitch_script: "I wrapped each carrier call in `asyncio.timeout(0.25)`, fanned them out concurrently with `asyncio.gather(..., return_exceptions=True)`, turned failed or timed-out branches into `warnings` while returning partial `estimates`, and raised `503` only if all three failed."

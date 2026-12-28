@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: build
 concept:
-  problem_it_solves: "Compose a FastAPI dependency tree where multiple branch dependencies share one leaf lookup per request without global state."
-  brute_force: "Reading X-Tenant-ID and querying TENANTS inside every helper function and route manually."
+  problem_it_solves: "Use one shared function for two helpers, so that the same work isn't done twice in one request."
+  brute_force: "Read the header and search the company again in every function. If the rule changes, you have to change it in many places."
   brute_force_complexity: "Duplicates header parsing, validation, and lookups on every branch of a request."
-  key_insight: "Define get_tenant once, inject it with Depends(get_tenant) into both get_repo and get_audit, and rely on FastAPI's per-request cache."
+  key_insight: "Write get_tenant once, and use Depends(get_tenant) in get_repo and in get_audit. FastAPI remembers the result during one request, so get_tenant runs only once."
   real_world: "Multi-tenant SaaS APIs that resolve the caller's tenant once per request and pass it into repository, billing, and audit dependencies."
 statement:
-  clean: |-
-    A multi-tenant SaaS workspace API (illustrative) exposes a summary route built from a tenant lookup, a workspace repository helper, and an audit helper. Fill in the `core` slot so each incoming request resolves the tenant once, rejects missing or unknown tenants cleanly, and shares that tenant across both helpers.
+  clean: |
+    Many companies use the same app (an invented example). Each company is a tenant, and the header `X-Tenant-ID` says which one sends the request. The route `/workspaces/summary` uses two helper functions, one for the workspace data and one for the audit entry (a note about who did what). Both need the company. In the `core` slot, write a tenant lookup that runs once for each request, refuses missing or unknown companies, and shares that tenant with both helpers.
   oa_story: |-
     Illustrative scenario: a SaaS team parsed `X-Tenant-ID` inside three separate helpers per route, running duplicate lookups and missing validation checks on new endpoints.
   trigger_keywords:
@@ -20,15 +20,15 @@ statement:
   examples:
   - input: 'GET /workspaces/summary with X-Tenant-ID: t1'
     output: '200 OK {"tenant_id": "t1", "plan": "pro", "seats": 10, "audit": "audit:t1"}'
-    explanation: Both helpers receive tenant t1 while /_stats records get_tenant == 1.
+    explanation: "Both helpers use the company `t1`, but `/_stats` shows that `get_tenant` ran only once."
   - input: 'GET /workspaces/summary with X-Tenant-ID: unknown'
     output: '404 Not Found {"detail": "tenant not found"}'
-    explanation: Unknown tenant ids short-circuit before the repository or route runs.
+    explanation: "The company doesn't exist, so `get_tenant` raises the error. The other functions don't run at all."
   constraints:
-  - "A missing X-Tenant-ID header answers 401"
-  - "An unknown X-Tenant-ID answers 404"
-  - "One GET /workspaces/summary call returns tenant_id, plan, seats, and audit while running the tenant lookup only once (/_stats shows get_tenant == 1, get_repo == 1, get_audit == 1)"
-  - "A second GET /workspaces/summary call in the same scenario runs the tenant lookup again (get_tenant == 2)"
+  - "If the header X-Tenant-ID is missing, answer with 401"
+  - "If the company in X-Tenant-ID is unknown, answer with 404"
+  - "One GET /workspaces/summary returns tenant_id, plan, seats and audit. The company is looked up only once: /_stats shows get_tenant == 1, get_repo == 1 and get_audit == 1"
+  - "A second GET /workspaces/summary looks up the company again (get_tenant == 2)"
 constraint_quiz:
   prompt: Why must you pass `Depends(get_tenant)` rather than `Depends(get_tenant())` when defining `get_repo`?
   options:
@@ -70,9 +70,9 @@ starter_code: |
   pass
   # TODO-END core
 hints:
-- "Which helper should validate the `X-Tenant-ID` header and update `_counts['get_tenant']` so the other two helpers can receive the validated id?"
-- "Declare one shared leaf dependency and wire both branch dependencies to it; the Docs tab on Sub-dependencies explains how per-request caching works."
-- "Read `x_tenant_id: str | None = Header(default=None)` in `get_tenant` (raising 401 when missing and 404 when not in `TENANTS`), inject `Depends(get_tenant)` into `get_repo` and `get_audit`, and inject both into `@app.get('/workspaces/summary')`."
+  - "Both helpers need the checked ID of the company. Which function should check the header X-Tenant-ID and count in _counts['get_tenant']?"
+  - "Write one function that both helpers use through Depends. The part about Sub-dependencies in the Docs tab explains why it runs only once."
+  - "In get_tenant, read x_tenant_id with Header(default=None). Raise 401 if it is missing, and 404 if it is not in TENANTS. Use Depends(get_tenant) in get_repo and get_audit, and use both of them in GET /workspaces/summary."
 solution:
   code: |
     from fastapi import FastAPI, Header, HTTPException, Depends
@@ -115,7 +115,8 @@ solution:
     async def workspace_summary(repo: dict = Depends(get_repo), audit: str = Depends(get_audit)):
         return {**repo, "audit": audit}
     # TODO-END core
-  explanation: "Passing `Depends(get_tenant)` into both `get_repo` and `get_audit` runs `get_tenant` once per request (`use_cache=True`), rejects missing or unknown headers before business helpers run, and keeps every request isolated."
+  explanation: |
+    `get_repo` and `get_audit` both contain `Depends(get_tenant)`. FastAPI calls `get_tenant` the first time and uses the saved result the second time. If the header is wrong, `get_tenant` raises an error, so the helpers and the route don't even start. The saved result is valid only for this one request.
   time: O(1)
   space: O(1)
 pitch_script: "I factored tenant header validation into a single `get_tenant` dependency and injected it into `get_repo` and `get_audit` via `Depends(get_tenant)`. FastAPI's per-request cache invokes `get_tenant` once per request and clears between requests."

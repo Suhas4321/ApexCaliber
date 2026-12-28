@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Catch three durable workflow defects in a consumer lending PR: non-deterministic clock/random calls inside the workflow body, reordering steps on replay, and executing disbursement outside recorded workflow history."
-  brute_force: "Running a single happy-path loan request once without crashes or static replay checks."
+  problem_it_solves: "Find three errors in a process that must survive a crash: it uses the current time and random numbers, the order of the stages can change, and the payment is not stored in the history."
+  brute_force: "Run one loan without a crash. Then everything works, because the history is only needed after a restart."
   brute_force_complexity: "Breaks deterministic replay on restarts, triggers NonDeterminismError on in-flight resumes, and risks double-disbursing funds after late crashes."
-  key_insight: "Move clock/random logic into activities or seeded helpers outside `async def wf(ctx)`, keep step ordering identical across initial runs and replays, and wrap `disburse` inside `await ctx.step('disburse', ...)`."
+  key_insight: "After a crash, the function runs from the beginning again and must do exactly the same. So it must not read the clock or random numbers directly. Keep the order of the stages the same, and call disburse with ctx.step too, so that its result is stored."
   real_world: "Personal loan underwriting and disbursement orchestration pipelines."
 statement:
-  clean: |-
-    An AI-assisted pull request implements a three-stage loan disbursement workflow for a consumer lending service (illustrative). Read the file, spot the risky patterns, and patch the code so all scenarios and checks pass cleanly.
+  clean: |
+    A consumer lending service gives loans to private customers (an invented example). An AI wrote a pull request for the loan disbursement, the payment of the loan. It has three stages: check, reserve the money, and pay it out. After a crash, the process should continue where it stopped. Read the file, mark the risky lines, and correct the code so that every check passes.
   oa_story: |-
     Illustrative PR review: in-flight loan applications restarted after worker deploys either raised replay mismatches or missed durable step tracking on final disbursement.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /loans/disburse -> crash after verify -> resume POST /loans/disburse'
     output: 'First call 500 crash; resume returns 200 with verify=1, reserve=1, disburse=1 calls'
-    explanation: Stable step ordering and wrapped stages recover cleanly without step-order mismatches or skipped recordings.
+    explanation: "The first call crashes after `verify`. The second one uses the stored result of `verify` and then runs `reserve` and `disburse`. So each stage ran once."
   constraints:
-  - "A clean single disbursement records all three stages (verify, reserve, disburse) once each in workflow history"
-  - "Crashing after verify and resuming completes with 200 OK cleanly and executes each stage once"
-  - "The workflow orchestrator passes replay-determinism static analysis"
+  - "For one loan without a crash, the history contains the three stages verify, reserve and disburse, each one once"
+  - "After a crash directly after verify, the second call answers with 200, and each stage ran exactly once in total"
+  - "The automatic check finds nothing in the workflow that could be different after a restart, such as the clock or random numbers"
 constraint_quiz:
   prompt: Why did resuming an interrupted loan workflow raise `NonDeterminismError` in the starter PR?
   options:
@@ -95,9 +95,9 @@ starter_code: |
           raise HTTPException(409, detail=str(exc))
       return {"workflow_id": body.workflow_id, **res}
 hints:
-- "Run the three scenarios and read which check fails first."
-- "Look at what the workflow function does every time it runs, not only the first time; see the Docs tab."
-- "Move the clock and random reads into a recorded step, keep the step order the same on every run, and run `disburse_loan` through `ctx.step` like the other stages."
+  - "Run the three scenarios and see which check fails first."
+  - "The workflow function runs again after each crash. What is different the second time? See the Docs tab."
+  - "Move the clock and the random number into their own stage, so that the result is stored. Keep the order of the stages the same. Call disburse_loan with ctx.step, like the other stages."
 solution:
   code: |
     from datetime import datetime
@@ -144,7 +144,8 @@ solution:
         except NonDeterminismError as exc:
             raise HTTPException(409, detail=str(exc))
         return {"workflow_id": body.workflow_id, **res}
-  explanation: "Removing `datetime.now()`/`random.randint()` from `loan_wf`, keeping `verify -> reserve -> disburse` in fixed deterministic order, and wrapping `disburse_loan` in `ctx.step` clears the static rule and passes crash/replay checks cleanly."
+  explanation: |
+    `datetime.now()` and `random.randint()` return a different value after a restart, so the function could take another way than before. They are removed from `loan_wf`. The order is now always `verify`, `reserve`, `disburse`. And the payment runs in `ctx.step`, so it is not done twice after a crash.
   time: O(steps)
   space: O(steps)
 pitch_script: "I fixed three durable-execution bugs in the consumer lending PR: removed `datetime.now()` and `random.randint()` from `loan_wf`, deleted the replay step-reordering branch, and wrapped `disburse_loan` in `await ctx.step('disburse', ...)`."

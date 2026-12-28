@@ -4,14 +4,14 @@ citadel_id: backend_apis
 runner_type: fastapi_lab
 kind: review
 concept:
-  problem_it_solves: "Identify and fix layer-boundary violations in a logistics PR: raw SQL and pricing rules inside the route handler, and HTTPException raised inside the repository."
-  brute_force: "Checking only that POST /dispatches returns 200 for a happy shipment."
+  problem_it_solves: "Find code that is in the wrong layer: SQL and price rules in the route, and an HTTP error in the repository."
+  brute_force: "Test only that POST /dispatches answers with 200 for a normal parcel."
   brute_force_complexity: "Crashes non-HTTP service callers with HTTPException and skips overweight surcharges when SQL bypasses the service."
-  key_insight: "Raise ShipmentNotFound in ShipmentRepo, keep overweight surcharge rules inside DispatchService, and delegate HTTP route handling to the service."
+  key_insight: "The repository raises its own error, ShipmentNotFound. The service calculates the price, with the extra cost for heavy parcels. The route only calls the service and turns ShipmentNotFound into status 404."
   real_world: "Logistics dispatch APIs where shipment routing rules are shared between REST handlers and async dispatch workers."
 statement:
-  clean: |-
-    An AI-assisted pull request adds shipment dispatch quoting to a logistics service (illustrative). Review the code, flag the risky lines, and patch the file so every scenario passes.
+  clean: |
+    A logistics service calculates the price for sending a parcel (an invented example). The code has three layers. The router handles HTTP, the service contains the rules, and the repository talks to the database. An AI wrote this pull request and mixed the layers. Read the code, mark the risky lines, and correct the file so that every check passes.
   oa_story: |-
     Illustrative PR review: a dispatch service passed single-route tests yet failed internal worker checks and dropped overweight surcharges on public requests.
   trigger_keywords:
@@ -20,11 +20,11 @@ statement:
   examples:
   - input: 'POST /dispatches?shipment_id=SHP-2&weight_kg=25'
     output: '200 OK {"shipment_id": "SHP-2", "total_cost": 1500, "status": "dispatched"}'
-    explanation: Overweight shipments (> 20 kg) add the 500 surcharge computed in DispatchService.
+    explanation: "25 kg is more than 20 kg, so the service adds 500. The total is 1,500, so the normal price is 1,000."
   constraints:
-  - "Internal callers using DispatchService directly catch ShipmentNotFound (never an HTTP error) when a shipment is missing"
-  - "Shipments heavier than 20 kg include a 500 surcharge on both the HTTP route and the internal service check"
-  - "Missing shipments on POST /dispatches answer 404"
+  - "If the parcel is missing, code that uses DispatchService directly gets ShipmentNotFound and never an HTTP error"
+  - "A parcel of more than 20 kg costs 500 more, in the route and also when the service is used directly"
+  - "For a missing parcel, POST /dispatches answers with 404"
 constraint_quiz:
   prompt: 'Why did `/_service-missing` fail with an unhandled `500` instead of reporting `{"caught": "domain_error"}`?'
   options:
@@ -122,9 +122,9 @@ starter_code: |
               return {"caught": "domain_error"}
           return {"caught": "none"}
 hints:
-- "Check `/_service-missing` and an overweight dispatch (> 20 kg) against the constraints to see which layer breaks each guarantee."
-- "Read the Layers lesson and the Docs tab: repositories should stay free of HTTP exceptions, and routes should call the service instead of running SQL."
-- "Change `ShipmentRepo.get_or_raise` to raise `ShipmentNotFound`, inject `svc: DispatchService = Depends(get_service)` into `POST /dispatches`, call `svc.dispatch(shipment_id, weight_kg)`, and catch `ShipmentNotFound` to raise `HTTPException(404)`."
+  - "Call /_service-missing, and then send a parcel of more than 20 kg. Which layer breaks the rule?"
+  - "Read the lesson about layers and the Docs tab. A repository must not know anything about HTTP, and a route must not contain SQL."
+  - "In ShipmentRepo.get_or_raise, raise ShipmentNotFound. In POST /dispatches, use svc: DispatchService = Depends(get_service) and call svc.dispatch(shipment_id, weight_kg). Catch ShipmentNotFound and raise HTTPException(404)."
 solution:
   code: |
     from fastapi import Depends, FastAPI, HTTPException
@@ -196,7 +196,8 @@ solution:
             except ShipmentNotFound:
                 return {"caught": "domain_error"}
             return {"caught": "none"}
-  explanation: "Raising `ShipmentNotFound` in `ShipmentRepo` keeps the service usable by non-HTTP callers, and delegating `POST /dispatches` to `DispatchService` applies the overweight surcharge consistently while keeping SQL out of the router."
+  explanation: |
+    Other programs use the service too, without HTTP. For them, an `HTTPException` makes no sense, so the repository now raises `ShipmentNotFound`. The price rule existed only in the route, so other callers got a wrong price. Now it is in `DispatchService`, and everybody gets the same one.
   time: O(1)
   space: O(1)
 pitch_script: "I fixed two layer violations in the dispatch PR: switched `ShipmentRepo.get_or_raise` from `HTTPException` to the domain exception `ShipmentNotFound`, and removed raw SQL from `POST /dispatches` so it delegates to `DispatchService` and catches `ShipmentNotFound` as HTTP 404."
