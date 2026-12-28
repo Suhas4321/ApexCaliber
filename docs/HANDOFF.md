@@ -75,6 +75,16 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.82 Python lessons and questions for a fresher of 18+ (28 Dec 2026)
+
+Branch `content/python-beginner` (folder `.claude/worktrees/python-beginner`, cut from `content/networking-beginner` at `e1ac22e4`, so it also contains Backend and Networking). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [python-lesson-audit.md](./python-lesson-audit.md).
+
+- **Done:** all 30 lessons, 5 module titles and summaries, and the 29 practice questions of the worlds 13 to 16. Code of solutions, starter code, tests, answers, ids and links are unchanged (script compared all files).
+- **Tested here:** see the audit, § 5. All 30 lesson pages and 29 question pages opened at 375 px with a scratch database.
+- **Not reviewed:** interview decks, cue cards and practice signals of the lessons; titles, stories, "real world" texts, quizzes, twists, drills and pitch scripts of the questions.
+- **Order of tests:** `test_coach_cheatsheet.py` needs `test_api.py` before it in the same run. Alone, 2 of its tests fail (also without this branch).
+- **Next:** only after the owner's yes: merge `content/backend-beginner`, `content/networking-beginner` and this branch, in this order. Then Operating Systems (54 lessons), DBMS (75), System Design (55), Infra (13).
+
 ### 4.81 Networking lessons for a fresher of 18+ (28 Dec 2026)
 
 Branch `content/networking-beginner` (folder `.claude/worktrees/networking-beginner`, cut from `content/backend-beginner` at `b9ba3aa4`, so it also contains Backend and the work of PR #139). **Pushed to GitHub on the owner's word. Not merged, not live.** Audit: [networking-lesson-audit.md](./networking-lesson-audit.md).
@@ -1567,3 +1577,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Backend track finished for a fresher of 18+: 54 lessons, 11 module summaries, 88 questions; `docs/backend-lesson-audit.md`; branch `content/backend-beginner` pushed, not merged, not live (§4.80).
 - 28 Dec 2026 · Claude · Networking track finished for a fresher of 18+: 45 lessons, 8 module summaries; `docs/networking-lesson-audit.md`; branch `content/networking-beginner` pushed, not merged, not live (§4.81).
 - 28 Dec 2026 · Claude · PR #139 (second DSA round and GenAI) merged into `main` on the owner's word (`52957b6e`). Nothing new put live (§4.81).
+- 28 Dec 2026 · Claude · Python track finished for a fresher of 18+: 30 lessons, 5 module summaries, 29 questions; `docs/python-lesson-audit.md`; branch `content/python-beginner` pushed, not merged, not live (§4.82). GitHub tests of `content/backend-beginner` passed.
