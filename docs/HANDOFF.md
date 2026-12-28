@@ -75,14 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.80 Backend lessons for a fresher of 18+ (started 28 Dec 2026)
+### 4.80 Backend lessons and questions for a fresher of 18+ (28 Dec 2026)
 
-Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, cut from `content/genai-beginner` at `3d3cfc65`). **Local only.** Owner asked for the next track; Backend was chosen because its sentences are the longest (about 19 words on average, against 11 in DSA and GenAI).
+Branch `content/backend-beginner` (folder `.claude/worktrees/backend-beginner`, cut from `content/genai-beginner` at `3d3cfc65`, so it also contains the work of PR #139). **Pushed to GitHub on the owner's word ("just complete fix and push"). Not merged, not live.** Audit: [backend-lesson-audit.md](./backend-lesson-audit.md).
 
-- **Done:** module 1, all 7 lessons (methods, status codes, CORS, middleware, headers, cookies, resource design). Titles, summaries, texts, code notes, docs card notes, guesses, checks and tasks are rewritten. Code, tests, answers, decks and links are unchanged.
-- **Checked:** schema, `prose_check.py`, traces, the lesson tests of module 1. Not looked at in the browser yet.
-- **Open:** modules 2 to 11 (47 lessons), the module summaries in `track.yaml`, and the 88 backend questions. Interview decks and practice signals are not reviewed.
-- PR #139 (DSA second round and GenAI) is open against `main`. Merge it only after the owner's yes.
+- **Done:** all 54 lessons, 11 module summaries and the 88 questions (12 larger ones, 76 FastAPI labs). Average sentence in the main texts: 19.3 words before, 11.5 now. Code, tests, answers, decks, ids and links are unchanged (script compared 143 files).
+- **Tested here:** 1,082 backend tests passed, 0 failed; the 76 labs and the larger questions pass `validate_content.py`. Details in the audit, § 5.
+- **Looked at in the browser:** all 54 lesson pages at 375 px with a scratch database (no sideways scroll, no cut-off text), the track page and 2 labs.
+- **Known mistake, not fixed:** the interview card `s15` of `threadpool-limits` still says that `asyncio.to_thread` uses AnyIO's 40 threads. It uses Python's own pool.
+- **App, not fixed:** code notes (`la-note`), the "Which stage" box (`LifecycleStrip.tsx`) and the closed "Go deeper" line show backticks as plain characters. In Backend, the notes have no backticks anymore, but up to 16 questions in the "Which stage" box still do. GenAI (36 notes), DBMS (33) and DSA (3) have the same problem. One fix: use `InlineCodeText` in these three places.
+- **Not reviewed:** interview decks, cue cards, practice signals, question titles, stories, quizzes, twists, drills and the labels of the errors in review labs.
+- **Next:** merge PR #139 first, then this branch, both only after the owner's yes. The owner also asked to go on with the next track in the same way without asking.
 
 ### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
 
@@ -1551,3 +1554,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).
 - 28 Dec 2026 · Claude · Second DSA round and GenAI put live on the study site after the owner said "Put both live": branches joined locally (`997656f5`), dry run on a copy, backup, backend restarted, data compared (only module, lesson and question text changed). Not pushed (§4.79).
 - 28 Dec 2026 · Claude · PR #139 opened for the second DSA round and GenAI. Backend track started: module 1 (7 lessons) rewritten for a fresher of 18+, branch `content/backend-beginner`, local only (§4.80).
+- 28 Dec 2026 · Claude · Backend track finished for a fresher of 18+: 54 lessons, 11 module summaries, 88 questions; `docs/backend-lesson-audit.md`; branch `content/backend-beginner` pushed, not merged, not live (§4.80).
