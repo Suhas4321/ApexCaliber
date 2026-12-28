@@ -45,7 +45,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | PHONE-2 | C | **Phone buttons** at least 44 px, Playground on a phone, old landing demo deleted (HANDOFF § 4.73) | none | **built 23 Dec** on `fix/phone-buttons`, not pushed |
 | LAND-2 | C | **Landing page redesign**: scroll effects, new words, nine tracks, one Undo lesson (HANDOFF § 4.74) | none | **merged 23 Dec** (PR 130, `2405477`) |
 | SEC-1 | C | **Vite security update** 8.3.4 → 8.3.7 (HANDOFF § 4.75) | none | **done 24 Dec**: PR 134 merged (`060324f`), on the study site |
-| AUTH-1 | C | **Google login hole** closed, three old review fixes ported (HANDOFF § 4.80) | none | **built 28 Dec** on `claude/modest-hodgkin-207eef`, not pushed |
+| AUTH-1 | C | **Google login hole** closed, three old review fixes ported (HANDOFF § 4.80) | none | **built 28 Dec**: PR #140 open, not merged |
 
 **Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
 

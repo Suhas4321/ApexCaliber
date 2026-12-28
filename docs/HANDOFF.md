@@ -77,7 +77,7 @@
 
 ### 4.80 Google login hole closed, old review fixes ported (AUTH-1, 28 Dec 2026)
 
-Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **Local only: not pushed, not merged, not live.** Ports what is still needed of `fix/review-followups` (10 Dec, kept, not deleted).
+Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **PR #140 into `main` open since 28 Dec 2026; not merged, not live.** Ports what is still needed of `fix/review-followups` (10 Dec, kept, not deleted).
 
 - **The hole:** Google sign-in took the part of the email before the @ as a username and opened whatever account had that name, password accounts too. A missing `email_verified` counted as verified. Shown first with failing tests (faked Google). The study site's `.env` has no Google keys, so the button is off there today.
 - **Now:** an account is found only by Google's own id for the person (`local_account.google_sub`, migration `0004_google_sub`). A taken username gets a random ending. No verified email or no id: refused.
@@ -86,7 +86,7 @@ Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **Local o
 - **Not needed any more:** System Design progress per student (`83545315`: the file is gone, progress is on the server per lesson); the lesson path check (`8132957e`: `/tracks/system-design/<topic>` only redirects now).
 - **Checked:** login, access, isolation, study timer, private and problem lesson tests (56), 301 frontend tests, tsc, build; migration up, down and up on a copy of the real database (7 accounts kept); cheat sheet and DSA button in the browser at desktop and 375 px. **Not checked:** a real Google login, the full backend suite, switching users in hosted mode.
 - **Seen, not changed:** on a 375 px phone the cheat sheet's Print and Close buttons are off the screen (Close starts at 489 px). It was like that before.
-- **Next:** owner's yes to push and open a PR. Before it goes live: backup; the backend adds the column by itself at start. Old code still runs on the new database.
+- **Next:** GitHub checks green, then the owner's yes to merge. Before it goes live: backup; the backend adds the column by itself at start. Old code still runs on the new database.
 
 ### 4.79 GenAI lessons and questions for a fresher of 18+ (28 Dec 2026)
 
@@ -1554,4 +1554,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · PR #138 merged into `main` (`03255e95`) after the owner said "Check and merge". Then all 49 DSA lessons and 197 DSA questions edited again to the owner's new standard: technical words with the meaning in brackets, the calculation shown, nothing childish. Same branch, local only, not live (§4.78).
 - 28 Dec 2026 · Claude · GenAI track rewritten for a fresher of 18+: 63 lessons, 14 module summaries, 11 questions; `docs/genai-lesson-audit.md`; branch `content/genai-beginner`, local only, not live (§4.79).
 - 28 Dec 2026 · Claude · Second DSA round and GenAI put live on the study site after the owner said "Put both live": branches joined locally (`997656f5`), dry run on a copy, backup, backend restarted, data compared (only module, lesson and question text changed). Not pushed (§4.79).
-- 28 Dec 2026 · Claude · Google sign-in finds an account only by Google's own id (`c6329317`); three more old review fixes ported from `fix/review-followups`, two no longer needed; local only, not pushed (§4.80).
+- 28 Dec 2026 · Claude · Google sign-in finds an account only by Google's own id (`c6329317`); three more old review fixes ported from `fix/review-followups`, two no longer needed; PR #140 open, not merged (§4.80).
