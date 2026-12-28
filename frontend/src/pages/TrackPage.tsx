@@ -79,7 +79,7 @@ function nextStep(citadelId: string, track: TrackProgress, topics: Topic[]) {
   if (track.next) {
     const lesson = track.next
     const started = track.lessonsDone > 0
-    const to = `/tracks/${citadelId}/${lesson.id}${citadelId === 'dsa' ? '?practice=contains-duplicate' : ''}`
+    const to = `/tracks/${citadelId}/${lesson.id}`
     return { label: `${started ? 'Continue' : 'Start'}: ${displayTitle(lesson.title)}`, to, topic: topics.find((t) => t.kind === 'lessons' && t.module.lessons.some((l) => l.id === lesson.id))?.key }
   }
   const qs = topics.flatMap((t) => (t.kind === 'practice' ? t.world.questions.map((q) => ({ q, key: t.key })) : []))

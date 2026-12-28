@@ -1,12 +1,17 @@
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, inspect, text
+from sqlalchemy.exc import IntegrityError
 
+import reset_local_password
+from app import migrations
 from app.config import settings
-from app.db import SessionLocal
+from app.db import SessionLocal, make_engine
 from app.main import app
 from app.models import LocalAccount, LocalSession
+from app.routers import local_auth
 
 
 def test_local_account_requires_a_session_and_stores_only_a_hash(client):
@@ -128,7 +133,7 @@ def test_local_google_oauth_loopback_and_callback_flow(client, monkeypatch):
             return FakeResp({"access_token": "fake-google-token"})
 
         def get(self, url, headers=None):
-            return FakeResp({"email": "Google.User@example.com", "email_verified": True})
+            return FakeResp({"sub": "google-sub-1", "email": "Google.User@example.com", "email_verified": True})
 
     import app.routers.local_auth as local_auth_mod
     monkeypatch.setattr(local_auth_mod.httpx, "Client", FakeClient)
@@ -144,3 +149,137 @@ def test_local_google_oauth_loopback_and_callback_flow(client, monkeypatch):
             session.execute(delete(LocalSession).where(LocalSession.user_id != "local"))
             session.execute(delete(LocalAccount).where(LocalAccount.id != "local"))
             session.commit()
+
+
+class _GoogleResp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
+
+
+@pytest.fixture
+def google_login(client, monkeypatch):
+    """Complete a Google sign-in with a faked Google; removes the accounts it made afterwards."""
+    monkeypatch.setattr(settings, "google_client_id", "test-google-client-id")
+    monkeypatch.setattr(settings, "google_client_secret", "test-google-client-secret")
+    monkeypatch.setattr(settings, "google_redirect_uri", "http://localhost:8010/api/local-auth/google/callback")
+    profile: dict[str, object] = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, data=None):
+            return _GoogleResp({"access_token": "fake-google-token"})
+
+        def get(self, url, headers=None):
+            return _GoogleResp(profile)
+
+    monkeypatch.setattr(local_auth.httpx, "Client", FakeClient)
+
+    def complete(**claims) -> tuple[str, str | None]:
+        """Returns (where the callback redirects, signed-in username or None)."""
+        profile.clear()
+        profile.update(claims)
+        guest = TestClient(app)
+        start = guest.get("/api/local-auth/google/login?next=%2Fhome", headers={"host": "localhost:8010"}, follow_redirects=False)
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        res = guest.get(f"/api/local-auth/google/callback?code=ok&state={state}", follow_redirects=False)
+        assert res.status_code == 302
+        return res.headers["location"], guest.get("/api/local-auth/session").json()["username"]
+
+    yield complete
+    with SessionLocal() as session:
+        session.execute(delete(LocalSession).where(LocalSession.user_id != "local"))
+        session.execute(delete(LocalAccount).where(LocalAccount.id != "local"))
+        session.commit()
+
+
+def test_google_login_never_enters_a_password_account_with_the_same_name(google_login):
+    where, username = google_login(sub="sub-stranger", email="test-student@example.com", email_verified=True)
+    assert where == "/home"
+    assert username != "test-student"
+    assert username.startswith("test-student_")
+    with SessionLocal() as session:
+        assert session.get(LocalAccount, "local").google_sub is None
+
+
+def test_google_login_follows_the_google_id_not_the_email(google_login):
+    assert google_login(sub="sub-alice-1", email="alice@gmail.com", email_verified=True) == ("/home", "alice")
+    # Same person with a new email address: same account.
+    assert google_login(sub="sub-alice-1", email="alice.new@company.com", email_verified=True) == ("/home", "alice")
+    # Another person with the same name before the @: their own account, and the same one next time.
+    _, other = google_login(sub="sub-alice-2", email="alice@otherdomain.com", email_verified=True)
+    assert other.startswith("alice_")
+    assert google_login(sub="sub-alice-2", email="alice@otherdomain.com", email_verified=True) == ("/home", other)
+
+
+@pytest.mark.parametrize("claims", [
+    {"email": "no-sub@example.com", "email_verified": True},
+    {"sub": "", "email": "blank-sub@example.com", "email_verified": True},
+    {"sub": "sub-x", "email": "unverified@example.com"},
+    {"sub": "sub-x", "email": "unverified@example.com", "email_verified": False},
+])
+def test_google_login_needs_a_google_id_and_a_verified_email(google_login, claims):
+    assert google_login(**claims) == ("/sign-in?error=google_email&next=%2Fhome", None)
+
+
+def test_account_made_by_google_before_google_sub_is_kept_but_not_entered(google_login, monkeypatch):
+    """No google_sub was saved for it, so no Google login can prove it owns it. A password set on this computer opens it."""
+    with SessionLocal() as session:
+        session.add(LocalAccount(id="local_old_google", username="bob", password_hash=local_auth._hash_password("unknown-random-value")))
+        session.commit()
+    _, username = google_login(sub="sub-bob", email="bob@gmail.com", email_verified=True)
+    assert username.startswith("bob_")
+
+    monkeypatch.setattr(reset_local_password, "getpass", lambda _prompt: "bobs-new-password")
+    reset_local_password.main(["bob"])
+    guest = TestClient(app)
+    assert guest.post("/api/local-auth/login", json={"username": "bob", "password": "bobs-new-password"}).status_code == 200
+    # Only bob's password changed.
+    assert guest.post("/api/local-auth/login", json={"username": "test-student", "password": "test-password-for-local-auth"}).status_code == 200
+
+
+def test_google_sub_migration_upgrades_an_old_table_and_back(tmp_path):
+    eng = make_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE local_account (id VARCHAR(64) NOT NULL PRIMARY KEY, username VARCHAR(32) NOT NULL UNIQUE,"
+                          " password_hash VARCHAR(256) NOT NULL, created_at DATETIME NOT NULL)"))
+        conn.execute(text("INSERT INTO local_account VALUES ('local', 'owner', 'hash', '2026-11-11 00:00:00')"))
+
+    def columns():
+        return {c["name"] for c in inspect(eng).get_columns("local_account")}
+
+    assert "0004_google_sub" in migrations.upgrade(eng)
+    assert migrations.upgrade(eng) == []
+    assert "google_sub" in columns()
+    with eng.begin() as conn:
+        assert conn.execute(text("SELECT id, username, google_sub FROM local_account")).all() == [("local", "owner", None)]
+        conn.execute(text("UPDATE local_account SET google_sub = 'one'"))
+        with pytest.raises(IntegrityError):
+            conn.execute(text("INSERT INTO local_account VALUES ('b', 'b', 'hash', '2026-11-11 00:00:00', 'one')"))
+
+    migrations.downgrade(eng, "0004_google_sub")
+    assert "google_sub" not in columns()
+    eng.dispose()
+
+
+def test_google_sub_migration_on_a_new_database(tmp_path):
+    """create_all already made the column there: the step must not fail, and must undo cleanly."""
+    eng = make_engine(f"sqlite:///{tmp_path / 'new.db'}")
+    LocalAccount.__table__.create(eng)
+    assert "0004_google_sub" in migrations.upgrade(eng)
+    migrations.downgrade(eng, "0004_google_sub")
+    assert "google_sub" not in {c["name"] for c in inspect(eng).get_columns("local_account")}
+    eng.dispose()

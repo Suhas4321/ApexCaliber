@@ -300,24 +300,30 @@ def google_callback(
         return _oauth_error_redirect("google_exchange", saved_next)
 
     email = (profile.get("email") or "").strip().lower()
-    if not email or not profile.get("email_verified", True):
+    sub = profile.get("sub")
+    if not email or profile.get("email_verified") is not True or not isinstance(sub, str) or not sub:
         return _oauth_error_redirect("google_email", saved_next)
 
-    # Derive a valid LocalAccount username from the Google email local part
-    raw_prefix = re.sub(r"[^a-z0-9_.-]", "", email.split("@")[0])
-    if len(raw_prefix) < 3 or not raw_prefix[0].isalnum():
-        raw_prefix = f"g_{raw_prefix or 'user'}"
-    candidate = raw_prefix[:32]
-
-    account = session.scalar(select(LocalAccount).where(LocalAccount.username == candidate))
+    # Only the Google id proves who this is. Two people can share the part of an email before the @.
+    account = session.scalar(select(LocalAccount).where(LocalAccount.google_sub == sub))
     if account is None:
         total_accounts = session.scalar(select(func.count()).select_from(LocalAccount)) or 0
         if total_accounts >= MAX_LOCAL_ACCOUNTS:
             return _oauth_error_redirect("max_accounts", saved_next)
+
+        # The username comes from the email; a taken one gets a random ending, never the account that has it.
+        raw_prefix = re.sub(r"[^a-z0-9_.-]", "", email.split("@")[0])
+        if len(raw_prefix) < 3 or not raw_prefix[0].isalnum():
+            raw_prefix = f"g_{raw_prefix or 'user'}"
+        candidate = raw_prefix[:32]
+        while session.scalar(select(LocalAccount.id).where(LocalAccount.username == candidate)) is not None:
+            candidate = f"{raw_prefix[:27]}_{secrets.token_hex(2)}"
+
         user_id = LOCAL_USER_ID if total_accounts == 0 else f"local_{uuid4().hex[:16]}"
         account = LocalAccount(
             id=user_id,
             username=candidate,
+            google_sub=sub,
             password_hash=_hash_password(secrets.token_urlsafe(32)),
         )
         session.add(account)

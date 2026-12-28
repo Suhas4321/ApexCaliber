@@ -14,7 +14,7 @@ import { BarChart3, BookOpen, ChevronRight, Code2, Database, Home, ListChecks, L
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
-import { hostedAuthEnabled } from '../lib/auth'
+import { hostedAuthEnabled, useAuth } from '../lib/auth'
 import { STUDIO_TRACKS, topicPath } from '../lib/citadels'
 import curriculum from '../lib/curriculum.json'
 import { useGrimoire } from '../lib/grimoire'
@@ -37,17 +37,31 @@ function useActive() {
   return { pathname, track, worldId }
 }
 
-// Asked once per page load: the server decides who sees owner-only tools (UI_UX_PLAN § 8.1).
-let privateAccess: Promise<boolean> | null = null
+// Keyed by signed-in user id so switching or signing out never reuses another user's owner flag.
+let privateAccess: { userId: string; promise: Promise<boolean> } | null = null
 function usePrivateAccess() {
-  const [allowed, setAllowed] = useState(false)
+  const { session } = useAuth()
+  const userId = session?.user.id ?? null
+  const [access, setAccess] = useState<{ userId: string; allowed: boolean } | null>(null)
   useEffect(() => {
+    if (!userId) {
+      privateAccess = null
+      return
+    }
     let live = true
-    privateAccess ??= api.privateStatus().then((s) => s.resume, () => { privateAccess = null; return false })
-    privateAccess.then((ok) => { if (live) setAllowed(ok) })
+    if (!privateAccess || privateAccess.userId !== userId) {
+      const promise = api.privateStatus().then((s) => s.resume, () => {
+        if (privateAccess?.userId === userId) privateAccess = null
+        return false
+      })
+      privateAccess = { userId, promise }
+    }
+    void privateAccess.promise.then((allowed) => {
+      if (live) setAccess({ userId, allowed })
+    })
     return () => { live = false }
-  }, [])
-  return allowed
+  }, [userId])
+  return userId !== null && access?.userId === userId ? access.allowed : false
 }
 
 /** On the rail the label is hidden, so the name shows in a tooltip beside the icon. */
@@ -65,6 +79,12 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
   const openGuide = useGrimoire()
   const { pathname, track: activeTrack, worldId } = useActive()
   const owner = usePrivateAccess()
+  // From the phone drawer: let it close and hand focus back first, or it takes focus out of the open sheet.
+  const openSheet = () => {
+    if (!onNavigate) return openGuide(worldId)
+    onNavigate()
+    window.setTimeout(() => openGuide(worldId), 50)
+  }
   // Which track's dropdown is open: follows the page you are on until you open or close one yourself.
   const [picked, setPicked] = useState<{ on: string | null; open: string | null } | null>(null)
   const openTrack = picked && picked.on === activeTrack ? picked.open : activeTrack
@@ -148,7 +168,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           {item(<Database size={18} />, 'Data Systems', '/data-systems', { current: pathname === '/data-systems' })}
           {item(<ScanSearch size={18} />, 'Pattern finder', '/finder', { current: pathname === '/finder' })}
           <RailTip rail={rail} label="Cheat sheets">
-            <button type="button" onClick={() => { onNavigate?.(); openGuide(worldId) }} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
+            <button type="button" onClick={openSheet} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
               {icon(<BookOpen size={18} />)}{label('Cheat sheets')}
             </button>
           </RailTip>
