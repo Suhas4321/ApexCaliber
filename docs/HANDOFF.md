@@ -77,7 +77,7 @@
 
 ### 4.87 Google login hole closed, old review fixes ported (AUTH-1, 28 Dec 2026)
 
-Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **Merged into `main` through PR #140 on the owner's yes (28 Dec 2026). Not live.** Ports what is still needed of `fix/review-followups` (10 Dec, kept, not deleted).
+Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **Merged into `main` through PR #140 (`eff2a277`) and live on the study site, on the owner's yes (28 Dec 2026).** Ports what is still needed of `fix/review-followups` (10 Dec, kept, not deleted).
 
 - **The hole:** Google sign-in took the part of the email before the @ as a username and opened whatever account had that name, password accounts too. A missing `email_verified` counted as verified. Shown first with failing tests (faked Google). The study site's `.env` has no Google keys, so the button is off there today.
 - **Now:** an account is found only by Google's own id for the person (`local_account.google_sub`, migration `0004_google_sub`). A taken username gets a random ending. No verified email or no id: refused.
@@ -86,18 +86,20 @@ Branch `claude/modest-hodgkin-207eef` (cut from `main` at `52957b6e`). **Merged 
 - **Not needed any more:** System Design progress per student (`83545315`: the file is gone, progress is on the server per lesson); the lesson path check (`8132957e`: `/tracks/system-design/<topic>` only redirects now).
 - **Checked:** login, access, isolation, study timer, private and problem lesson tests (56), 301 frontend tests, tsc, build; migration up, down and up on a copy of the real database (7 accounts kept); cheat sheet and DSA button in the browser at desktop and 375 px. **Not checked:** a real Google login, the full backend suite, switching users in hosted mode.
 - **Seen, not changed:** on a 375 px phone the cheat sheet's Print and Close buttons are off the screen (Close starts at 489 px). It was like that before.
-- **Next:** the owner's yes to put it live. Before that: backup; the backend adds the column by itself at start. Old code still runs on the new database.
+- **Live:** see § 4.86, both went live together.
 
 ### 4.86 Infra lessons for a fresher of 18+ (28 Dec 2026)
 
-Branch `content/infra-beginner` (folder `.claude/worktrees/infra-beginner`, cut from `content/sysdesign-beginner` at `cab1d917`, so it contains **all** rewritten tracks since PR #139). **All seven tracks (§ 4.80 to § 4.86) merged into `main` through PR #141 on the owner's yes (`f70f0a61`, 28 Dec 2026). Not live.** Audit: [infra-lesson-audit.md](./infra-lesson-audit.md).
+Branch `content/infra-beginner` (folder `.claude/worktrees/infra-beginner`, cut from `content/sysdesign-beginner` at `cab1d917`, so it contains **all** rewritten tracks since PR #139). **All seven tracks (§ 4.80 to § 4.86) merged into `main` through PR #141 on the owner's yes (`f70f0a61`) and live on the study site (28 Dec 2026).** Audit: [infra-lesson-audit.md](./infra-lesson-audit.md).
 
 - **Done:** all 13 lessons and the summary of module 4. This was the last track: every track has now had its round. Code, tests of the tasks, terminal output, answers, ids and links are unchanged (script compared all files). The track has no practice questions.
 - **Tested here:** see the audit, § 5. All 13 lesson pages opened at 375 px with a scratch database.
 - **Not reviewed:** interview decks, cue cards, practice signals, picture descriptions, the texts inside the two simulators.
 - **Small problem found, not fixed:** `tests/test_stats.py:62` saves `drills_passed=["drill_1"]`, but the app expects numbers. If `test_problem_lessons.py` runs after it, one test fails. GitHub runs them in the other order.
 - **Open in all tracks:** titles, stories, "real world" texts, quizzes, twists, drills and interview scripts of the questions, and the interview cards (Step 9) of the lessons, still use the old wording. The owner was asked on 28 Dec 2026 if they should be rewritten too.
-- **Next:** the owner's yes to put `main` live on the study site (dry run on a copy and a backup first; way back in § 4.79).
+- **How it went live (owner: "Put it live", 28 Dec 2026):** tried on a copy of the real database, then backup, `DSA-merge` moved from `997656f5` to `eff2a277` (`main`), `study-backend` (8010) and `study-frontend` (5173) started. Compared with the backup: only module, lesson and question text changed, plus the empty column `google_sub` and its migration row; all progress, drafts, study minutes and accounts are the same. Pages behind the login were not opened on the live site.
+- **Way back:** stop the backend, check out `997656f5` in `DSA-merge`, start again (tried on a copy: the old version runs on the updated database). Backup: `backend/patternforge.before-all-tracks.db` (git-ignored); put it back only if data is wrong, study done after the switch would be lost.
+- **Next:** owner decides if the leftover old wording is rewritten too (see "Open in all tracks"). Small bug: the cheat sheet's Close button is off the screen on a phone (§ 4.87).
 - **Cleaned up on the owner's word (28 Dec 2026):** the reel work, the merged landing redesign folders and nine old branches. The branches are saved in `/home/suhas/Desktop/DSA-deleted-branches-2026-12-28.bundle`; the folders are in the Trash. Kept: `wo/d07b-overlay` and `fix/review-followups`.
 
 ### 4.85 System Design lessons for a fresher of 18+ (28 Dec 2026)
@@ -213,12 +215,14 @@ Branch `feat/open-lessons` (folder `.claude/worktrees/open-lessons`, cut from `m
 
 ### 4.76 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
 
-Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
+Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). **Merged 24 Dec (PR 132, `ef8a13d`), live on the study site since 24 Dec.**
+
+- **Study site (24 Dec, owner: "Merge and update"):** `DSA-merge` moved from `060324f` to `ef8a13d`, `npm ci`, migration `0003_student_boards`, backend and dev server restarted (`study-backend`, `study-frontend`). Compared with the backup: the new empty table, its migration row and the lesson `practice-big-system` changed; all owner data is the same. **Not checked there:** the board page signed in. Backup: `backend/patternforge.before-drawing-board.db` (git-ignored). To go back: check out `060324f` in `DSA-merge`, `npm ci`, restart both; the extra table does no harm.
 
 - Owner's idea: a canvas like Excalidraw for system design questions; the learner draws first, then sees our answer; no AI review. The owner said "Build it" to the mockup.
 - Plan, research and the list of 11 questions: [`docs/curriculum/DESIGN_CANVAS_PLAN.md`](./curriculum/DESIGN_CANVAS_PLAN.md). Step 2 is done: **search box ideas** at `/tracks/system_design/draw/search-box-ideas`, opened from the lesson `practice-big-system` and from the System Design page.
 - What it does: Excalidraw board with the 5 round steps and a clock; saves by itself (also without a connection, then sends later); "Show the answer" puts the drawing beside our picture, with 8 points to tick and a spoken answer; the first drawing is kept. Under 761 px: draw on paper, then the same answer.
-- **New table** `student_boards` (migration `0003_student_boards`), so the live site needs a backup and `python -m app.migrations upgrade` first. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
+- **New table** `student_boards` (migration `0003_student_boards`), made on the live database on 24 Dec. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
 - **New package** `@excalidraw/excalidraw` 0.18.1; its code (331 kB zipped) loads only on the board page.
 - **Security check:** Excalidraw installs a text-diagram package we never ship. Two packages under it had known holes, so `frontend/package.json` pins safe versions (`lodash-es`, `katex`) in `overrides`. Keep them until Excalidraw updates.
 - Checked in Chrome on the production build with a throwaway database: save, refresh, undo, two tabs, lost connection, Back, Ctrl+K, no pictures or web pages pasted in, study time; 390, 768, 1024 and 1440 px, dark and light. No violet in its menus and dialogs. Frontend 297 of 297 pass; backend: every test file passes (run in parts; `test_coach_cheatsheet.py` needs `test_api.py` before it).
@@ -1615,6 +1619,7 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
 - 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
+- 24 Dec 2026 · Claude · PR 132 (drawing board) merged into `main` (`ef8a13d`), all checks green before the last notes-only merge, on the owner's yes. Backup made, study site updated, new table added, data compared: owner data unchanged (§4.76).
 - 27 Dec 2026 · Claude · Lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again; branch `feat/open-lessons`, waiting for the owner (§4.77).
 - 27 Dec 2026 · Claude · DSA beginner audit written (`docs/dsa-lesson-audit.md`, 47 lessons) and 2 pilot lessons rewritten (number programs, Big-O); branch `content/dsa-beginner-pilots`, local only, waiting for the owner's yes on the style (§4.78).
 - 27 Dec 2026 · Claude · Pilots read again as a fresher (owner feedback): number programs split into digits, primes and GCD, Big-O made simpler; DSA track 47 → 49 lessons; same branch, local only (§4.78).
@@ -1636,3 +1641,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Infra track finished for a fresher of 18+: 13 lessons, 1 module summary; `docs/infra-lesson-audit.md`; branch `content/infra-beginner` pushed, not merged, not live (§4.86). System Design branch pushed (`cab1d917`), its GitHub tests passed. All tracks are now reworded.
 - 28 Dec 2026 · Claude · All seven rewritten tracks merged into `main` through PR #141 on the owner's yes (`f70f0a61`). Not live (§4.86).
 - 28 Dec 2026 · Claude · Google sign-in finds an account only by Google's own id (`c6329317`); three more old review fixes ported from `fix/review-followups`, two no longer needed; merged through PR #140 on the owner's yes, not live (§4.87).
+- 28 Dec 2026 · Claude · Seven rewritten tracks and the Google login fix put live on the study site after the owner said "Put it live": `DSA-merge` at `eff2a277`, dry run, backup, data compared (§4.86).
+- 29 Dec 2026 · Claude · Two notes updates joined in one PR on the owner's yes: "seven tracks and login fix are live" and PR #136 (drawing board is live), log conflict fixed by keeping every line. Local study site started again from `main` (`eff2a277`): dry run on a copy changed no data (§4.76, §4.86, §4.87).
