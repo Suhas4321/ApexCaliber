@@ -215,12 +215,14 @@ Branch `feat/open-lessons` (folder `.claude/worktrees/open-lessons`, cut from `m
 
 ### 4.76 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
 
-Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
+Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). **Merged 24 Dec (PR 132, `ef8a13d`), live on the study site since 24 Dec.**
+
+- **Study site (24 Dec, owner: "Merge and update"):** `DSA-merge` moved from `060324f` to `ef8a13d`, `npm ci`, migration `0003_student_boards`, backend and dev server restarted (`study-backend`, `study-frontend`). Compared with the backup: the new empty table, its migration row and the lesson `practice-big-system` changed; all owner data is the same. **Not checked there:** the board page signed in. Backup: `backend/patternforge.before-drawing-board.db` (git-ignored). To go back: check out `060324f` in `DSA-merge`, `npm ci`, restart both; the extra table does no harm.
 
 - Owner's idea: a canvas like Excalidraw for system design questions; the learner draws first, then sees our answer; no AI review. The owner said "Build it" to the mockup.
 - Plan, research and the list of 11 questions: [`docs/curriculum/DESIGN_CANVAS_PLAN.md`](./curriculum/DESIGN_CANVAS_PLAN.md). Step 2 is done: **search box ideas** at `/tracks/system_design/draw/search-box-ideas`, opened from the lesson `practice-big-system` and from the System Design page.
 - What it does: Excalidraw board with the 5 round steps and a clock; saves by itself (also without a connection, then sends later); "Show the answer" puts the drawing beside our picture, with 8 points to tick and a spoken answer; the first drawing is kept. Under 761 px: draw on paper, then the same answer.
-- **New table** `student_boards` (migration `0003_student_boards`), so the live site needs a backup and `python -m app.migrations upgrade` first. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
+- **New table** `student_boards` (migration `0003_student_boards`), made on the live database on 24 Dec. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
 - **New package** `@excalidraw/excalidraw` 0.18.1; its code (331 kB zipped) loads only on the board page.
 - **Security check:** Excalidraw installs a text-diagram package we never ship. Two packages under it had known holes, so `frontend/package.json` pins safe versions (`lodash-es`, `katex`) in `overrides`. Keep them until Excalidraw updates.
 - Checked in Chrome on the production build with a throwaway database: save, refresh, undo, two tabs, lost connection, Back, Ctrl+K, no pictures or web pages pasted in, study time; 390, 768, 1024 and 1440 px, dark and light. No violet in its menus and dialogs. Frontend 297 of 297 pass; backend: every test file passes (run in parts; `test_coach_cheatsheet.py` needs `test_api.py` before it).
@@ -1617,6 +1619,7 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
 - 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
+- 24 Dec 2026 · Claude · PR 132 (drawing board) merged into `main` (`ef8a13d`), all checks green before the last notes-only merge, on the owner's yes. Backup made, study site updated, new table added, data compared: owner data unchanged (§4.76).
 - 27 Dec 2026 · Claude · Lesson locks removed in every track, sidebar green only for finished lessons, saved quiz answers shown again; branch `feat/open-lessons`, waiting for the owner (§4.77).
 - 27 Dec 2026 · Claude · DSA beginner audit written (`docs/dsa-lesson-audit.md`, 47 lessons) and 2 pilot lessons rewritten (number programs, Big-O); branch `content/dsa-beginner-pilots`, local only, waiting for the owner's yes on the style (§4.78).
 - 27 Dec 2026 · Claude · Pilots read again as a fresher (owner feedback): number programs split into digits, primes and GCD, Big-O made simpler; DSA track 47 → 49 lessons; same branch, local only (§4.78).
@@ -1639,3 +1642,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · All seven rewritten tracks merged into `main` through PR #141 on the owner's yes (`f70f0a61`). Not live (§4.86).
 - 28 Dec 2026 · Claude · Google sign-in finds an account only by Google's own id (`c6329317`); three more old review fixes ported from `fix/review-followups`, two no longer needed; merged through PR #140 on the owner's yes, not live (§4.87).
 - 28 Dec 2026 · Claude · Seven rewritten tracks and the Google login fix put live on the study site after the owner said "Put it live": `DSA-merge` at `eff2a277`, dry run, backup, data compared (§4.86).
+- 29 Dec 2026 · Claude · Two notes updates joined in one PR on the owner's yes: "seven tracks and login fix are live" and PR #136 (drawing board is live), log conflict fixed by keeping every line. Local study site started again from `main` (`eff2a277`): dry run on a copy changed no data (§4.76, §4.86, §4.87).
