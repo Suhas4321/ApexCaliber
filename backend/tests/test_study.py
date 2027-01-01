@@ -157,6 +157,24 @@ def test_summary_groups_by_ist_day_across_midnight(client: TestClient, monkeypat
     assert data["by_track"] == {"sql_dbms": 1800}
 
 
+def test_summary_gives_todays_hours_per_track_in_ist(client: TestClient, monkeypatch):
+    # IST is 30 minutes off the UTC hour, so 05:20 to 05:39 UTC is 10:50 to 11:09 in India.
+    start = datetime(2025, 3, 5, 5, 20)
+    freeze(monkeypatch, start + timedelta(hours=1))
+    yesterday = datetime(2025, 3, 4, 5, 20)
+    post(
+        client,
+        *[beat(start + timedelta(minutes=i), 60, client="hr") for i in range(20)],
+        beat(start + timedelta(minutes=30), 40, client="hr", track="sql_dbms"),
+        beat(yesterday, 60, client="hr"),
+    )
+    hours = client.get("/api/study/summary?days=7").json()["today_hours"]
+    assert len(hours) == 24
+    assert hours[10] == {"dsa": 600}
+    assert hours[11] == {"dsa": 600, "sql_dbms": 40}
+    assert sum(sum(h.values()) for h in hours) == 1240  # yesterday is not in it
+
+
 def test_summary_top_items_and_range_limits(client: TestClient, monkeypatch):
     m = datetime(2025, 3, 10, 6, 0)
     freeze(monkeypatch, m + timedelta(minutes=5))
