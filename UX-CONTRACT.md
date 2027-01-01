@@ -28,7 +28,7 @@ Old addresses forward with their query and hash kept: `/app` → `/home`, `/cita
 ## Shell
 
 - **Layout (decision #11):** sidebar on the page ground; every page renders in a raised inset panel whose 56px sticky header holds the sidebar toggle, breadcrumb, search, streak, local backup (local mode), theme and account.
-- **Sidebar (decisions #7, #21):** Home, Practice, Progress; every track with its own icon; Tools; Private (shown only to the owner). One accent colour: the current track's icon and current module turn green, everything else is neutral. No per-track colours.
+- **Sidebar (decisions #7, #21):** Home, Practice, Progress; every track with its own icon; Tools; Private (shown only to the owner). One accent colour: the current track's icon and current module turn green, everything else is neutral. No per-track colours here (the study time graph on `/progress` is the one exception, decision #29).
 - **Track dropdown:** clicking a track opens its modules underneath (height and opacity, 220ms ease-out); the chevron opens or closes it without navigating. Hover only highlights. The track you are on opens by itself.
 - **Icon rail:** the header button, ⌘/Ctrl+B or a click on the sidebar's edge folds it to 64px. Clicks slide (220ms); the shortcut is instant. Icons never move; labels fade. On the rail, hover or keyboard focus shows each item's name in a tooltip (Radix; the first eases in, the next ones swap instantly). Lessons and System Design open on the rail; other pages remember your choice.
 - **Below 1024px:** the sidebar is a Radix Dialog drawer from the menu button.

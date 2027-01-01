@@ -27,5 +27,10 @@ def ist_day(utc_naive: datetime) -> date:
     return utc_naive.replace(tzinfo=UTC).astimezone(APP_TZ).date()
 
 
+def ist_hour(utc_naive: datetime) -> int:
+    """The Asia/Kolkata hour (0 to 23) of a naive-UTC timestamp."""
+    return utc_naive.replace(tzinfo=UTC).astimezone(APP_TZ).hour
+
+
 def ist_day_key(utc_naive: datetime) -> str:
     return ist_day(utc_naive).isoformat()

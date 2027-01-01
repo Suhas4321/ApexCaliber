@@ -11,6 +11,8 @@ export interface StudySummary {
   today: StudyDay
   days: StudyDay[]
   by_track: Record<string, number>
+  /** 24 entries, one per India-time hour of today: track to seconds. */
+  today_hours: Record<string, number>[]
   top_items: { track: string; item: string; seconds: number }[]
   streak_first_day: string | null
   streak_days: string[]

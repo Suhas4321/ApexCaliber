@@ -468,6 +468,7 @@ class StudySummaryOut(BaseModel):
     today: StudyDayOut
     days: list[StudyDayOut]
     by_track: dict[str, int]
+    today_hours: list[dict[str, int]]  # 24 entries, one per IST hour of today: track -> seconds
     top_items: list[StudyItemOut]
     # A6: the first IST day the timer recorded time, and every day with 25+ minutes (all time).
     streak_first_day: str | None

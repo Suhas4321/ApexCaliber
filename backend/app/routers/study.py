@@ -18,7 +18,7 @@ from app.auth import require_student
 from app.db import get_session
 from app.models import LearningModule, Lesson, Question, StudyMinute, World, utcnow
 from app.schemas import StudyBeatIn, StudyBeatRejected, StudyBeatsIn, StudyBeatsOut, StudyDayOut, StudyItemOut, StudySummaryOut
-from app.services.app_day import APP_TIMEZONE, APP_TZ, ist_day, ist_day_key
+from app.services.app_day import APP_TIMEZONE, APP_TZ, ist_day, ist_day_key, ist_hour
 from app.services.study_streak import STREAK_MINUTES, study_seconds_by_day
 
 router = APIRouter(prefix="/api/study", tags=["study"])
@@ -163,11 +163,16 @@ def get_summary(
     per_day: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     per_track: dict[str, int] = defaultdict(int)
     per_item: dict[tuple[str, str], int] = defaultdict(int)
+    today_hours: list[dict[str, int]] = [{} for _ in range(24)]
+    today_start, _ = _ist_day_bounds_utc(today)
     for r in session.scalars(
         select(StudyMinute).where(StudyMinute.user_id == user_id, StudyMinute.minute_start >= lo, StudyMinute.minute_start < hi)
     ):
         per_day[ist_day_key(r.minute_start)][r.track] += r.active_seconds
         per_track[r.track] += r.active_seconds
+        if r.minute_start >= today_start:
+            hour = today_hours[ist_hour(r.minute_start)]
+            hour[r.track] = hour.get(r.track, 0) + r.active_seconds
         if r.item:
             per_item[(r.track, r.item)] += r.active_seconds
 
@@ -184,6 +189,7 @@ def get_summary(
         today=day_list[-1],
         days=day_list,
         by_track=dict(sorted(per_track.items(), key=lambda kv: -kv[1])),
+        today_hours=today_hours,
         top_items=[StudyItemOut(track=t, item=i, seconds=s) for (t, i), s in top],
         streak_first_day=min(all_days) if all_days else None,
         streak_days=sorted(d for d, s in all_days.items() if s >= STREAK_MINUTES * 60),
