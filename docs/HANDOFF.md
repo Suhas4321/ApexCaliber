@@ -77,13 +77,15 @@
 
 ### 4.88 Study time graph per track on Progress (1 Jan 2027)
 
-Branch `feat/study-time-graph` (folder `.claude/worktrees/study-time-graph`, cut from `main` at `e04686c0`). **Built on the owner's pick (mockup option A). Owner said: push, open a PR, merge into `main`. Not live on the study site: that needs its own yes.**
+Branch `feat/study-time-graph` (folder `.claude/worktrees/study-time-graph`, cut from `main` at `e04686c0`). **Merged into `main` through PR #143 (`c0a2f5fb`) and live on the study site, both on the owner's yes (1 Jan 2027).** The owner chose to merge while GitHub's backend check was still running; one of its two runs on the PR has passed since, the other was still running when this was written.
 
 - **What:** the Study time panel on `/progress` is now the graph of the owner's Timer project: 1D / 7D / 30D, a track filter, one bar per day (per hour for 1D) split by track, and the time per track. The 2-hour daily goal stays. Hover, tap or arrow keys show one bar's numbers; screen readers get a table.
 - **Data:** the automatic timer's own rows (`study_minutes`), nothing typed by hand. Only addition: `today_hours` in `GET /api/study/summary`. No database change, no migration.
 - **Colours:** ten fixed track colours, only in this panel (UI_UX_PLAN decision #29). Order and colours must stay in step: `STUDY_TRACK_ORDER` in `frontend/src/lib/studyChart.ts` and `--ds-study-*` in `tokens.css` (a test checks that each track has both colours).
 - **Checked:** all backend tests pass, run in parts (on Python 3.14 three tests fail; the same tests pass on 3.13, which GitHub uses); 308 frontend tests, tsc, build; in the browser on a copy of the real database at 1440, 1024, 390 and 320 px, light and dark, with mouse, touch and keyboard. **Not checked:** a real phone, a screen reader.
-- **Next:** owner's yes to put it live (move `private/study-site` to the new `main`, restart `study-backend`; the frontend needs the new backend for 1D).
+- **Live:** dry run on a fresh database copy, backup `backend/patternforge.before-study-graph.db`, `private/study-site` moved to `c0a2f5fb`, backend restarted (15 seconds down). All 26 tables are the same as in the backup. The backend was started from a shell, not from the app's launch list; its log is `private/study-backend.log`.
+- **To undo:** `git -C private/study-site checkout --detach e04686c0`, then restart the backend. The database needs nothing.
+- **Next:** nothing needed. The owner has not yet looked at it signed in on the live site.
 
 ### 4.87 Google login hole closed, old review fixes ported (AUTH-1, 28 Dec 2026)
 
@@ -1654,3 +1656,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 28 Dec 2026 · Claude · Seven rewritten tracks and the Google login fix put live on the study site after the owner said "Put it live": `DSA-merge` at `eff2a277`, dry run, backup, data compared (§4.86).
 - 29 Dec 2026 · Claude · Two notes updates joined in one PR on the owner's yes: "seven tracks and login fix are live" and PR #136 (drawing board is live), log conflict fixed by keeping every line. Local study site started again from `main` (`eff2a277`): dry run on a copy changed no data (§4.76, §4.86, §4.87).
 - 1 Jan 2027 · Claude · Study time graph per track on `/progress` (mockup option A picked by the owner), `today_hours` added to the study summary, decision #29. Branch `feat/study-time-graph`, § 4.88. Not live.
+- 1 Jan 2027 · Claude · Study time graph merged (PR #143, `c0a2f5fb`) and put live on the study site on the owner's yes: dry run, backup, data compared (§ 4.88).

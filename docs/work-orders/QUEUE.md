@@ -18,7 +18,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 **28 Dec 2026:** DBMS for a fresher of 18+: **done** (Claude, `content/dbms-beginner`): 75 lessons, 13 module summaries, 56 questions. Merged into `main` (PR #141), live since 28 Dec. Audit: [dbms-lesson-audit.md](../dbms-lesson-audit.md) (HANDOFF § 4.84).
 **28 Dec 2026:** System Design for a fresher of 18+: **done** (Claude, `content/sysdesign-beginner`): 55 lessons, 8 module summaries, the drawing question. Merged into `main` (PR #141), live since 28 Dec. Audit: [sysdesign-lesson-audit.md](../sysdesign-lesson-audit.md) (HANDOFF § 4.85).
 **28 Dec 2026:** Infra for a fresher of 18+: **done** (Claude, `content/infra-beginner`): 13 lessons, 1 module summary. The last track. Merged into `main` (PR #141), live since 28 Dec. Audit: [infra-lesson-audit.md](../infra-lesson-audit.md) (HANDOFF § 4.86).
-**1 Jan 2027:** Study time graph per track on `/progress`: mockup option A *approved by the owner*, *implemented (Claude, `feat/study-time-graph`)*; not live yet (HANDOFF § 4.88).
+**1 Jan 2027:** Study time graph per track on `/progress`: mockup option A *approved by the owner*, *implemented (Claude, `feat/study-time-graph`)*, *merged (PR #143, `c0a2f5fb`)*, *live on the study site* (HANDOFF § 4.88).
 
 **How status is kept:** every step gets one line here the same day: *implemented (who, commit)* → *reviewed (verdict)* → *merged (commit)* → *owner signed off*. A new agent should never have to guess.
 
